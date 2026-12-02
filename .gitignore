@@ -1,0 +1,12 @@
+# 数据文件（体积大 / 含项目原始数据，不上传）
+*.dbc
+*.sym
+*.asc
+*.trc
+*.blf
+*.log
+
+# 本地工具/工作区缓存
+.workbuddy/
+.DS_Store
+Thumbs.db

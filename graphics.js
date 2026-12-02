@@ -1,0 +1,591 @@
+/* graphics.js — canvas signal plot with cursors */
+(function (global) {
+  'use strict';
+
+  var PALETTE = ['#b800b8', '#0a6ebd', '#2b7a2b', '#d06a00', '#7b2fbe', '#00838f', '#c62828', '#4e5f70', '#9c27b0', '#00897b'];
+
+  function lowerBound(points, t) {
+    var lo = 0, hi = points.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (points[mid].t < t) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
+  function niceStep(span, target) {
+    if (!(span > 0)) return 1;
+    var raw = span / Math.max(1, target);
+    var pow = Math.pow(10, Math.floor(Math.log10(raw)));
+    var n = raw / pow;
+    var mult = n < 1.5 ? 1 : n < 3 ? 2 : n < 7 ? 5 : 10;
+    return mult * pow;
+  }
+
+  function fmtTime(t, span) {
+    var d = span < 2 ? 4 : span < 20 ? 3 : span < 200 ? 2 : 1;
+    return Number(t).toFixed(d);
+  }
+
+  function GraphicsView(canvas, callbacks) {
+    this.canvas = canvas;
+    this.ctx = canvas.getContext('2d');
+    this.cb = callbacks || {};
+    this.series = [];
+    this.viewStart = 0;
+    this.viewEnd = 1;
+    this.cursorA = null;
+    this.cursorB = null;
+    this.cursorMode = null;
+    this.toolMode = null;
+    this.selectStart = null;
+    this.hoverX = null;
+    this.currentTime = null;
+    this.showGrid = true;
+    this.showEnumAxis = true;
+    this.dragCursor = null;
+    this.panStart = null;
+    this.margin = { left: 78, right: 16, top: 12, bottom: 28 };
+    this.width = 0; this.height = 0;
+    this._raf = 0;
+    this._bind();
+    this.resize();
+  }
+
+  GraphicsView.prototype._bind = function () {
+    var self = this, c = this.canvas;
+    c.addEventListener('mousedown', function (e) {
+      var x = self._x(e);
+      self._downX = x;
+      if (x < self.margin.left || x > self.width - self.margin.right) return;
+      // 右键拖动 = 平移（各工具模式下都可用，替代原来的“平移”按钮）
+      if (e.button === 2) {
+        self.panStart = { x: x, start: self.viewStart, end: self.viewEnd };
+        e.preventDefault();
+        return;
+      }
+      var xa = self.cursorA == null ? -9999 : self.timeToX(self.cursorA);
+      var xb = self.cursorB == null ? -9999 : self.timeToX(self.cursorB);
+      if (self.cursorMode === 'A') {
+        self.dragCursor = 'A';
+        self.setCursor('A', self.clampCursor(self.xToTime(x)));
+      } else if (self.cursorMode === 'B') {
+        if (Math.abs(x - xb) <= Math.abs(x - xa)) { self.dragCursor = 'B'; self.setCursor('B', self.clampCursor(self.xToTime(x))); }
+        else { self.dragCursor = 'A'; self.setCursor('A', self.clampCursor(self.xToTime(x))); }
+      } else if (self.toolMode === 'select') {
+        var r0 = c.getBoundingClientRect();
+        self.selectStart = {
+          x: Math.max(self.margin.left, Math.min(self.width - self.margin.right, x)),
+          y: Math.max(self.margin.top, Math.min(self.height - self.margin.bottom, e.clientY - r0.top))
+        };
+      } else {
+        self.panStart = { x: x, start: self.viewStart, end: self.viewEnd };
+      }
+      e.preventDefault();
+    });
+    c.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    c.addEventListener('mousemove', function (e) {
+      var x = self._x(e), r = c.getBoundingClientRect();
+      self.hoverX = x;
+      self.hoverY = e.clientY - r.top;
+      if (self.dragCursor) {
+        var t = self.clampCursor(self.xToTime(x));
+        if (self.dragCursor === 'A') self.cursorA = t; else self.cursorB = t;
+        if (self.cb.onCursor) self.cb.onCursor(self.cursorA, self.cursorB, self.cursorMode);
+      } else if (self.panStart) {
+        var span = self.panStart.end - self.panStart.start;
+        var dt = -(x - self.panStart.x) / self._plotW() * span;
+        self.viewStart = self.panStart.start + dt;
+        self.viewEnd = self.panStart.end + dt;
+        self.clampCursors();
+      }
+      if (self.cb.onHover) self.cb.onHover(self.xToTime(x), x);
+      self.scheduleRender();
+    });
+    var stop = function (e) {
+      if (self.toolMode === 'select' && self.selectStart && e) {
+        var r = c.getBoundingClientRect();
+        var x2 = Math.max(self.margin.left, Math.min(self.width - self.margin.right, e.clientX - r.left));
+        var y2 = Math.max(self.margin.top, Math.min(self.height - self.margin.bottom, e.clientY - r.top));
+        var x1 = self.selectStart.x, y1 = self.selectStart.y;
+        if (Math.abs(x2 - x1) > 4) {
+          var t1 = self.xToTime(Math.min(x1, x2));
+          var t2 = self.xToTime(Math.max(x1, x2));
+          self.viewStart = t1; self.viewEnd = t2;
+        }
+        if (Math.abs(y2 - y1) > 4) self.zoomYRange(Math.min(y1, y2), Math.max(y1, y2));
+        self.clampCursors();
+        // 区域放大保持激活，可以连续框选；退出由按钮再点一次完成
+      }
+      self.dragCursor = null; self.panStart = null; self.selectStart = null;
+    };
+    c.addEventListener('mouseup', stop);
+    c.addEventListener('mouseleave', function () { stop(null); self.hoverX = null; self.hoverY = null; self.scheduleRender(); if (self.cb.onHover) self.cb.onHover(null, null); });
+    c.addEventListener('dblclick', function () { self.fitAll(); });
+    c.addEventListener('wheel', function (e) {
+      e.preventDefault();
+      var x = self._x(e);
+      var t = self.xToTime(x);
+      var factor = e.deltaY > 0 ? 1.18 : 1 / 1.18;
+      self.zoomAround(t, factor);
+    }, { passive: false });
+    window.addEventListener('resize', function () { self.resize(); });
+    if (global.ResizeObserver) {
+      new ResizeObserver(function () { self.resize(); }).observe(c.parentElement);
+    }
+  };
+
+  GraphicsView.prototype._x = function (e) {
+    var r = this.canvas.getBoundingClientRect();
+    return e.clientX - r.left;
+  };
+  GraphicsView.prototype._plotW = function () { return Math.max(1, this.width - this.margin.left - this.margin.right); };
+  GraphicsView.prototype._plotH = function () { return Math.max(1, this.height - this.margin.top - this.margin.bottom); };
+  GraphicsView.prototype.timeToX = function (t) {
+    return this.margin.left + (t - this.viewStart) / (this.viewEnd - this.viewStart) * this._plotW();
+  };
+  GraphicsView.prototype.xToTime = function (x) {
+    return this.viewStart + (x - this.margin.left) / this._plotW() * (this.viewEnd - this.viewStart);
+  };
+  GraphicsView.prototype.clampCursor = function (t) {
+    var span = this.viewEnd - this.viewStart;
+    var inset = span * 0.01;
+    return Math.max(this.viewStart + inset, Math.min(this.viewEnd - inset, t));
+  };
+  GraphicsView.prototype.zoomAround = function (t, factor) {
+    var span = (this.viewEnd - this.viewStart) * factor;
+    span = Math.max(1e-6, Math.min(span, 1e12));
+    var ratio = (t - this.viewStart) / (this.viewEnd - this.viewStart);
+    this.viewStart = t - ratio * span;
+    this.viewEnd = this.viewStart + span;
+    this.clampCursors();
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.clampCursors = function () {
+    if (this.cursorA != null) this.cursorA = this.clampCursor(this.cursorA);
+    if (this.cursorB != null) this.cursorB = this.clampCursor(this.cursorB);
+    if (this.cb.onCursor) this.cb.onCursor(this.cursorA, this.cursorB, this.cursorMode);
+  };
+  GraphicsView.prototype.setToolMode = function (mode) {
+    this.toolMode = mode;
+    if (this.cb.onToolMode) this.cb.onToolMode(mode);
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.fitX = function () {
+    if (!this.series.length) return;
+    var lo = Infinity, hi = -Infinity;
+    this.series.forEach(function (sr) {
+      if (!sr.points.length) return;
+      lo = Math.min(lo, sr.points[0].t); hi = Math.max(hi, sr.points[sr.points.length - 1].t);
+    });
+    if (!isFinite(lo)) return;
+    var pad = (hi - lo) * 0.02;
+    this.viewStart = lo - pad; this.viewEnd = hi + pad;
+    this.clampCursors(); this.scheduleRender();
+  };
+  GraphicsView.prototype.fitY = function () {
+    if (!this.series.length) return;
+    var self = this;
+    this.series.forEach(function (sr, i) {
+      if (sr.cat) return; // 枚举型通道保持离散刻度，不做 Y 轴自适应
+      var pts = sr.points;
+      if (!pts.length) return;
+      var idx0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
+      var idx1 = Math.min(pts.length, lowerBound(pts, self.viewEnd) + 1);
+      var mn = Infinity, mx = -Infinity;
+      for (var k = idx0; k < idx1; k++) { if (pts[k].v < mn) mn = pts[k].v; if (pts[k].v > mx) mx = pts[k].v; }
+      if (!isFinite(mn)) return;
+      var pad = (mx - mn) * 0.08 || 1;
+      sr.min = mn - pad; sr.max = mx + pad;
+    });
+    this.scheduleRender();
+  };
+  // 区域放大：把框选到的纵向像素区间映射为该通道新的 Y 范围（只作用于被框到的通道）
+  GraphicsView.prototype.zoomYRange = function (yTop, yBot) {
+    if (!this.series.length) return;
+    var T = this.margin.top, B = this.height - this.margin.bottom;
+    var laneH = (B - T) / this.series.length;
+    this.series.forEach(function (sr, i) {
+      if (sr.cat) return; // 枚举型通道的纵轴必须保持“一值一刻度”，不能被框选改掉
+      var y0 = T + i * laneH;
+      var laneTop = y0 + 10, laneBot = y0 + laneH - 8;
+      if (yBot < laneTop || yTop > laneBot) return;
+      var a = Math.max(laneTop, Math.min(laneBot, yTop));
+      var b = Math.max(laneTop, Math.min(laneBot, yBot));
+      if (b - a < 2) return;
+      var span = sr.max - sr.min;
+      if (!(span > 0)) return;
+      var valAt = function (y) { return sr.min + (laneBot - y) / (laneBot - laneTop) * span; };
+      var hi = valAt(a), lo = valAt(b);
+      if (!(hi - lo > 1e-9)) return;
+      sr.min = lo; sr.max = hi;
+    });
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.zoomReset = function () {
+    this.relayoutRanges();
+    this.fitAll();
+  };
+  GraphicsView.prototype.fitAll = function () {
+    if (!this.series.length) return;
+    var lo = Infinity, hi = -Infinity;
+    this.series.forEach(function (sr) {
+      if (!sr.points.length) return;
+      lo = Math.min(lo, sr.points[0].t);
+      hi = Math.max(hi, sr.points[sr.points.length - 1].t);
+    });
+    if (!isFinite(lo)) return;
+    if (hi - lo < 1e-9) { hi = lo + 1; }
+    var pad = (hi - lo) * 0.02;
+    this.viewStart = lo - pad; this.viewEnd = hi + pad;
+    this.clampCursors();
+    this.scheduleRender();
+  };
+  // 枚举型纵轴：只有“信号有枚举定义 + 数据取值都是整数 + 取值数量不多”才按含义标注纵轴，
+  // 否则仍然用数值刻度（避免连续量被硬拆成类别）
+  GraphicsView.prototype._enumLevels = function (sr) {
+    var sig = sr.sig;
+    if (!sig || !sig.enum) return null;
+    if (!Object.keys(sig.enum).length) return null;
+    var pts = sr.points, seen = Object.create(null), vals = [];
+    for (var i = 0; i < pts.length; i++) {
+      var v = pts[i].v;
+      if (!isFinite(v) || Math.abs(v - Math.round(v)) > 1e-6) return null;
+      var r = Math.round(v);
+      if (seen[r] === undefined) {
+        seen[r] = 1; vals.push(r);
+        if (vals.length > 16) return null;
+      }
+    }
+    if (!vals.length) return null;
+    var hit = 0;
+    vals.forEach(function (x) { if (sig.enum[String(x)] !== undefined) hit++; });
+    if (!hit) return null;
+    vals.sort(function (a, b) { return a - b; });
+    return vals;
+  };
+  GraphicsView.prototype.enumLabel = function (sr, v) {
+    var nm = null;
+    if (sr.sig && sr.sig.enum) {
+      var raw = sr.sig.enum[String(v)];
+      if (raw != null) nm = String(raw).trim();
+    }
+    return nm ? nm + ' (' + v + ')' : String(v);
+  };
+  // 重新计算每条信号的纵轴范围：枚举型按“最低值-0.5 ~ 最高值+0.5”，使每个取值占一条刻度线
+  GraphicsView.prototype.relayoutRanges = function () {
+    var self = this;
+    this.series.forEach(function (sr) {
+      sr.cat = self.showEnumAxis ? self._enumLevels(sr) : null;
+      if (sr.cat) {
+        var lo = sr.cat[0] - 0.5, hi = sr.cat[sr.cat.length - 1] + 0.5;
+        if (hi - lo < 1) { var c = (lo + hi) / 2; lo = c - 0.5; hi = c + 0.5; }
+        sr.min = lo; sr.max = hi;
+      } else if (sr.flat) {
+        var c = sr.rawMin, half = Math.max(0.5, Math.abs(c) * 0.15);
+        sr.min = c - half; sr.max = c + half;
+      } else {
+        var pad = (sr.rawMax - sr.rawMin) * 0.08 || 0.5;
+        sr.min = sr.rawMin - pad; sr.max = sr.rawMax + pad;
+      }
+    });
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.setData = function (series, keepView) {
+    var oldStart = this.viewStart, oldEnd = this.viewEnd;
+    var hadData = !!this.series.length;
+    this.series = series.map(function (sr, i) {
+      var min = Infinity, max = -Infinity;
+      sr.points.forEach(function (p) { if (p.v < min) min = p.v; if (p.v > max) max = p.v; });
+      if (!isFinite(min)) { min = 0; max = 1; }
+      var flat = Math.abs(max - min) < 1e-9;   // 常量信号：纵轴按该值居中
+      return {
+        name: sr.name, sig: sr.sig, points: sr.points,
+        color: PALETTE[i % PALETTE.length],
+        dataMin: min, dataMax: max, rawMin: min, rawMax: max, flat: flat,
+        min: min, max: max, cat: null
+      };
+    });
+    this.relayoutRanges();
+    if (keepView && hadData && series.length) {
+      this.viewStart = oldStart; this.viewEnd = oldEnd;
+      this.scheduleRender();
+    } else {
+      this.fitAll();
+    }
+  };
+  GraphicsView.prototype.setCursor = function (which, t) {
+    if (which === 'A') this.cursorA = t; else this.cursorB = t;
+    if (this.cb.onCursor) this.cb.onCursor(this.cursorA, this.cursorB, this.cursorMode);
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.toggleCursorMode = function (mode) {
+    var was = this.cursorMode;
+    this.cursorMode = (was === mode) ? null : mode;
+    this.cursorA = null; this.cursorB = null;
+    if (this.cursorMode === 'A') {
+      this.cursorA = (this.viewStart + this.viewEnd) / 2;
+    } else if (this.cursorMode === 'B') {
+      var span = this.viewEnd - this.viewStart;
+      this.cursorA = this.viewStart + span * 0.35;
+      this.cursorB = this.viewStart + span * 0.65;
+    }
+    if (this.cb.onCursor) this.cb.onCursor(this.cursorA, this.cursorB, this.cursorMode);
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.clearCursors = function () {
+    this.cursorMode = null; this.cursorA = null; this.cursorB = null;
+    if (this.cb.onCursor) this.cb.onCursor(null, null, null);
+    this.scheduleRender();
+  };
+  GraphicsView.prototype.setCurrentTime = function (t) { this.currentTime = t; this.scheduleRender(); };
+  GraphicsView.prototype.scheduleRender = function () {
+    var self = this;
+    if (this._raf) return;
+    this._raf = requestAnimationFrame(function () { self._raf = 0; self.render(); });
+  };
+  GraphicsView.prototype.resize = function () {
+    var r = this.canvas.getBoundingClientRect();
+    if (!r.width || !r.height) return;
+    var dpr = global.devicePixelRatio || 1;
+    this.canvas.width = Math.round(r.width * dpr);
+    this.canvas.height = Math.round(r.height * dpr);
+    this.ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+    this.width = r.width; this.height = r.height;
+    this.render();
+  };
+
+  GraphicsView.prototype.render = function () {
+    var ctx = this.ctx, W = this.width, H = this.height;
+    if (!W || !H) return;
+    ctx.clearRect(0, 0, W, H);
+    ctx.fillStyle = '#ffffff'; ctx.fillRect(0, 0, W, H);
+    var span = this.viewEnd - this.viewStart;
+
+    if (!this.series.length) {
+      ctx.fillStyle = '#9a9a9a'; ctx.font = '13px ' + getComputedStyle(document.body).fontFamily;
+      ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+      ctx.fillText('请先导入数据，或点击「示例数据」开始', W / 2, H / 2 - 8);
+      ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+      ctx.fillText('支持 .asc / .trc / .log / .txt 日志与 .dbc / .sym 数据库', W / 2, H / 2 + 14);
+      return;
+    }
+
+    var self = this;
+    var n = this.series.length;
+    // 枚举标签可能比数值长，左边界按最长标签自适应（78 ~ 220px）
+    var needW = 46;
+    if (this.showEnumAxis) {
+      ctx.font = '10px Consolas, monospace';
+      this.series.forEach(function (sr) {
+        if (!sr.cat) return;
+        sr.cat.forEach(function (v) {
+          var w = ctx.measureText(self.enumLabel(sr, v)).width;
+          if (w > needW) needW = w;
+        });
+      });
+    }
+    this.margin.left = Math.max(78, Math.min(220, Math.ceil(needW) + 12));
+
+    var L = this.margin.left, R = W - this.margin.right;
+    var T = this.margin.top, B = H - this.margin.bottom;
+    var PW = R - L, PH = B - T;
+    var laneH = PH / n;
+    var hoverLane = -1;
+    if (this.hoverY != null && this.hoverY >= T && this.hoverY <= B) {
+      hoverLane = Math.min(n - 1, Math.max(0, Math.floor((this.hoverY - T) / laneH)));
+    }
+
+    // lanes
+    this.series.forEach(function (sr, i) {
+      var y0 = T + i * laneH;
+      if (i % 2 === 1) { ctx.fillStyle = '#fbfbfb'; ctx.fillRect(L, y0, PW, laneH); }
+      if (i === hoverLane && self.cursorMode) { ctx.fillStyle = 'rgba(10,110,189,.05)'; ctx.fillRect(L, y0, PW, laneH); }
+      ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = 1;
+      ctx.beginPath(); ctx.moveTo(L, Math.round(y0) + 0.5); ctx.lineTo(R, Math.round(y0) + 0.5); ctx.stroke();
+
+      if (!sr.points.length) {
+        ctx.fillStyle = sr.color; ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+        ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+        ctx.fillText(sr.name, L + 6, y0 + 3);
+        ctx.fillStyle = '#bcbcbc'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
+        ctx.fillText('该信号在当前日志中无数据', L + PW / 2, y0 + laneH / 2 + 6);
+        return;
+      }
+
+      var top = y0 + 10, bot = y0 + laneH - 8;
+      var valToY = function (v) { return bot - (v - sr.min) / (sr.max - sr.min) * (bot - top); };
+
+      // 横向网格与纵轴刻度：有枚举定义时按取值逐条标注含义（Level 1 / Invalid …）
+      var ticks;
+      if (sr.cat) {
+        ticks = [];
+        for (var ci = sr.cat.length - 1; ci >= 0; ci--) {
+          var cv = sr.cat[ci];
+          ticks.push({ v: cv, text: self.enumLabel(sr, cv), named: !!(sr.sig && sr.sig.enum && sr.sig.enum[String(cv)] !== undefined) });
+        }
+      } else {
+        var mid = (sr.max + sr.min) / 2;
+        ticks = [sr.max, mid, sr.min].map(function (v, k) {
+          return { v: v, text: Number(v).toFixed(Math.abs(v) < 10 ? 1 : 0), named: k === 2 };
+        });
+      }
+      var lastLabelY = -99;
+      ticks.forEach(function (tk) {
+        var y = valToY(tk.v);
+        if (y < y0 + 1 || y > y0 + laneH - 1) return;
+        if (self.showGrid) {
+          ctx.strokeStyle = sr.cat ? '#e6e6e6' : (tk.named ? '#dcdcdc' : '#eeeeee');
+          ctx.lineWidth = 1;
+          ctx.beginPath(); ctx.moveTo(L, Math.round(y) + 0.5); ctx.lineTo(R, Math.round(y) + 0.5); ctx.stroke();
+        }
+        if (Math.abs(y - lastLabelY) < 11) return;  // 标签太密就隔条显示
+        lastLabelY = y;
+        ctx.font = '10px Consolas, monospace';
+        ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
+        ctx.fillStyle = sr.cat ? (tk.named ? '#4a4a4a' : '#a2a2a2') : '#777';
+        ctx.fillText(tk.text, L - 6, y);
+      });
+
+      // signal name label
+      ctx.fillStyle = sr.color; ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
+      ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      ctx.fillText(sr.name, L + 6, y0 + 3);
+
+      // curve
+      var pts = sr.points;
+      if (pts.length) {
+        // clip to this lane so Y-zoomed values never spill into neighbours
+        ctx.save();
+        ctx.beginPath(); ctx.rect(L, y0, PW, laneH); ctx.clip();
+        var i0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
+        var i1 = Math.min(pts.length, lowerBound(pts, self.viewEnd) + 1);
+        var count = i1 - i0;
+        ctx.strokeStyle = sr.color; ctx.lineWidth = 1.4; ctx.lineJoin = 'round';
+        ctx.beginPath();
+        if (count > PW * 2) {
+          var per = count / PW;
+          for (var px = 0; px < PW; px++) {
+            var a = i0 + Math.floor(px * per), b = Math.min(i1, i0 + Math.floor((px + 1) * per));
+            var mn = Infinity, mx = -Infinity;
+            for (var k = a; k < b; k++) { var vv = pts[k].v; if (vv < mn) mn = vv; if (vv > mx) mx = vv; }
+            if (!isFinite(mn)) continue;
+            var ya = valToY(mx), yb = valToY(mn);
+            if (yb === ya) yb = ya + 1;   // 平直段：给 1px 高度，否则零长度线段画不出来
+            ctx.moveTo(L + px, ya); ctx.lineTo(L + px, yb);
+          }
+        } else {
+          for (var j = i0; j < i1; j++) {
+            var x = self.timeToX(pts[j].t), y = valToY(pts[j].v);
+            if (j === i0) ctx.moveTo(x, y); else ctx.lineTo(x, y);
+          }
+        }
+        ctx.stroke();
+
+        // 观测圆点：只在鼠标所在的那一条信号通道里显示
+        if (i === hoverLane) {
+          var marks = [];
+          if (self.cursorMode === 'A' && self.cursorA != null) marks.push({ t: self.cursorA, c: '#d81b60' });
+          if (self.cursorMode === 'B') {
+            if (self.cursorA != null) marks.push({ t: self.cursorA, c: '#d81b60' });
+            if (self.cursorB != null) marks.push({ t: self.cursorB, c: '#00838f' });
+          }
+          marks.forEach(function (mk) {
+            var idx = lowerBound(pts, mk.t);
+            if (idx > 0 && idx <= pts.length) {
+              var p = pts[idx - 1];
+              var px = self.timeToX(mk.t), py = valToY(p.v);
+              if (px < L || px > R || py < y0 || py > y0 + laneH) return;
+              ctx.fillStyle = '#fff'; ctx.strokeStyle = mk.c; ctx.lineWidth = 1.5;
+              ctx.beginPath(); ctx.arc(px, py, 3.5, 0, Math.PI * 2); ctx.fill(); ctx.stroke();
+            }
+          });
+        }
+        ctx.restore();
+      }
+    });
+
+    // time axis
+    ctx.strokeStyle = '#cfcfcf'; ctx.lineWidth = 1;
+    ctx.beginPath(); ctx.moveTo(L, Math.round(B) + 0.5); ctx.lineTo(R, Math.round(B) + 0.5); ctx.stroke();
+    var step = niceStep(span, Math.max(3, Math.floor(PW / 110)));
+    var first = Math.ceil(self.viewStart / step) * step;
+    ctx.font = '10px Consolas, monospace'; ctx.textBaseline = 'top';
+    for (var tv = first; tv <= self.viewEnd + step * 1e-6; tv += step) {
+      var x = self.timeToX(tv);
+      if (x < L - 1 || x > R + 1) continue;
+      ctx.strokeStyle = '#e0e0e0';
+      ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, T); ctx.lineTo(Math.round(x) + 0.5, B + 4); ctx.stroke();
+      ctx.fillStyle = '#666'; ctx.textAlign = 'center';
+      ctx.fillText(fmtTime(tv, span), x, B + 6);
+    }
+    ctx.fillStyle = '#999'; ctx.textAlign = 'right'; ctx.fillText('[s]', R, B + 6);
+
+    // vertical markers
+    function marker(t, color, label) {
+      if (t == null) return;
+      var x = self.timeToX(t);
+      if (x < L || x > R) return;
+      ctx.strokeStyle = color; ctx.lineWidth = 1.2;
+      ctx.beginPath(); ctx.moveTo(Math.round(x) + 0.5, T); ctx.lineTo(Math.round(x) + 0.5, B); ctx.stroke();
+      ctx.fillStyle = color;
+      ctx.beginPath(); ctx.moveTo(x - 5, T); ctx.lineTo(x + 5, T); ctx.lineTo(x, T + 7); ctx.closePath(); ctx.fill();
+      if (label) {
+        ctx.font = '10px Consolas, monospace'; ctx.textAlign = x > R - 80 ? 'right' : 'left'; ctx.textBaseline = 'top';
+        ctx.fillText(label, x > R - 80 ? x - 6 : x + 6, T + 2);
+      }
+    }
+    if (this.currentTime != null) marker(this.currentTime, '#b06b00', null);
+    marker(this.cursorA, '#d81b60', 'A ' + fmtTime(this.cursorA, span));
+    marker(this.cursorB, '#00838f', 'B ' + fmtTime(this.cursorB, span));
+
+    // hover tooltip: only when a cursor mode is active（不再画随鼠标移动的虚线游标）
+    if (this.cursorMode && this.hoverX != null && this.hoverX >= L && this.hoverX <= R) {
+      var ht = this.xToTime(this.hoverX);
+      var lines = ['t = ' + fmtTime(ht, span) + ' s'];
+      var lane = Math.floor((self.hoverY - T) / laneH);
+      if (lane >= 0 && lane < self.series.length) {
+        var sr = self.series[lane];
+        var idx = lowerBound(sr.points, ht);
+        var v = idx > 0 ? sr.points[idx - 1].v : null;
+        var txt = v == null ? '--' : (self.cb.formatValue ? self.cb.formatValue(sr.sig, v) : Number(v).toFixed(2));
+        lines.push(sr.name + ': ' + txt);
+      }
+      ctx.font = '11px Consolas, monospace';
+      var tw = 0;
+      lines.forEach(function (ln) { tw = Math.max(tw, ctx.measureText(ln).width); });
+      tw += 14;
+      var th = lines.length * 15 + 8;
+      var tx = this.hoverX + 12 + tw > R ? this.hoverX - 12 - tw : this.hoverX + 12;
+      var ty = T + 8;
+      ctx.fillStyle = 'rgba(255,255,255,.96)'; ctx.strokeStyle = '#bbb';
+      ctx.fillRect(tx, ty, tw, th); ctx.strokeRect(tx, ty, tw, th);
+      ctx.fillStyle = '#333'; ctx.textAlign = 'left'; ctx.textBaseline = 'top';
+      lines.forEach(function (ln, i) { ctx.fillText(ln, tx + 7, ty + 5 + i * 15); });
+    }
+
+    // area selection rectangle (arbitrary rect: time + vertical range)
+    if (this.toolMode === 'select' && this.selectStart && this.hoverX != null) {
+      var sx = Math.max(L, Math.min(R, this.selectStart.x));
+      var ex = Math.max(L, Math.min(R, this.hoverX));
+      var sy = Math.max(T, Math.min(B, this.selectStart.y == null ? T : this.selectStart.y));
+      var ey = Math.max(T, Math.min(B, this.hoverY == null ? B : this.hoverY));
+      ctx.fillStyle = 'rgba(10,110,189,.10)';
+      ctx.strokeStyle = '#0a6ebd'; ctx.lineWidth = 1; ctx.setLineDash([4, 3]);
+      ctx.fillRect(Math.min(sx, ex), Math.min(sy, ey), Math.abs(ex - sx), Math.abs(ey - sy));
+      ctx.strokeRect(Math.min(sx, ex), Math.min(sy, ey), Math.abs(ex - sx), Math.abs(ey - sy));
+      ctx.setLineDash([]);
+    }
+  };
+
+  GraphicsView.sampleAt = function (series, t) {
+    if (t == null) return [];
+    return series.map(function (sr) {
+      var idx = lowerBound(sr.points, t);
+      var v = idx > 0 ? sr.points[idx - 1].v : null;
+      return { name: sr.name, value: v, sig: sr.sig };
+    });
+  };
+
+  global.GraphicsView = GraphicsView;
+})(window);

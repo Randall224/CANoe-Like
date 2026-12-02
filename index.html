@@ -1,0 +1,180 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>CANoe Like — 网页端 CAN 数据回放与分析</title>
+<link rel="icon" href="data:,">
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+  <header class="titlebar">
+    <div class="app-icon">CL</div>
+    <div class="title-text">CANoe Like&nbsp;&nbsp;—&nbsp;&nbsp;<span id="projectName">未导入数据</span></div>
+    <div class="file-chips">
+      <span class="file-chip empty" id="chipDbc" title="当前数据库：未导入"><b>DBC</b><i class="fc-name">未导入</i></span>
+      <span class="file-chip empty" id="chipTrace" title="当前数据文件：未导入"><b>数据</b><i class="fc-name">未导入</i></span>
+    </div>
+    <div class="top-actions">
+      <button class="top-btn" id="btnLoadDbc">导入 DBC/SYM</button>
+      <button class="top-btn" id="btnLoadTrace">导入数据</button>
+      <button class="top-btn" id="btnDemo">示例数据</button>
+    </div>
+    <div class="title-actions"><span class="pill" id="statusMode">Offline</span></div>
+  </header>
+
+  <nav class="menubar">
+    <button class="menu-tab active" data-ribbon="home">Home</button>
+    <button class="menu-tab" data-ribbon="analysis">Analysis</button>
+    <span class="menu-spacer"></span>
+    <button class="menu-mini" id="btnAbout">About</button>
+  </nav>
+
+  <div class="ribbon" id="ribbonHome">
+    <div class="ribbon-group">
+      <div class="group-body">
+        <button class="ribbon-btn tall mode active" data-mode="offline">Offline</button>
+        <button class="ribbon-btn tall mode" data-mode="realbus">Real Bus</button>
+        <button class="ribbon-btn tall mode disabled" data-mode="standalone" title="网页端暂不支持 Standalone">Standalone</button>
+      </div>
+      <div class="group-label">Mode</div>
+    </div>
+    <div class="ribbon-group">
+      <div class="group-body">
+        <button class="ribbon-btn tall" id="btnToggleFrames">报文列表</button>
+        <button class="ribbon-btn tall" id="btnToggleSelected">选中数据</button>
+      </div>
+      <div class="group-label">Windows</div>
+    </div>
+  </div>
+
+  <div class="ribbon hidden" id="ribbonAnalysis">
+    <div class="ribbon-group">
+      <div class="group-body">
+        <button class="ribbon-btn big" id="btnClearCursors"><span class="ribbon-icon">AB</span><span>清除游标</span></button>
+      </div>
+      <div class="group-label">Cursor</div>
+    </div>
+    <div class="ribbon-group">
+      <div class="group-body">
+        <button class="ribbon-btn big" id="btnZoomSelect"><span class="ribbon-icon">SEL</span><span>区域放大</span></button>
+      </div>
+      <div class="group-label">Zoom</div>
+    </div>
+    <div class="ribbon-group">
+      <div class="group-body">
+        <button class="ribbon-btn big" id="btnFit"><span class="ribbon-icon">ALL</span><span>全域适应</span></button>
+        <button class="ribbon-btn big" id="btnFitX"><span class="ribbon-icon">X</span><span>X 轴适应</span></button>
+        <button class="ribbon-btn big" id="btnFitY"><span class="ribbon-icon">Y</span><span>Y 轴适应</span></button>
+      </div>
+      <div class="group-label">Fit</div>
+    </div>
+    <div class="ribbon-group">
+      <div class="group-body">
+        <label class="inline"><input type="checkbox" id="chkGrid" checked> 显示网格</label>
+        <label class="inline"><input type="checkbox" id="chkFollow" checked> 列表跟随播放</label>
+      </div>
+      <div class="group-label">Display</div>
+    </div>
+  </div>
+
+  <main class="workspace">
+    <!-- 左栏：所有报文数据（可折叠） -->
+    <aside class="panel frame-panel" id="framePanel">
+      <div class="panel-head">
+        <button class="collapse-btn" id="btnCollapseFrames" title="折叠 / 展开所有报文区">‹</button>
+        <span class="panel-title">所有报文数据</span>
+        <span class="vertical-title">所有报文数据</span>
+        <span class="panel-meta" id="traceCount">0 frames</span>
+      </div>
+      <div class="frame-content">
+        <div class="filter-row">
+          <div class="filter-wrap">
+            <input type="text" id="traceFilter" class="filter-input" placeholder="搜索 ID / 报文名 / 信号名（模糊）">
+            <button class="filter-clear" id="btnClearFilter" title="清空搜索">×</button>
+          </div>
+        </div>
+        <div class="frame-table-head">
+          <span></span>
+          <button class="sort-head" data-sort="id">ID <span class="sort-arrow" id="sortArrowId"></span></button>
+          <button class="sort-head" data-sort="name">Name <span class="sort-arrow" id="sortArrowName"></span></button>
+          <span>DLC</span><span>Sig</span>
+        </div>
+        <div class="frame-list" id="traceBody"></div>
+        <div class="panel-foot">点击行查看数据 · 下拉报文勾选信号加入中栏</div>
+      </div>
+    </aside>
+    <div class="resizer" id="resizer1" title="拖动调整左栏宽度"></div>
+
+    <!-- 中栏：选中的报文数据 -->
+    <aside class="panel selected-panel" id="selectedPanel">
+      <div class="panel-head">
+        <span>选中的信号</span>
+        <span class="panel-meta" id="selMeta">--</span>
+      </div>
+      <div class="sel-signals" id="selSignals"></div>
+      <div class="panel-foot" id="selFoot">在左栏下拉报文中勾选信号</div>
+    </aside>
+    <div class="resizer" id="resizer2" title="拖动调整中栏宽度"></div>
+
+    <!-- 右栏：图像区 -->
+    <section class="graphics-panel">
+      <div class="playbar">
+        <div class="play-controls">
+          <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
+          <button class="play-btn" id="btnStop"><span class="ic">■</span> Stop</button>
+          <button class="play-btn" id="btnStep"><span class="ic">⤼</span> Step</button>
+          <button class="play-btn" id="btnAnimate"><span class="ic">▷|</span> Animate</button>
+          <button class="play-btn" id="btnBreak"><span class="ic">❚❚</span> Break</button>
+          <span class="play-sep"></span>
+          <label class="inline">速度 <select id="selSpeed">
+            <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+            <option value="1" selected>1×</option><option value="2">2×</option>
+            <option value="5">5×</option><option value="10">10×</option>
+            <option value="all">全部数据（不逐帧）</option>
+          </select></label>
+          <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
+          <label class="inline">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="10"> ms</label>
+        </div>
+        <div class="graphics-toolbar">
+          <button class="cursor-chip a" id="chipA">单游标</button>
+          <button class="cursor-chip b" id="chipB">双游标</button>
+          <span class="toolbar-sep"></span>
+          <label class="inline" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" id="chkEnumAxis" checked> 纵轴含义</label>
+          <span class="hover-info" id="hoverInfo">—</span>
+        </div>
+      </div>
+      <div class="canvas-wrap" id="canvasWrap">
+        <canvas id="graphics" aria-label="信号曲线绘图区"></canvas>
+      </div>
+      <div class="graphics-footer">
+        <span id="beginInfo">Begin: --</span>
+        <span id="endInfo">End: --</span>
+        <span id="divInfo">Div: --</span>
+        <span class="footer-delta">Δt <b id="cursorDelta">--</b></span>
+        <span class="footer-help">点「单游标 / 双游标」启用 · 拖动游标读数 · 滚轮缩放 · 右键拖动平移 · 双击全域适应</span>
+      </div>
+    </section>
+  </main>
+
+  <footer class="statusbar">
+    <span id="statusFrames">Frames: 0</span>
+    <span id="statusMessages">Messages: 0</span>
+    <span id="statusDb">Database: --</span>
+    <span class="status-spacer"></span>
+    <span id="statusRange">Range: --</span>
+    <span id="statusPlay">Stopped</span>
+  </footer>
+</div>
+
+<input type="file" id="fileDbc" accept=".dbc,.sym" hidden>
+<input type="file" id="fileTrace" accept=".asc,.trc,.log,.txt,.csv" hidden>
+<div class="toast hidden" id="toast"></div>
+<div class="tooltip hidden" id="tooltip"></div>
+
+<script src="parsers.js"></script>
+<script src="graphics.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
