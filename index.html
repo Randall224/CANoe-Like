@@ -30,7 +30,6 @@
   <div class="ribbon" id="ribbonMain">
     <div class="ribbon-group">
       <div class="group-body">
-        <button class="ribbon-btn tall mode active" data-mode="offline">Offline</button>
         <button class="ribbon-btn tall mode" data-mode="realbus">Real Bus</button>
         <button class="ribbon-btn tall mode disabled" data-mode="standalone" title="网页端暂不支持 Standalone">Standalone</button>
       </div>
@@ -161,8 +160,54 @@
 <div class="toast hidden" id="toast"></div>
 <div class="tooltip hidden" id="tooltip"></div>
 
+<!-- 实时总线连接对话框（需要本机运行 bridge/can_bridge.py） -->
+<div class="modal hidden" id="liveDialog">
+  <div class="modal-box">
+    <div class="modal-head">
+      <span>连接实时总线</span>
+      <button class="modal-x" id="liveClose" title="关闭">×</button>
+    </div>
+    <div class="modal-body">
+      <label class="modal-row"><span>桥接地址</span><input type="text" id="liveUrl" value="ws://127.0.0.1:8765"></label>
+      <label class="modal-row"><span>接口</span>
+        <select id="liveIface">
+          <option value="pcan">PCAN</option>
+          <option value="kvaser">Kvaser</option>
+          <option value="slcan">USB-CAN / SLCAN（串口）</option>
+          <option value="vector">Vector</option>
+          <option value="socketcan">SocketCAN</option>
+          <option value="demo">演示信号（无硬件）</option>
+        </select>
+      </label>
+      <label class="modal-row"><span>通道</span><input type="text" id="liveChannel" placeholder="PCAN_USBBUS1 / 0 / COM3"></label>
+      <label class="modal-row"><span>波特率</span>
+        <select id="liveBitrate">
+          <option value="125000">125 kbit/s</option>
+          <option value="250000">250 kbit/s</option>
+          <option value="500000" selected>500 kbit/s</option>
+          <option value="1000000">1 Mbit/s</option>
+        </select>
+      </label>
+      <label class="modal-row"><span>显示窗口</span>
+        <select id="liveWindow">
+          <option value="5">5 s</option>
+          <option value="10" selected>10 s</option>
+          <option value="30">30 s</option>
+          <option value="60">60 s</option>
+        </select>
+      </label>
+      <div class="modal-hint" id="liveStatus">未连接</div>
+    </div>
+    <div class="modal-foot">
+      <button class="play-btn" id="liveConnect">连接</button>
+      <button class="play-btn" id="liveDisconnect">断开</button>
+    </div>
+  </div>
+</div>
+
 <script src="parsers.js"></script>
 <script src="graphics.js"></script>
+<script src="live.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

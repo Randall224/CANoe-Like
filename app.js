@@ -12,7 +12,8 @@
     allSeries: [], activeSeries: [], selectedIndex: -1,
     playing: false, mode: 'standard', time: 0, firstTime: 0, lastTime: 0,
     speed: 1, instant: false, loop: false, animateMs: 100, lastRaf: 0, animateAcc: 0,
-    follow: true, lastValueUpdate: 0
+    follow: true, lastValueUpdate: 0,
+    live: { on: false, link: null, window: 10, frames: [], timer: 0, rate: 0, dropped: 0, interface: '', channel: '' }
   };
   var view = null;
 
@@ -70,7 +71,7 @@
   };
   function bindTooltips() {
     Object.keys(TIPS).forEach(function (id) { var el = $(id); if (el) el.dataset.tip = TIPS[id]; });
-    document.querySelector('[data-mode="realbus"]').dataset.tip = 'Real Bus 尚未实现：浏览器需要本地硬件桥接服务（WebSocket / WebUSB）才能连接真实设备';
+    document.querySelector('[data-mode="realbus"]').dataset.tip = '连接实时总线（先运行 bridge/can_bridge.py）';
     var tip = $('tooltip');
     document.querySelectorAll('[data-tip]').forEach(function (el) {
       el.addEventListener('mouseenter', function () {
@@ -260,6 +261,7 @@
     requestAnimationFrame(tick);
   }
   function startPlayback(mode) {
+    if (state.live.on) { toast('实时总线模式下不使用回放', true); return; }
     if (!state.frames.length) { toast('请先导入日志数据', true); return; }
     state.mode = mode || 'standard';
     if (state.instant) {
@@ -329,6 +331,148 @@
     }
     state.selectedIndex = -1; renderMsgList();
   }
+  /* ---------- live bus (bridge/can_bridge.py over WebSocket) ---------- */
+  function setLiveUI(on) {
+    $('statusMode').textContent = on ? 'Live' : 'Offline';
+    $('statusMode').classList.toggle('live', on);
+    ['btnStart', 'btnStop', 'btnStep', 'btnAnimate', 'btnBreak'].forEach(function (id) {
+      var b = $(id); if (b) b.disabled = on;
+    });
+    $('statusPlay').textContent = on ? 'Live' : 'Stopped';
+    $('statusPlay').classList.toggle('running', on);
+    var rb = document.querySelector('[data-mode="realbus"]');
+    if (rb) rb.classList.toggle('active', on);
+  }
+  function openLiveDialog() {
+    $('liveDialog').classList.remove('hidden');
+    $('liveStatus').textContent = state.live.on ? '已连接（点“断开”结束）' : '未连接';
+    $('liveStatus').className = 'modal-hint' + (state.live.on ? ' ok' : '');
+  }
+  function closeLiveDialog() { $('liveDialog').classList.add('hidden'); }
+
+  function connectLive() {
+    if (!state.db) { toast('实时模式需要先导入 DBC', true); return; }
+    var url = $('liveUrl').value.trim() || 'ws://127.0.0.1:8765';
+    var cfg = {
+      interface: $('liveIface').value,
+      channel: $('liveChannel').value.trim(),
+      bitrate: parseInt($('liveBitrate').value, 10) || 500000
+    };
+    state.live.window = parseFloat($('liveWindow').value) || 10;
+    var hint = $('liveStatus');
+    hint.className = 'modal-hint'; hint.textContent = '连接中…';
+
+    if (!state.live.link) {
+      state.live.link = new LiveLink({
+        onStatus: function (st) {
+          if (st.state === 'open') {
+            startLiveSession(st);
+            hint.className = 'modal-hint ok';
+            hint.textContent = '已连接：' + st.interface + (st.channel ? ' / ' + st.channel : '') +
+              (st.bitrate ? ' @ ' + st.bitrate + ' bit/s' : '');
+            toast('实时总线已连接：' + st.interface);
+            setTimeout(closeLiveDialog, 350);   // 连上就收起对话框，方便去左栏选信号
+          } else if (st.state === 'error') {
+            hint.className = 'modal-hint err';
+            hint.textContent = '打开总线失败：' + (st.message || '');
+            toast('打开总线失败：' + (st.message || ''), true);
+            stopLiveSession();
+          } else if (st.state === 'closed') {
+            stopLiveSession();
+            hint.className = 'modal-hint';
+            hint.textContent = '已断开';
+          }
+        },
+        onFrames: liveOnFrames,
+        onStats: function (s) {
+          state.live.rate = s.fps || 0;
+          state.live.dropped = s.dropped || 0;
+          if (state.live.on) {
+            $('statusFrames').textContent = 'Frames: ' + s.total + ' · ' + s.fps + '/s' +
+              (s.dropped ? ' · 丢 ' + s.dropped : '');
+          }
+        },
+        onError: function (m) { hint.className = 'modal-hint err'; hint.textContent = m; toast(m, true); },
+        onClose: function () {
+          if (state.live.on) stopLiveSession();
+          hint.className = 'modal-hint'; hint.textContent = '未连接';
+        }
+      });
+    }
+    state.live.link.cfg = cfg;
+    state.live.link.open(url);
+  }
+
+  function startLiveSession(info) {
+    state.live.on = true;
+    state.live.interface = info.interface || '';
+    state.live.channel = info.channel || '';
+    state.live.frames = [];
+    state.frames = state.live.frames;
+    state.framesById = new Map();
+    state.time = 0; state.firstTime = 0; state.lastTime = 0;
+    state.allSeries = []; state.activeSeries = [];
+    view.clearCursors();
+    view.setData([], false);
+    view.viewStart = 0; view.viewEnd = state.live.window;
+    setFileChip('chipTrace', '实时总线 (' + state.live.interface + ')', 'live · WS');
+    setLiveUI(true);
+    clearInterval(state.live.timer);
+    state.live.timer = setInterval(liveTick, 250);
+  }
+  function stopLiveSession() {
+    state.live.on = false;
+    clearInterval(state.live.timer);
+    state.live.timer = 0;
+    state.live.frames = [];
+    state.frames = []; state.framesById = new Map();
+    state.allSeries = []; state.activeSeries = [];
+    view.setData([], false);
+    setLiveUI(false);
+    setFileChip('chipTrace', '', '');
+    $('statusFrames').textContent = 'Frames: 0';
+    renderSelected();
+  }
+  function liveOnFrames(items) {
+    if (!state.live.on || !items || !items.length) return;
+    var arr = state.live.frames;
+    for (var i = 0; i < items.length; i++) {
+      var f = items[i];
+      arr.push({
+        time: f.t, channel: (f.ch || 0) + 1, id: f.id, extended: !!f.ext,
+        dir: f.dir || 'Rx', dlc: f.dlc, bus: 'CAN', data: f.data
+      });
+    }
+    if (arr.length > 200000) arr.splice(0, arr.length - 150000);   // 兜底，防止不刷新的极端情况
+  }
+  function liveTick() {
+    if (!state.live.on) return;
+    var arr = state.live.frames;
+    if (!arr.length) return;
+    var last = arr[arr.length - 1].time;
+    var win = state.live.window || 10;
+    var cutoff = last - win - 5;
+    var drop = 0;
+    while (drop < arr.length && arr[drop].time < cutoff) drop++;
+    if (drop > 0) arr.splice(0, drop);
+
+    state.time = last;
+    state.lastTime = last;
+    state.firstTime = arr[0] ? arr[0].time : last;
+    buildFrameIndex();
+    rebuildSeries();
+    updatePlot(true);
+    view.viewStart = Math.max(0, last - win);
+    view.viewEnd = last + win * 0.02;
+    view.clampCursors();
+    view.scheduleRender();
+    renderSelected();
+    $('beginInfo').textContent = 'Begin: ' + view.viewStart.toFixed(3);
+    $('endInfo').textContent = 'End: ' + view.viewEnd.toFixed(3);
+    $('divInfo').textContent = 'Div: ' + (win / 10).toFixed(3) + ' s';
+    $('statusRange').textContent = 'Window: ' + win + ' s';
+  }
+
   function setFrames(frames, meta) {
     state.frames = frames; buildFrameIndex();
     state.firstTime = frames.length ? frames[0].time : 0;
@@ -368,6 +512,7 @@
     return { frames: frames, db: db, meta: { filename: 'BCMTest_demo.asc' } };
   }
   function loadDemo() {
+    if (state.live.on) stopLiveSession();
     var d = makeDemo();
     state.db = d.db; state.selectedSigs.clear(); state.expandedMsgs.clear();
     buildMsgMap(); setFrames(d.frames, d.meta);
@@ -479,8 +624,17 @@
     };
     $('chkFollow').onchange = function () { state.follow = this.checked; };
     $('btnAbout').onclick = function () { toast('CANoe Like — 浏览器端 CAN 日志回放与游标分析原型'); };
-    document.querySelector('[data-mode="realbus"]').onclick = function () {
-      toast('Real Bus 尚未实现：浏览器需要本地硬件桥接服务（WebSocket / WebUSB）才能连接真实设备', true);
+    document.querySelector('[data-mode="realbus"]').onclick = openLiveDialog;
+    $('liveClose').onclick = closeLiveDialog;
+    $('liveDialog').addEventListener('mousedown', function (e) {
+      if (e.target.id === 'liveDialog') closeLiveDialog();
+    });
+    $('liveConnect').onclick = connectLive;
+    $('liveDisconnect').onclick = function () {
+      if (state.live.link) state.live.link.stop();
+      stopLiveSession();
+      $('liveStatus').className = 'modal-hint';
+      $('liveStatus').textContent = '已断开';
     };
 
     $('traceFilter').addEventListener('input', applyFilter);
@@ -530,6 +684,7 @@
         var db = Parsers.parseDatabase(text, name);
         if (!db.messages.length) { toast('未解析到报文定义，请检查 DBC / SYM 文件', true); return; }
         var replacing = !!state.db;
+        if (state.live.on) stopLiveSession();
         state.db = db; state.selectedSigs.clear(); state.expandedMsgs.clear();
         buildMsgMap(); rebuildSeries();
         $('traceFilter').value = ''; applyFilter();
@@ -546,6 +701,7 @@
         var parsed = Parsers.parseTrace(text, name);
         if (!parsed.frames.length) { toast('未解析到有效报文，请检查日志格式', true); return; }
         var replacing = !!state.frames.length;
+        if (state.live.on) stopLiveSession();
         stopPlayback(true);
         if (view) view.clearCursors();
         setFrames(parsed.frames, parsed.meta); autoFitWidths();

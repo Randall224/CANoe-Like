@@ -249,6 +249,38 @@ body.focus-mode { overflow: hidden; }
   z-index: 60; box-shadow: 0 2px 8px rgba(0,0,0,.2);
 }
 .toast.err { background: var(--red); }
+
+/* 实时总线对话框 */
+.modal {
+  position: fixed; inset: 0; z-index: 70; background: rgba(20, 28, 38, .35);
+  display: flex; align-items: center; justify-content: center;
+}
+.modal.hidden { display: none; }
+.modal-box {
+  width: 420px; background: #fff; border: 1px solid var(--border-strong); border-radius: 5px;
+  box-shadow: 0 10px 30px rgba(0,0,0,.25); overflow: hidden;
+}
+.modal-head {
+  display: flex; align-items: center; justify-content: space-between;
+  padding: 8px 12px; background: linear-gradient(#fff, #f4f4f4); border-bottom: 1px solid var(--border);
+  font-size: 12px; color: #333; font-weight: 600;
+}
+.modal-x { border: 0; background: transparent; font-size: 16px; line-height: 1; color: #888; cursor: pointer; }
+.modal-x:hover { color: var(--accent); }
+.modal-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
+.modal-row { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #555; }
+.modal-row span { width: 68px; flex: 0 0 68px; text-align: right; }
+.modal-row input, .modal-row select {
+  flex: 1; height: 24px; border: 1px solid #c8c8c8; border-radius: 3px; padding: 0 6px;
+  font-size: 11px; background: #fff;
+}
+.modal-hint { font-size: 11px; color: #777; background: #f7f7f7; border: 1px solid #e6e6e6; border-radius: 3px; padding: 6px 8px; min-height: 18px; }
+.modal-hint.ok { color: #2b7a2b; background: #f2f8f2; border-color: #cfe4cf; }
+.modal-hint.err { color: #c62828; background: #fdf3f3; border-color: #f0cfcf; }
+.modal-foot { display: flex; justify-content: flex-end; gap: 8px; padding: 10px 12px; border-top: 1px solid var(--border); background: #fafafa; }
+.play-btn:disabled { opacity: .45; cursor: not-allowed; }
+.play-btn:disabled:hover { background: #fff; border-color: #c8c8c8; }
+#statusMode.live { background: #ffe9cc; border-color: #e0a458; color: #a35a00; }
 .tooltip {
   position: fixed; z-index: 80; max-width: 300px; background: #2b2b2b; color: #fff;
   padding: 6px 9px; border-radius: 4px; font-size: 11px; line-height: 1.5; pointer-events: none;

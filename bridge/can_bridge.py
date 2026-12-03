@@ -1,0 +1,281 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""CANoe Like —— CAN 总线 → WebSocket 桥接服务
+
+浏览器无法直接访问 PCAN / Kvaser / USB-CAN 这类 USB 设备，所以需要一个本机
+小服务把总线帧转成 WebSocket 推给网页。
+
+用法：
+    # 用 PCAN，500 kbit/s
+    python can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000
+
+    # 用 Kvaser（通道号 0）
+    python can_bridge.py --interface kvaser --channel 0 --bitrate 500000
+
+    # USB-CAN / SLCAN 串口
+    python can_bridge.py --interface slcan --channel COM3 --bitrate 500000
+
+    # 没有硬件时用内置演示信号
+    python can_bridge.py --interface demo
+
+依赖：python-can（真实硬件需要）；websockets。
+    pip install python-can websockets
+
+网页端在 Real Bus 对话框里填 ws://127.0.0.1:8765，选同样的接口/通道/波特率即可。
+接口与通道也可以由网页下发（对话框里选什么就用什么），命令行参数只是默认值。
+
+协议（JSON 文本帧）：
+    客户端 → 服务端
+        {"cmd":"start","interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
+        {"cmd":"stop"}
+        {"cmd":"ping"}
+    服务端 → 客户端
+        {"type":"hello","version":"1.1","python_can":true}
+        {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
+        {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}
+        {"type":"stats","fps":123.4,"total":4567}
+"""
+
+import argparse
+import asyncio
+import json
+import math
+import threading
+import time
+
+try:
+    import can
+except Exception:  # pragma: no cover - 没装 python-can 时只能用 demo
+    can = None
+
+try:
+    from websockets.asyncio.server import serve as ws_serve
+except Exception:  # 兼容老版本 websockets
+    from websockets.server import serve as ws_serve
+
+BRIDGE_VERSION = "1.1"
+SEND_BATCH = 300          # 一次最多合并多少帧
+SEND_INTERVAL = 0.02      # 合并窗口（秒）
+MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
+
+
+class Session:
+    """一个网页连接对应一个会话：开/关总线、收帧、批量推送。"""
+
+    def __init__(self, ws, loop):
+        self.ws = ws
+        self.loop = loop
+        self.bus = None
+        self.thread = None
+        self.stop_flag = threading.Event()
+        self.queue = asyncio.Queue(maxsize=MAX_QUEUE)
+        self.state = "closed"
+        self.t0 = time.monotonic()
+        self.total = 0
+        self.dropped = 0
+
+    # ---------- 线程 → 事件循环 ----------
+    def _push(self, item):
+        try:
+            self.loop.call_soon_threadsafe(self._enqueue, item)
+        except RuntimeError:
+            pass
+
+    def _enqueue(self, item):
+        try:
+            self.queue.put_nowait(item)
+        except asyncio.QueueFull:
+            self.dropped += 1
+
+    # ---------- 总线读取 ----------
+    def _bus_loop(self):
+        while not self.stop_flag.is_set():
+            try:
+                msg = self.bus.recv(timeout=0.1)
+            except Exception as exc:  # 设备被拔掉等
+                self._push({"type": "status", "state": "error", "message": str(exc)})
+                return
+            if msg is None:
+                continue
+            self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
+                       list(msg.data), msg.channel, bool(msg.is_rx))
+
+    def _emit(self, can_id, ext, dlc, data, ch, is_rx):
+        self.total += 1
+        self._push({
+            "type": "frame",
+            "t": round(time.monotonic() - self.t0, 6),
+            "id": int(can_id),
+            "ext": bool(ext),
+            "dlc": int(dlc),
+            "data": [int(b) for b in data],
+            "ch": ch if isinstance(ch, int) else 0,
+            "dir": "Rx" if is_rx else "Tx",
+        })
+
+    # ---------- 演示信号（无硬件时用） ----------
+    def _demo_loop(self, rate):
+        period = 1.0 / max(1.0, rate)
+        nxt = time.monotonic()
+        while not self.stop_flag.is_set():
+            t = time.monotonic() - self.t0
+            fuel = 0 if t % 24 < 6 else 1 if t % 24 < 12 else 2 if t % 24 < 18 else 3
+            speed = max(0.0, 20 + 26 * math.sin(t / 3.1) + 9 * math.sin(t / 0.7))
+            dist = 1.2 + 1.1 * (1 + math.sin(t / 2.3))
+            temp = 24 + 3 * math.sin(t / 11)
+            sv = max(0, min(2000, int(round(speed * 10))))
+            dv = max(0, min(6000, int(round(dist * 100))))
+            tv = max(0, min(255, int(round(temp + 40))))
+            self._emit(0x123, False, 8,
+                       [fuel & 0x0F, sv & 0xFF, (sv >> 8) & 0xFF,
+                        dv & 0xFF, (dv >> 8) & 0xFF, tv, 0, 0],
+                       0, True)
+            nxt += period
+            sleep = nxt - time.monotonic()
+            if sleep > 0:
+                time.sleep(sleep)
+            else:
+                nxt = time.monotonic()   # 跟不上就重新对齐，避免越拖越远
+
+    # ---------- 会话控制 ----------
+    async def start(self, cfg):
+        await self.stop()
+        iface = str(cfg.get("interface") or "demo").lower()
+        channel = cfg.get("channel") or None
+        bitrate = cfg.get("bitrate")
+        self.t0 = time.monotonic()
+        self.total = 0
+        self.dropped = 0
+
+        if iface == "demo":
+            rate = float(cfg.get("demo_rate") or 200)
+            self.thread = threading.Thread(target=self._demo_loop, args=(rate,), daemon=True)
+        else:
+            if can is None:
+                raise RuntimeError("未安装 python-can，无法打开真实硬件：pip install python-can")
+            kwargs = {"interface": iface}
+            if channel not in (None, ""):
+                kwargs["channel"] = int(channel) if str(channel).isdigit() else channel
+            if bitrate:
+                kwargs["bitrate"] = int(bitrate)
+            self.bus = can.Bus(**kwargs)
+            self.thread = threading.Thread(target=self._bus_loop, daemon=True)
+
+        self.stop_flag.clear()
+        self.thread.start()
+        self.state = "open"
+
+    async def stop(self):
+        self.stop_flag.set()
+        if self.thread and self.thread.is_alive():
+            await self.loop.run_in_executor(None, self.thread.join, 1.5)
+        self.thread = None
+        if self.bus is not None:
+            try:
+                self.bus.shutdown()
+            except Exception:
+                pass
+            self.bus = None
+        self.state = "closed"
+
+    # ---------- 推送循环 ----------
+    async def pump(self):
+        last_stat = time.monotonic()
+        stat_total = 0
+        while True:
+            batch = [await self.queue.get()]
+            deadline = time.monotonic() + SEND_INTERVAL
+            while len(batch) < SEND_BATCH and time.monotonic() < deadline:
+                try:
+                    batch.append(self.queue.get_nowait())
+                except asyncio.QueueEmpty:
+                    break
+
+            frames, notices = [], []
+            for item in batch:
+                if item.get("type") == "frame":
+                    item.pop("type")
+                    frames.append(item)
+                else:
+                    notices.append(item)
+
+            for n in notices:
+                await self.ws.send(json.dumps(n))
+            if frames:
+                await self.ws.send(json.dumps({"type": "frames", "items": frames}))
+
+            now = time.monotonic()
+            if now - last_stat >= 1.0:
+                fps = (self.total - stat_total) / (now - last_stat)
+                stat_total = self.total
+                last_stat = now
+                await self.ws.send(json.dumps({"type": "stats", "fps": round(fps, 1),
+                                               "total": self.total, "dropped": self.dropped}))
+
+
+async def handler(ws, *args):
+    loop = asyncio.get_running_loop()
+    sess = Session(ws, loop)
+    await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
+                              "python_can": can is not None}))
+    pump_task = asyncio.create_task(sess.pump())
+    try:
+        async for raw in ws:
+            try:
+                msg = json.loads(raw)
+            except Exception:
+                continue
+            cmd = msg.get("cmd")
+            if cmd == "start":
+                try:
+                    await sess.start(msg)
+                    await ws.send(json.dumps({
+                        "type": "status", "state": "open",
+                        "interface": msg.get("interface") or "demo",
+                        "channel": msg.get("channel") or "",
+                        "bitrate": msg.get("bitrate") or 0,
+                    }))
+                    print(f"[bridge] open interface={msg.get('interface')} "
+                          f"channel={msg.get('channel')} bitrate={msg.get('bitrate')}")
+                except Exception as exc:
+                    await ws.send(json.dumps({"type": "status", "state": "error",
+                                              "message": str(exc)}))
+                    print(f"[bridge] open failed: {exc}")
+            elif cmd == "stop":
+                await sess.stop()
+                await ws.send(json.dumps({"type": "status", "state": "closed"}))
+                print("[bridge] closed")
+            elif cmd == "ping":
+                await ws.send(json.dumps({"type": "pong"}))
+    except Exception:
+        pass
+    finally:
+        pump_task.cancel()
+        await sess.stop()
+
+
+async def main_async(args):
+    async with ws_serve(handler, args.host, args.port, max_queue=64):
+        print(f"[bridge] listening on ws://{args.host}:{args.port}")
+        print(f"[bridge] python-can: {'可用' if can else '未安装（只有 demo 接口可用）'}")
+        if args.interface:
+            print(f"[bridge] 默认接口: {args.interface} {args.channel or ''} {args.bitrate or ''}")
+        await asyncio.Future()
+
+
+def main():
+    ap = argparse.ArgumentParser(description="CANoe Like CAN→WebSocket 桥接服务")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--interface", default="", help="pcan / kvaser / slcan / vector / socketcan / demo")
+    ap.add_argument("--channel", default="", help="PCAN_USBBUS1 / 0 / COM3 / can0")
+    ap.add_argument("--bitrate", default="", help="125000 / 250000 / 500000 / 1000000")
+    args = ap.parse_args()
+    try:
+        asyncio.run(main_async(args))
+    except KeyboardInterrupt:
+        print("\n[bridge] bye")
+
+
+if __name__ == "__main__":
+    main()

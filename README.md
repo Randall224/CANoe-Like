@@ -129,7 +129,66 @@ OFF (0)          ← 值 0
 | `*.asc` | 是 | 经典 Vector ASCII 日志，兼容 `1 10A Rx d 8 ...` 这种方向写在 ID 与 `d` 之间的写法 |
 | `*.trc` / `*.log` / `*.txt` | 是 | 文本帧格式，按行解析 |
 | `*.blf` | 否 | 二进制格式，未实现 |
-| Real Bus | 否 | 浏览器访问不到 CAN 硬件，需要本地桥接服务（WebSocket / WebUSB） |
+| Real Bus | 是 | 通过本机桥接服务 `bridge/can_bridge.py` 接真实硬件，见下一节 |
+
+---
+
+## 实时总线（Real Bus）
+
+浏览器拿不到 USB CAN 设备（PCAN / Kvaser / USB-CAN 都是厂商驱动 + 私有 USB 协议），
+所以实时模式走一个**本机桥接服务**：桥接服务用 python-can 打开硬件，把收到的帧通过
+WebSocket 推给网页。
+
+```
+CAN 设备 ──USB──> can_bridge.py ──WebSocket──> 浏览器页面
+```
+
+### 1. 安装依赖
+
+```bash
+pip install -r bridge/requirements.txt     # python-can + websockets
+```
+
+### 2. 启动桥接服务
+
+```bash
+# PCAN（500 kbit/s）
+python bridge/can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000
+
+# Kvaser（通道 0）
+python bridge/can_bridge.py --interface kvaser --channel 0 --bitrate 500000
+
+# USB-CAN / SLCAN（串口）
+python bridge/can_bridge.py --interface slcan --channel COM3 --bitrate 500000
+
+# 没有硬件：内置演示信号（0x123，200 帧/秒）
+python bridge/can_bridge.py --interface demo
+```
+
+服务默认监听 `ws://127.0.0.1:8765`，可用 `--port` 改。
+
+### 3. 网页端连接
+
+1. 先导入 DBC（信号要靠数据库解码）；
+2. 点工具栏 **Real Bus**，填桥接地址、选**接口**与**波特率**、填**通道**；
+3. 点 **连接** —— 对话框自动收起，右上角状态变 `Live`，`数据` 标签显示「实时总线」；
+4. 左栏展开报文、勾选信号，图像开始滚动；中栏卡片同步显示当前值 / Min / Max。
+
+| 接口 | 通道写法 | 说明 |
+|---|---|---|
+| `pcan` | `PCAN_USBBUS1` / `PCAN_USBBUS2` | 需要安装 PEAK 驱动 |
+| `kvaser` | `0` / `1` | 通道号，需 Kvaser 驱动 |
+| `slcan` | `COM3` / `/dev/ttyUSB0` | USB-CAN 模块的串口（SLCAN/LAWICEL 协议） |
+| `vector` | `0` | Vector 驱动 + XL 库 |
+| `socketcan` | `can0` | 仅 Linux |
+| `demo` | 留空 | 无硬件时生成演示信号 |
+
+### 实时模式的行为
+
+- 图像按「显示窗口」（5 / 10 / 30 / 60 s）滚动，只保留 `窗口 + 5 s` 的帧，内存不会涨；
+- 回放按钮（Start / Stop / Step / Animate / Break）在实时模式下禁用；
+- 游标、区域放大、**纵轴含义**照常可用；再点 **Real Bus** → **断开** 即可结束；
+- 状态栏实时显示累计帧数与帧率，桥接端丢帧会标注「丢 N」。
 
 ---
 
@@ -137,11 +196,13 @@ OFF (0)          ← 值 0
 
 | 文件 | 职责 |
 |---|---|
-| `index.html` | 页面骨架：Ribbon、三栏、播放条、图像容器 |
+| `index.html` | 页面骨架：工具栏、三栏、播放条、图像容器、连接对话框 |
 | `style.css` | 全部样式（浅色工程风） |
 | `parsers.js` | DBC/SYM 与 ASC/TRC/LOG 解析、信号解码、值表格式化 |
 | `graphics.js` | Canvas 绘图：分通道曲线、游标、缩放、枚举纵轴、区域选择 |
-| `app.js` | 三栏联动、回放引擎、中栏卡片、按钮绑定 |
+| `live.js` | 实时总线的 WebSocket 客户端（连接状态、帧/统计回调） |
+| `app.js` | 三栏联动、回放引擎、实时模式、中栏卡片、按钮绑定 |
+| `bridge/can_bridge.py` | CAN → WebSocket 桥接服务（python-can 后端 + demo 后端） |
 
 数据文件（`*.dbc / *.sym / *.asc / *.trc / *.blf / *.log`）与本地工作目录 `.workbuddy/` 已在
 `.gitignore` 中排除，不会进入版本库。
@@ -152,4 +213,6 @@ OFF (0)          ← 值 0
 
 - 一次导入会把整段日志读进内存（实测 17 万帧约 0.5 s），超大文件未做分片；
 - 只按 DBC 里的信号定义解码，日志里出现但 DBC 未定义的报文不会显示；
-- 时间轴以日志原始秒数为单位，不换算绝对时间。
+- 时间轴以日志原始秒数为单位，不换算绝对时间；
+- 实时模式需要本机跑 `bridge/can_bridge.py`（Python + python-can），网页本身不能直接开 USB 设备；
+  多通道同时采集需要在桥接端合并成同一路推送（当前一次只开一路）。
