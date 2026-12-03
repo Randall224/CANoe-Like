@@ -466,18 +466,36 @@
         var i0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
         var i1 = Math.min(pts.length, lowerBound(pts, self.viewEnd) + 1);
         var count = i1 - i0;
+        // 数据在屏幕上实际占据的像素范围（缩放后必须按时间映射，不能按点序号铺满）
+        var xFrom = Math.max(L, self.timeToX(pts[0].t));
+        var xTo = Math.min(R, self.timeToX(pts[pts.length - 1].t));
         ctx.strokeStyle = sr.color; ctx.lineWidth = 1.4; ctx.lineJoin = 'round';
         ctx.beginPath();
-        if (count > PW * 2) {
-          var per = count / PW;
-          for (var px = 0; px < PW; px++) {
-            var a = i0 + Math.floor(px * per), b = Math.min(i1, i0 + Math.floor((px + 1) * per));
-            var mn = Infinity, mx = -Infinity;
-            for (var k = a; k < b; k++) { var vv = pts[k].v; if (vv < mn) mn = vv; if (vv > mx) mx = vv; }
-            if (!isFinite(mn)) continue;
-            var ya = valToY(mx), yb = valToY(mn);
-            if (yb === ya) yb = ya + 1;   // 平直段：给 1px 高度，否则零长度线段画不出来
-            ctx.moveTo(L + px, ya); ctx.lineTo(L + px, yb);
+        if (xTo < xFrom) {
+          // 数据完全不在视野内，不画
+        } else if (xTo - xFrom < 1) {
+          // 整段数据被压缩到 1px 以内：画一条竖线示意
+          var yAll = valToY(pts[0].v);
+          ctx.moveTo(xFrom, yAll); ctx.lineTo(xFrom, yAll + 1);
+        } else if (count > 2 * (xTo - xFrom)) {
+          // 密集段：逐像素列按“该列对应的时间区间”取 min/max，位置才随缩放正确变化
+          var lastY = null;
+          for (var px = Math.floor(xFrom); px <= Math.ceil(xTo); px++) {
+            var t0 = self.xToTime(px), t1 = self.xToTime(px + 1);
+            var a = Math.max(i0, lowerBound(pts, t0));
+            var b = Math.min(i1, lowerBound(pts, t1));
+            if (b > a) {
+              var mn = Infinity, mx = -Infinity;
+              for (var k = a; k < b; k++) { var vv = pts[k].v; if (vv < mn) mn = vv; if (vv > mx) mx = vv; }
+              var yHi = valToY(mx), yLo = valToY(mn);
+              var yFirst = valToY(pts[a].v), yLast = valToY(pts[b - 1].v);
+              if (lastY != null) { ctx.moveTo(px - 1, lastY); ctx.lineTo(px, yFirst); }
+              if (yLo === yHi) yLo = yHi + 1;   // 平直段：给 1px 高度，否则零长度线段画不出来
+              ctx.moveTo(px, yHi); ctx.lineTo(px, yLo);
+              lastY = yLast;
+            } else if (lastY != null) {
+              ctx.moveTo(px - 1, lastY); ctx.lineTo(px, lastY);   // 列内无采样点：保持上一值
+            }
           }
         } else {
           for (var j = i0; j < i1; j++) {
