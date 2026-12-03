@@ -1,0 +1,383 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""CANoe Like —— 本地桥接管理器
+
+职责：
+  1. 托管本页面的静态文件（只监听 127.0.0.1）；
+  2. 提供 /api/devices：检测 PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN；
+  3. 提供 /api/bridge/start|stop|status：按网页选择启动 / 停止 can_bridge.py。
+
+浏览器不能枚举本机硬件，也不能启动本地进程，所以“网页选设备 → 自动检测 →
+自动启动桥接”这条链路必须由这个本机小服务完成。直接双击 start_realtime.bat
+即可同时启动管理器和浏览器。
+
+接口（JSON）：
+  GET  /api/ping
+  GET  /api/devices
+  POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
+  POST /api/bridge/stop
+  GET  /api/bridge/status
+"""
+
+import argparse
+import collections
+import importlib.util
+import json
+import mimetypes
+import os
+import socket
+import subprocess
+import sys
+import threading
+import time
+import webbrowser
+from concurrent.futures import ThreadPoolExecutor, as_completed
+from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from pathlib import Path
+from urllib.parse import parse_qs, unquote, urlparse
+
+HERE = Path(__file__).resolve().parent
+ROOT = HERE.parent
+BRIDGE_SCRIPT = HERE / "can_bridge.py"
+VERSION = "1.0"
+
+# 可被网页选择的真实硬件接口；demo 不依赖硬件，永远可用
+INTERFACES = [
+    ("pcan", "PCAN"),
+    ("kvaser", "Kvaser"),
+    ("slcan", "USB-CAN / SLCAN（串口）"),
+    ("vector", "Vector"),
+    ("socketcan", "SocketCAN"),
+]
+
+
+def _port_open(host, port, timeout=0.15):
+    """端口上是否已有服务在监听（用来判断桥接是否已就绪）。"""
+    try:
+        with socket.create_connection((host, port), timeout=timeout):
+            return True
+    except OSError:
+        return False
+
+
+class BridgeProc:
+    """管理一个 can_bridge.py 子进程。"""
+
+    def __init__(self, ws_port=8765):
+        self.ws_port = ws_port
+        self.lock = threading.RLock()
+        self.proc = None
+        self.info = {}
+        self.tail = collections.deque(maxlen=60)
+
+    @staticmethod
+    def _pump(pipe, tail):
+        try:
+            for line in iter(pipe.readline, ""):
+                tail.append(line.rstrip())
+        except Exception:
+            pass
+        finally:
+            try:
+                pipe.close()
+            except Exception:
+                pass
+
+    def start(self, interface, channel, bitrate):
+        with self.lock:
+            self.stop()
+            cmd = [
+                sys.executable, str(BRIDGE_SCRIPT),
+                "--interface", str(interface),
+                "--bitrate", str(int(bitrate)),
+                "--port", str(self.ws_port),
+            ]
+            if channel:
+                cmd += ["--channel", str(channel)]
+            kwargs = {}
+            if os.name == "nt":
+                kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
+            try:
+                self.proc = subprocess.Popen(
+                    cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
+                    stderr=subprocess.STDOUT, text=True, bufsize=1, **kwargs
+                )
+            except Exception as exc:
+                return False, "启动桥接失败：%s" % exc, {}
+
+            self.tail.clear()
+            threading.Thread(
+                target=self._pump, args=(self.proc.stdout, self.tail), daemon=True
+            ).start()
+
+            deadline = time.time() + 6
+            while time.time() < deadline:
+                rc = self.proc.poll()
+                if rc is not None:
+                    detail = " | ".join(list(self.tail)[-6:])
+                    self.proc = None
+                    return False, "桥接进程已退出（code %s）%s" % (
+                        rc, "：" + detail if detail else ""
+                    ), {}
+                if _port_open("127.0.0.1", self.ws_port):
+                    self.info = {
+                        "interface": interface, "channel": channel or "",
+                        "bitrate": int(bitrate), "pid": self.proc.pid,
+                        "url": "ws://127.0.0.1:%d" % self.ws_port,
+                    }
+                    return True, "", dict(self.info)
+                time.sleep(0.1)
+
+            detail = " | ".join(list(self.tail)[-6:])
+            self.stop()
+            return False, "桥接启动超时（6 s）%s" % (
+                "：" + detail if detail else ""
+            ), {}
+
+    def stop(self):
+        with self.lock:
+            proc = self.proc
+            if proc is None:
+                return False
+            try:
+                if proc.poll() is None:
+                    proc.terminate()
+                    try:
+                        proc.wait(timeout=3)
+                    except subprocess.TimeoutExpired:
+                        proc.kill()
+                        proc.wait(timeout=2)
+            except Exception:
+                pass
+            self.proc = None
+            self.info = {}
+            # 等监听端口释放，避免立刻重启时误判“已就绪”
+            for _ in range(20):
+                if not _port_open("127.0.0.1", self.ws_port):
+                    break
+                time.sleep(0.1)
+            return True
+
+    def status(self):
+        with self.lock:
+            proc = self.proc
+            if proc is None or proc.poll() is not None:
+                return {"running": False}
+            result = dict(self.info)
+            result.update({"running": True, "pid": proc.pid})
+            return result
+
+
+def detect_devices(timeout=2.5, bitrate=500000):
+    """返回每个可选接口的可用通道；枚举后再实际打开一次确认硬件在线。"""
+    try:
+        import can
+        has_can = True
+    except Exception:
+        can = None
+        has_can = False
+
+    found = {}
+    probed = {}
+    if has_can:
+        def probe(key, channel):
+            try:
+                bus = can.Bus(interface=key, channel=channel,
+                              bitrate=int(bitrate), receive_own_messages=False)
+            except Exception as exc:
+                return False, str(exc)
+            try:
+                bus.shutdown()
+            except Exception:
+                pass
+            return True, ""
+
+        def one(key):
+            try:
+                configs = can.detect_available_configs(key, timeout=timeout) or []
+            except Exception as exc:
+                return key, [], str(exc)
+            channels = []
+            for cfg in configs:
+                if cfg.get("interface") and cfg.get("interface") != key:
+                    continue
+                ch = cfg.get("channel")
+                if ch is not None and str(ch) not in channels:
+                    channels.append(str(ch))
+            return key, channels, ""
+
+        with ThreadPoolExecutor(max_workers=len(INTERFACES)) as pool:
+            futures = [pool.submit(one, key) for key, _ in INTERFACES]
+            try:
+                for future in as_completed(futures, timeout=timeout + 2):
+                    try:
+                        key, channels, err = future.result()
+                    except Exception:
+                        continue
+                    found[key] = (channels, err)
+            except TimeoutError:
+                pass  # 个别驱动探测卡住时，用已拿到的结果继续
+
+    no_serial = importlib.util.find_spec("serial") is None
+    devices = []
+    for key, label in INTERFACES:
+        candidates, err = found.get(key, ([], ""))
+        channels, first_error = [], ""
+        for ch in candidates:
+            ok, detail = probe(key, ch)
+            if ok:
+                channels.append(str(ch))
+            elif not first_error:
+                first_error = detail
+        reason = ""
+        if not channels:
+            if err:
+                reason = "检测失败：" + err
+            elif not has_can:
+                reason = "未安装 python-can"
+            elif candidates and first_error:
+                reason = "检测到通道但无法打开（未连接 / 驱动异常 / 被占用）：" + first_error[:90]
+            elif key == "slcan" and no_serial:
+                reason = "未检测到串口设备（安装 pyserial 可扫描 USB-CAN）"
+            else:
+                reason = "未检测到设备（可能未连接或驱动未安装）"
+        devices.append({
+            "id": key, "label": label, "available": bool(channels),
+            "channels": channels, "reason": reason,
+        })
+    devices.append({
+        "id": "demo", "label": "演示信号（无硬件）",
+        "available": True, "channels": [], "reason": "",
+    })
+    return {"ok": True, "pythonCan": has_can, "devices": devices}
+
+
+class ManagerHandler(BaseHTTPRequestHandler):
+    server_version = "CANoeLikeManager/" + VERSION
+    protocol_version = "HTTP/1.1"
+
+    def log_message(self, fmt, *args):
+        if getattr(self.server, "verbose", False):
+            super().log_message(fmt, *args)
+
+    def _cors(self):
+        self.send_header("Access-Control-Allow-Origin", "*")
+        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+
+    def _send(self, code, obj, content_type="application/json; charset=utf-8"):
+        if isinstance(obj, (dict, list)):
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+        elif isinstance(obj, str):
+            body = obj.encode("utf-8")
+        else:
+            body = obj
+        self.send_response(code)
+        self.send_header("Content-Type", content_type)
+        self.send_header("Content-Length", str(len(body)))
+        self._cors()
+        self.end_headers()
+        if self.command != "HEAD":
+            self.wfile.write(body)
+
+    def do_OPTIONS(self):
+        self.send_response(204)
+        self._cors()
+        self.end_headers()
+
+    def _body(self):
+        try:
+            length = int(self.headers.get("Content-Length", "0"))
+            return json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+        except Exception:
+            return {}
+
+    def do_GET(self):
+        parsed = urlparse(self.path)
+        path = parsed.path
+        mgr = self.server.mgr
+        if path == "/api/ping":
+            self._send(200, {"ok": True, "version": VERSION,
+                             "bridge": mgr.status()})
+        elif path == "/api/devices":
+            query = parse_qs(parsed.query)
+            try:
+                bitrate = int(query.get("bitrate", ["500000"])[0])
+            except Exception:
+                bitrate = 500000
+            self._send(200, detect_devices(bitrate=bitrate))
+        elif path == "/api/bridge/status":
+            self._send(200, {"ok": True, "bridge": mgr.status()})
+        else:
+            self._static(path)
+
+    def do_POST(self):
+        path = urlparse(self.path).path
+        mgr = self.server.mgr
+        if path == "/api/bridge/start":
+            data = self._body()
+            iface = str(data.get("interface") or "")
+            allowed = [key for key, _ in INTERFACES] + ["demo"]
+            if iface not in allowed:
+                self._send(400, {"ok": False, "error": "未知接口：" + iface})
+                return
+            try:
+                bitrate = int(data.get("bitrate") or 500000)
+            except Exception:
+                bitrate = 500000
+            ok, err, info = mgr.start(iface, str(data.get("channel") or ""), bitrate)
+            self._send(200 if ok else 500,
+                       {"ok": ok, "error": err, "bridge": info})
+        elif path == "/api/bridge/stop":
+            stopped = mgr.stop()
+            self._send(200, {"ok": True, "stopped": stopped})
+        else:
+            self._send(404, {"ok": False, "error": "not found"})
+
+    def _static(self, path):
+        rel = unquote(path).lstrip("/") or "index.html"
+        target = (ROOT / rel).resolve()
+        try:
+            target.relative_to(ROOT)
+        except ValueError:
+            self._send(403, {"ok": False, "error": "forbidden"})
+            return
+        if not target.is_file():
+            self._send(404, {"ok": False, "error": "not found"})
+            return
+        ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
+        if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):
+            ctype += "; charset=utf-8"
+        self._send(200, target.read_bytes(), ctype)
+
+
+def main():
+    ap = argparse.ArgumentParser(description="CANoe Like 本地桥接管理器")
+    ap.add_argument("--host", default="127.0.0.1")
+    ap.add_argument("--port", type=int, default=8766, help="网页/API 的 HTTP 端口")
+    ap.add_argument("--ws-port", type=int, default=8765, help="桥接推送帧的 WebSocket 端口")
+    ap.add_argument("--open-browser", action="store_true", help="启动后打开浏览器")
+    ap.add_argument("--verbose", action="store_true")
+    args = ap.parse_args()
+
+    httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
+    httpd.mgr = BridgeProc(args.ws_port)
+    httpd.verbose = args.verbose
+    url = "http://127.0.0.1:%d/" % args.port
+    print("CANoe Like bridge manager %s" % VERSION)
+    print("  页面/API: %s" % url)
+    print("  桥接 WS : ws://127.0.0.1:%d" % args.ws_port)
+    print("  按 Ctrl+C 退出（会自动停止桥接）")
+    if args.open_browser:
+        threading.Timer(0.8, webbrowser.open, args=[url]).start()
+    try:
+        httpd.serve_forever()
+    except KeyboardInterrupt:
+        pass
+    finally:
+        httpd.mgr.stop()
+        httpd.server_close()
+
+
+if __name__ == "__main__":
+    main()

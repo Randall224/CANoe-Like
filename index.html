@@ -20,6 +20,8 @@
       <button class="top-btn" id="btnLoadDbc">导入 DBC/SYM</button>
       <button class="top-btn" id="btnLoadTrace">导入数据</button>
       <button class="top-btn" id="btnDemo">示例数据</button>
+      <span class="top-sep"></span>
+      <button class="top-btn bus-btn" id="btnRealBus">Real Bus</button>
     </div>
     <div class="title-actions">
       <button class="menu-mini" id="btnAbout">About</button>
@@ -28,13 +30,6 @@
   </header>
 
   <div class="ribbon" id="ribbonMain">
-    <div class="ribbon-group">
-      <div class="group-body">
-        <button class="ribbon-btn tall mode" data-mode="realbus">Real Bus</button>
-        <button class="ribbon-btn tall mode disabled" data-mode="standalone" title="网页端暂不支持 Standalone">Standalone</button>
-      </div>
-      <div class="group-label">Mode</div>
-    </div>
     <div class="ribbon-group">
       <div class="group-body">
         <button class="ribbon-btn big" id="btnZoomSelect"><span class="ribbon-icon">SEL</span><span>区域放大</span></button>
@@ -51,10 +46,21 @@
     </div>
     <div class="ribbon-group">
       <div class="group-body">
-        <label class="inline"><input type="checkbox" id="chkGrid" checked> 显示网格</label>
-        <label class="inline"><input type="checkbox" id="chkFollow" checked> 列表跟随播放</label>
+        <div class="display-checks">
+          <label class="inline"><input type="checkbox" id="chkGrid" checked> 显示网格</label>
+          <label class="inline"><input type="checkbox" id="chkFollow" checked> 列表跟随播放</label>
+          <label class="inline" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" id="chkEnumAxis" checked> 纵轴含义</label>
+        </div>
       </div>
       <div class="group-label">Display</div>
+    </div>
+    <div class="ribbon-group">
+      <div class="group-body">
+        <button class="ribbon-btn view-switch active" data-view="image" title="显示信号曲线图像">Image</button>
+        <button class="ribbon-btn view-switch" data-view="receive" title="显示逐帧接收报文（可展开 DBC 信号）">Receive</button>
+        <button class="ribbon-btn view-switch" data-view="transmit" title="显示发送报文列表（需连接 Real Bus）">Transmit</button>
+      </div>
+      <div class="group-label">View</div>
     </div>
   </div>
 
@@ -86,6 +92,8 @@
           <span>DLC</span><span>Sig</span>
         </div>
         <div class="frame-list" id="traceBody"></div>
+        <!-- 信号名 / 注释 之间的列宽拖拽条 -->
+        <div class="sig-col-resizer hidden" id="sigColResizer" title="拖动调整信号名与注释的间距（双击恢复自适应）"></div>
         <div class="panel-foot">点击行查看数据 · 下拉报文勾选信号加入中栏</div>
       </div>
     </aside>
@@ -104,7 +112,7 @@
     <div class="resizer" id="resizer2" title="拖动调整中栏宽度"></div>
 
     <!-- 右栏：图像区 -->
-    <section class="graphics-panel">
+    <section class="graphics-panel" id="rightPanel">
       <div class="focus-tabs">
         <button id="tabFrames" title="展开 / 收起报文列表（全屏时也能勾选信号）">报文</button>
         <button id="tabSignals" title="展开 / 收起选中信号区">信号</button>
@@ -121,35 +129,100 @@
             <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
             <option value="1" selected>1×</option><option value="2">2×</option>
             <option value="5">5×</option><option value="10">10×</option>
-            <option value="all">全部数据（不逐帧）</option>
+            <option value="all">All data</option>
           </select></label>
           <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
-          <label class="inline gap-before">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="10"></label>
+          <label class="inline gap-before" title="Animate 模式：每 N 毫秒推进 N 毫秒数据（再乘以速度倍率）">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="1"></label>
         </div>
         <div class="graphics-toolbar">
           <button class="cursor-chip a" id="chipA">单游标</button>
           <button class="cursor-chip b" id="chipB">双游标</button>
           <span class="toolbar-sep"></span>
-          <label class="inline" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" id="chkEnumAxis" checked> 纵轴含义</label>
-          <span class="toolbar-sep fit-only"></span>
+          <span class="fit-only toolbar-sep"></span>
+          <label class="inline fit-only" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" id="chkEnumAxis2" checked> 纵轴含义</label>
           <span class="fit-only toolbar-fit">
             <button class="play-btn" id="btnFit2" title="全域适应（时间轴 + 纵轴）">全域</button>
             <button class="play-btn" id="btnFitX2" title="时间轴适应全部数据">X 轴</button>
             <button class="play-btn" id="btnFitY2" title="纵轴按可视范围适应">Y 轴</button>
           </span>
-          <span class="hover-info" id="hoverInfo"></span>
           <button class="play-btn" id="btnFullscreen"><span class="ic">⛶</span><span class="lbl">全屏</span></button>
         </div>
       </div>
-      <div class="canvas-wrap" id="canvasWrap">
-        <canvas id="graphics" aria-label="信号曲线绘图区"></canvas>
+      <div class="right-body" id="rightBody">
+      <div class="right-views" id="rightViews">
+        <div class="view-cell view-image" id="viewImage">
+          <div class="view-head">
+            <span class="view-title">Image</span>
+            <span class="view-actions">
+              <button class="view-btn" data-view-max="image" title="最大化：图像占满第三栏">□</button>
+              <button class="view-btn" data-view-min="image" title="最小化：图像收到右侧窄栏">—</button>
+            </span>
+          </div>
+          <div class="view-body image-body">
+    <div class="canvas-wrap" id="canvasWrap">
+            <canvas id="graphics" aria-label="信号曲线绘图区"></canvas>
+          </div>
+          <div class="graphics-footer">
+            <span class="footer-hover" id="hoverInfo">t = 0.000 s</span>
+            <span id="beginInfo">Begin: --</span>
+            <span id="endInfo">End: --</span>
+            <span id="divInfo">Div: --</span>
+            <span class="footer-delta">Δt <b id="cursorDelta">--</b></span>
+            <span class="footer-help">点「单游标 / 双游标」启用 · 拖动游标读数 · 滚轮缩放 · 中键拖动平移 · 双击全域适应</span>
+          </div>
+          </div>
+        </div>
+        <div class="right-split right-split-h hidden" id="rightSplitH" title="拖动调整图像与下方视图的高度"></div>
+        <div class="view-row" id="viewRow">
+          <div class="view-cell view-recv" id="viewReceive">
+            <div class="view-head">
+              <span class="view-title">Receive</span>
+              <span class="view-meta" id="rxMeta">0 frames</span>
+              <span class="view-actions">
+                <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化"><input type="checkbox" id="rxOverwrite"> 按 ID 覆盖</label>
+                <span class="view-action-sep"></span>
+                <label class="inline" title="逐帧模式最多保留多少行报文（默认 2000；过大可能卡顿）">报文容量 <input type="number" id="rxLimit" value="2000" min="100" max="10000" step="100"></label>
+                <span class="view-action-sep"></span>
+                <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID）；取消后可停在任意位置查看旧数据，不影响播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
+                <button class="view-btn" data-view-max="receive" title="最大化：Receive 占满第三栏">□</button>
+                <button class="view-btn" data-view-min="receive" title="最小化：Receive 收到右侧窄栏">—</button>
+              </span>
+            </div>
+            <div class="view-body rx-body">
+              <div class="rx-head"><span></span><span>Time</span><span>ID</span><span>Name</span><span>Data</span></div>
+              <div class="rx-list" id="rxList"></div>
+            </div>
+          </div>
+          <div class="right-split right-split-v hidden" id="rightSplitV" title="拖动调整 Receive / Transmit 的宽度"></div>
+          <div class="view-cell view-tx" id="viewTransmit">
+            <div class="view-head">
+              <span class="view-title">Transmit</span>
+              <span class="view-meta" id="txMeta">0 messages</span>
+              <span class="view-actions">
+                <button class="view-btn" data-view-max="transmit" title="最大化：Transmit 占满第三栏">□</button>
+                <button class="view-btn" data-view-min="transmit" title="最小化：Transmit 收到右侧窄栏">—</button>
+              </span>
+            </div>
+            <div class="view-body tx-body">
+              <div class="tx-tools">
+                <button class="play-btn" id="txAdd">添加</button>
+                <button class="play-btn" id="txRemove">删除</button>
+                <button class="play-btn" id="txSendOnce">发送一次</button>
+                <button class="play-btn" id="txCycle">周期发送</button>
+                <button class="play-btn" id="txStopCycle">停止周期</button>
+                <span class="tx-hint" id="txHint">未连接 Real Bus</span>
+              </div>
+              <div class="tx-head"><span></span><span>✓</span><span>ID</span><span>Name</span><span>Data</span><span>周期 ms</span></div>
+              <div class="tx-list" id="txList"></div>
+            </div>
+          </div>
+        </div>
       </div>
-      <div class="graphics-footer">
-        <span id="beginInfo">Begin: --</span>
-        <span id="endInfo">End: --</span>
-        <span id="divInfo">Div: --</span>
-        <span class="footer-delta">Δt <b id="cursorDelta">--</b></span>
-        <span class="footer-help">点「单游标 / 双游标」启用 · 拖动游标读数 · 滚轮缩放 · 中键拖动平移 · 双击全域适应</span>
+      <div class="right-rail hidden" id="rightRail">
+        <button class="rr-item hidden" data-view-restore="image" title="展开 Image 视图">Image</button>
+        <button class="rr-item hidden" data-view-restore="receive" title="展开 Receive 视图">Receive</button>
+        <button class="rr-item hidden" data-view-restore="transmit" title="展开 Transmit 视图">Transmit</button>
+      </div>
       </div>
     </section>
   </main>
@@ -175,7 +248,7 @@
   <div class="file-menu-list" id="fileMenuList"></div>
 </div>
 
-<!-- 实时总线连接对话框（需要本机运行 bridge/can_bridge.py） -->
+<!-- 实时总线连接对话框（本地桥接管理器自动启动 can_bridge.py） -->
 <div class="modal hidden" id="liveDialog">
   <div class="modal-box">
     <div class="modal-head">
@@ -183,7 +256,8 @@
       <button class="modal-x" id="liveClose" title="关闭">×</button>
     </div>
     <div class="modal-body">
-      <label class="modal-row"><span>桥接地址</span><input type="text" id="liveUrl" value="ws://127.0.0.1:8765"></label>
+      <div class="modal-hint" id="managerHint">正在检测桥接管理器…</div>
+      <label class="modal-row" id="liveUrlRow"><span>桥接地址</span><input type="text" id="liveUrl" value="ws://127.0.0.1:8765"></label>
       <label class="modal-row"><span>接口</span>
         <select id="liveIface">
           <option value="pcan">PCAN</option>
@@ -193,8 +267,9 @@
           <option value="socketcan">SocketCAN</option>
           <option value="demo">演示信号（无硬件）</option>
         </select>
+        <button class="mini-btn hidden" id="btnDetectDevices" type="button">检测设备</button>
       </label>
-      <label class="modal-row"><span>通道</span><input type="text" id="liveChannel" placeholder="PCAN_USBBUS1 / 0 / COM3"></label>
+      <label class="modal-row"><span>通道</span><input type="text" id="liveChannel" list="liveChannelList" placeholder="PCAN_USBBUS1 / 0 / COM3"><datalist id="liveChannelList"></datalist></label>
       <label class="modal-row"><span>波特率</span>
         <select id="liveBitrate">
           <option value="125000">125 kbit/s</option>
@@ -212,6 +287,13 @@
         </select>
       </label>
       <div class="modal-hint" id="liveStatus">未连接</div>
+      <div class="hw-confirm hidden" id="hwConfirm">
+        <div id="hwConfirmText">本机没有检测到硬件，是否改用演示信号（demo）？</div>
+        <div class="hw-confirm-btns">
+          <button class="play-btn" id="hwYes" type="button">使用 demo</button>
+          <button class="play-btn" id="hwNo" type="button">取消</button>
+        </div>
+      </div>
     </div>
     <div class="modal-foot">
       <button class="play-btn" id="liveConnect">连接</button>

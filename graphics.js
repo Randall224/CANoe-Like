@@ -99,7 +99,8 @@
         self.viewEnd = self.panStart.end + dt;
         self.clampCursors();
       }
-      if (self.cb.onHover) self.cb.onHover(self.xToTime(x), x);
+      var inPlot = self.hasData && x >= self.margin.left && x <= self.width - self.margin.right;
+      if (self.cb.onHover) self.cb.onHover(inPlot ? self.xToTime(x) : null, x);
       self.scheduleRender();
     });
     var stop = function (e) {

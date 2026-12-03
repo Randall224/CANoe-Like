@@ -132,8 +132,24 @@
           unit: m[9] || '',
           messageId: lastMsg.id,
           messageName: lastMsg.name,
+          comment: '',
           enum: null
         });
+        continue;
+      }
+      m = line.match(/^\s*CM_\s+SG_\s+(\d+)\s+(\S+)\s+"([^"]*)"/);
+      if (m) {
+        var cmsg = msgById.get(parseInt(m[1], 10));
+        if (cmsg) {
+          var csig = cmsg.signals.find(function (s) { return s.name === m[2]; });
+          if (csig) csig.comment = m[3].replace(/\s+/g, ' ').trim();
+        }
+        continue;
+      }
+      m = line.match(/^\s*CM_\s+BO_\s+(\d+)\s+"([^"]*)"/);
+      if (m) {
+        var bmsg = msgById.get(parseInt(m[1], 10));
+        if (bmsg) bmsg.comment = m[2].replace(/\s+/g, ' ').trim();
         continue;
       }
       m = line.match(/^\s*VAL_\s+(\d+)\s+(\S+)\s+(.+);/);
@@ -229,6 +245,40 @@
     return raw * (isFinite(sig.factor) ? sig.factor : 1) + (isFinite(sig.offset) ? sig.offset : 0);
   }
 
+  /* 把信号值写回数据字节（decodeSignal 的逆运算，只改该信号占用的位） */
+  function encodeSignal(sig, value, data) {
+    var arr = Array.isArray(data) ? data : [];
+    if (!isFinite(value)) return arr;
+    var factor = isFinite(sig.factor) && sig.factor ? sig.factor : 1;
+    var offset = isFinite(sig.offset) ? sig.offset : 0;
+    var len = Math.max(1, sig.length || 1);
+    var raw = Math.round((value - offset) / factor);
+    var min = sig.signed ? -Math.pow(2, len - 1) : 0;
+    var max = sig.signed ? Math.pow(2, len - 1) - 1 : Math.pow(2, len) - 1;
+    raw = Math.max(min, Math.min(max, raw));
+    if (raw < 0) raw += Math.pow(2, len);
+
+    var i, bit, byteIdx, bitIdx, mask;
+    function put(idx, val) {
+      while (arr.length < (idx >> 3) + 1) arr.push(0);
+      mask = 1 << (idx & 7);
+      if (val) arr[idx >> 3] |= mask;
+      else arr[idx >> 3] &= ~mask;
+      arr[idx >> 3] &= 255;
+    }
+    if (sig.byteOrder === 'little') {
+      for (i = 0; i < len; i++) put(sig.startBit + i, (raw >> i) & 1);
+    } else {
+      var b = sig.startBit;
+      for (i = 0; i < len; i++) {
+        byteIdx = b >> 3; bitIdx = b & 7;
+        put(b, (raw >> (len - 1 - i)) & 1);
+        if (bitIdx === 0) b += 15; else b -= 1;
+      }
+    }
+    return arr;
+  }
+
   function enumText(sig, value) {
     if (!sig.enum) return null;
     var t = sig.enum[String(Math.round(value))];
@@ -276,6 +326,7 @@
     parseTrace: parseTrace,
     parseDatabase: parseDatabase,
     decodeSignal: decodeSignal,
+    encodeSignal: encodeSignal,
     formatValue: formatValue,
     buildSeries: buildSeries,
     hexToBytes: hexToBytes

@@ -32,6 +32,7 @@
       if (msg.type === 'frames' && self.h.onFrames) self.h.onFrames(msg.items);
       else if (msg.type === 'status' && self.h.onStatus) self.h.onStatus(msg);
       else if (msg.type === 'stats' && self.h.onStats) self.h.onStats(msg);
+      else if (msg.type === 'tx' && self.h.onTx) self.h.onTx(msg);
       else if (msg.type === 'hello' && self.h.onHello) self.h.onHello(msg);
     };
     ws.onerror = function () {
@@ -56,6 +57,15 @@
 
   LiveLink.prototype.stop = function () {
     if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ cmd: 'stop' }));
+  };
+
+  LiveLink.prototype.sendFrame = function (frame) {
+    if (!this.ws || this.ws.readyState !== 1) return false;
+    this.ws.send(JSON.stringify({
+      cmd: 'tx', id: frame.id, ext: !!frame.ext,
+      data: frame.data || [], channel: frame.channel || 0
+    }));
+    return true;
   };
 
   LiveLink.prototype.close = function () {

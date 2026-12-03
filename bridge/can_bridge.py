@@ -29,11 +29,13 @@
         {"cmd":"start","interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
         {"cmd":"stop"}
         {"cmd":"ping"}
+        {"cmd":"tx","id":256,"ext":false,"data":[1,2,3],"channel":0}
     服务端 → 客户端
         {"type":"hello","version":"1.1","python_can":true}
         {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
         {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}
         {"type":"stats","fps":123.4,"total":4567}
+        {"type":"tx","ok":true,"id":256}
 """
 
 import argparse
@@ -66,6 +68,10 @@ class Session:
         self.ws = ws
         self.loop = loop
         self.bus = None
+        self.tx_bus = None
+        self.tx_lock = threading.Lock()
+        self.bus_kwargs = {}
+        self.cfg = {}
         self.thread = None
         self.stop_flag = threading.Event()
         self.queue = asyncio.Queue(maxsize=MAX_QUEUE)
@@ -140,6 +146,7 @@ class Session:
     # ---------- 会话控制 ----------
     async def start(self, cfg):
         await self.stop()
+        self.cfg = dict(cfg)
         iface = str(cfg.get("interface") or "demo").lower()
         channel = cfg.get("channel") or None
         bitrate = cfg.get("bitrate")
@@ -158,6 +165,7 @@ class Session:
                 kwargs["channel"] = int(channel) if str(channel).isdigit() else channel
             if bitrate:
                 kwargs["bitrate"] = int(bitrate)
+            self.bus_kwargs = dict(kwargs)
             self.bus = can.Bus(**kwargs)
             self.thread = threading.Thread(target=self._bus_loop, daemon=True)
 
@@ -170,13 +178,41 @@ class Session:
         if self.thread and self.thread.is_alive():
             await self.loop.run_in_executor(None, self.thread.join, 1.5)
         self.thread = None
-        if self.bus is not None:
-            try:
-                self.bus.shutdown()
-            except Exception:
-                pass
-            self.bus = None
+        for attr in ("bus", "tx_bus"):
+            bus = getattr(self, attr)
+            if bus is not None:
+                try:
+                    bus.shutdown()
+                except Exception:
+                    pass
+                setattr(self, attr, None)
         self.state = "closed"
+
+    # ---------- 发送 ----------
+    async def tx(self, msg):
+        if self.state != "open":
+            raise RuntimeError("请先连接总线再发送")
+        can_id = int(msg.get("id") or 0)
+        data = [int(b) & 255 for b in (msg.get("data") or [])][:8]
+        ext = bool(msg.get("ext")) or can_id > 0x7FF
+        if self.cfg.get("interface") == "demo":
+            self._emit(can_id, ext, len(data), data, 0, False)   # demo 回显成 Tx 帧
+            return "demo"
+        if can is None:
+            raise RuntimeError("未安装 python-can，无法发送真实报文")
+        if self.bus is None:
+            raise RuntimeError("总线未打开，无法发送")
+
+        def do_send():
+            with self.tx_lock:
+                if self.tx_bus is None:
+                    self.tx_bus = can.Bus(**self.bus_kwargs)
+                message = can.Message(arbitration_id=can_id, is_extended_id=ext,
+                                      dlc=len(data), data=bytes(data))
+                self.tx_bus.send(message)
+
+        await self.loop.run_in_executor(None, do_send)
+        return "bus"
 
     # ---------- 推送循环 ----------
     async def pump(self):
@@ -247,6 +283,14 @@ async def handler(ws, *args):
                 print("[bridge] closed")
             elif cmd == "ping":
                 await ws.send(json.dumps({"type": "pong"}))
+            elif cmd == "tx":
+                try:
+                    target = await sess.tx(msg)
+                    await ws.send(json.dumps({"type": "tx", "ok": True,
+                                              "id": msg.get("id"), "target": target}))
+                except Exception as exc:
+                    await ws.send(json.dumps({"type": "tx", "ok": False,
+                                              "message": str(exc)}))
     except Exception:
         pass
     finally:
