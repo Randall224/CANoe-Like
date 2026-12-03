@@ -616,6 +616,9 @@
     };
     $('btnFitX').onclick = function () { view.fitX(); };
     $('btnFitY').onclick = function () { view.fitY(); };
+    $('btnFit2').onclick = function () { view.zoomReset(); };
+    $('btnFitX2').onclick = function () { view.fitX(); };
+    $('btnFitY2').onclick = function () { view.fitY(); };
     $('chkGrid').onchange = function () { view.showGrid = this.checked; view.scheduleRender(); };
     $('chkEnumAxis').onchange = function () {
       view.showEnumAxis = this.checked;

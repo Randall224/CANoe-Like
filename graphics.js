@@ -401,10 +401,15 @@
       var y0 = T + i * laneH;
       if (i % 2 === 1) { ctx.fillStyle = '#f8f8f8'; ctx.fillRect(L, y0, PW, laneH); }
       if (i === hoverLane && self.cursorMode) { ctx.fillStyle = 'rgba(10,110,189,.05)'; ctx.fillRect(L, y0, PW, laneH); }
-      // 通道分割线：贯穿整幅宽度的黑色细线，相邻信号一眼可分
+      // 通道分割线：绘图区内黑色，左/右留白区（纵轴刻度、边距）用淡色，不严格区分
       if (i > 0) {
-        ctx.strokeStyle = '#000000'; ctx.lineWidth = 1;
-        ctx.beginPath(); ctx.moveTo(0, Math.round(y0) + 0.5); ctx.lineTo(W, Math.round(y0) + 0.5); ctx.stroke();
+        var sy = Math.round(y0) + 0.5;
+        ctx.lineWidth = 1;
+        ctx.strokeStyle = '#000000';
+        ctx.beginPath(); ctx.moveTo(L, sy); ctx.lineTo(R, sy); ctx.stroke();
+        ctx.strokeStyle = '#e2e2e2';
+        ctx.beginPath(); ctx.moveTo(0, sy); ctx.lineTo(L, sy); ctx.stroke();
+        ctx.beginPath(); ctx.moveTo(R, sy); ctx.lineTo(W, sy); ctx.stroke();
       }
 
       if (!sr.points.length) {

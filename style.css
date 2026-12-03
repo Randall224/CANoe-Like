@@ -214,6 +214,11 @@ body.focus-mode { overflow: hidden; }
   font-size: 11px; color: #555;
 }
 .graphics-toolbar .play-btn { padding: 2px 8px; flex: 0 0 auto; }
+/* 全屏时隐藏播放条、在游标栏补上缩放按钮 */
+.fit-only { display: none; }
+.toolbar-fit { align-items: center; gap: 6px; }
+body.focus-mode .play-controls { display: none; }
+body.focus-mode .fit-only { display: inline-flex; }
 /* 游标工具按钮：只显示“单游标 / 双游标”，左边色条对应游标颜色 */
 .cursor-chip { padding: 3px 10px; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
 .cursor-chip:hover { background: var(--accent-bg); border-color: var(--accent-border); }
