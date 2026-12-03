@@ -719,17 +719,32 @@
       if (!which) {
         $('resizer2').classList.toggle('hidden', $('selectedPanel').classList.contains('collapsed'));
       }
+      updateRail();
       requestAnimationFrame(function () { view.resize(); });
     }
     $('tabFrames').onclick = function () { setDrawer(document.body.classList.contains('drawer-frames') ? null : 'frames'); };
     $('tabSignals').onclick = function () { setDrawer(document.body.classList.contains('drawer-signals') ? null : 'signals'); };
+    // 折叠后共用的竖栏
+    function updateRail() {
+      var f = $('framePanel').classList.contains('collapsed');
+      var s = $('selectedPanel').classList.contains('collapsed');
+      $('railFrames').classList.toggle('hidden', !f);
+      $('railSignals').classList.toggle('hidden', !s);
+      $('panelRail').classList.toggle('show', f || s);
+    }
+    function setCollapsed(which, on) {
+      var p = $(which === 'frames' ? 'framePanel' : 'selectedPanel');
+      p.classList.toggle('collapsed', on);
+      $(which === 'frames' ? 'resizer1' : 'resizer2').classList.toggle('hidden', on);
+      updateRail();
+      view.resize();
+    }
+    $('railFrames').onclick = function () { setCollapsed('frames', false); };
+    $('railSignals').onclick = function () { setCollapsed('signals', false); };
     // 中栏折叠
     $('btnCollapseSelected').onclick = function () {
       if (document.body.classList.contains('drawer-signals')) { setDrawer(null); return; }
-      var p = $('selectedPanel');
-      p.classList.toggle('collapsed');
-      $('resizer2').classList.toggle('hidden', p.classList.contains('collapsed'));
-      view.resize();
+      setCollapsed('signals', !$('selectedPanel').classList.contains('collapsed'));
     };
     // 顶部文件 chip：打开已导入文件列表
     $('chipDbc').onclick = function () { toggleFileMenu('db', this); };
@@ -831,9 +846,7 @@
     });
     $('btnCollapseFrames').onclick = function () {
       if (document.body.classList.contains('drawer-frames')) { setDrawer(null); return; }
-      var p = $('framePanel'); p.classList.toggle('collapsed');
-      $('resizer1').classList.toggle('hidden', p.classList.contains('collapsed'));
-      view.resize();
+      setCollapsed('frames', !$('framePanel').classList.contains('collapsed'));
     };
     setupResizer('resizer1', $('framePanel'), 200, 620);
     setupResizer('resizer2', $('selectedPanel'), 190, 520);

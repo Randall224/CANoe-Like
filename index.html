@@ -59,12 +59,17 @@
   </div>
 
   <main class="workspace">
+    <!-- 折叠后共用的竖栏：点名字即可展开对应面板 -->
+    <div class="panel-rail" id="panelRail">
+      <button class="rail-item hidden" id="railFrames" title="展开：所有报文数据"><span class="rl-arrow">›</span><span class="rl-text">所有报文数据</span></button>
+      <button class="rail-item hidden" id="railSignals" title="展开：选中的信号"><span class="rl-arrow">›</span><span class="rl-text">选中的信号</span></button>
+    </div>
+
     <!-- 左栏：所有报文数据（可折叠） -->
     <aside class="panel frame-panel" id="framePanel">
       <div class="panel-head">
         <button class="collapse-btn" id="btnCollapseFrames" title="折叠 / 展开所有报文区">‹</button>
         <span class="panel-title">所有报文数据</span>
-        <span class="vertical-title">所有报文数据</span>
         <span class="panel-meta" id="traceCount">0 frames</span>
       </div>
       <div class="frame-content">
@@ -91,7 +96,6 @@
       <div class="panel-head">
         <button class="collapse-btn" id="btnCollapseSelected" title="折叠 / 展开选中信号区">‹</button>
         <span class="panel-title">选中的信号</span>
-        <span class="vertical-title">选中的信号</span>
         <span class="panel-meta" id="selMeta">--</span>
       </div>
       <div class="sel-signals" id="selSignals"></div>

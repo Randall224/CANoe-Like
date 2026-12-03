@@ -170,23 +170,22 @@ button { cursor: pointer; }
 .frame-row mark, .sig-pick-row mark { background: #ffe27a; color: #242424; padding: 0 1px; border-radius: 2px; }
 .frame-empty { padding: 16px; color: #999; text-align: center; line-height: 1.8; }
 
-/* collapsed left column */
-.frame-panel.collapsed { width: 20px !important; flex: 0 0 20px !important; min-width: 20px; }
-.frame-panel.collapsed .frame-content, .frame-panel.collapsed .panel-title, .frame-panel.collapsed .panel-meta { display: none; }
-.frame-panel.collapsed .panel-head { flex-direction: column; height: 100%; justify-content: flex-start; padding: 6px 0; gap: 10px; }
-.frame-panel.collapsed .vertical-title { display: block; writing-mode: vertical-rl; letter-spacing: 2px; font-size: 11px; color: #555; }
-.frame-panel.collapsed .collapse-btn { transform: rotate(180deg); }
-.frame-panel.collapsed .vertical-title { font-size: 10px; letter-spacing: 1px; }
-#resizer1.hidden { display: none; }
-
-/* 中栏折叠（与左栏一致：缩成一条竖标签） */
-.selected-panel.collapsed { width: 20px !important; flex: 0 0 20px !important; min-width: 20px; }
-.selected-panel.collapsed .sel-signals, .selected-panel.collapsed .panel-foot,
-.selected-panel.collapsed .panel-title, .selected-panel.collapsed .panel-meta { display: none; }
-.selected-panel.collapsed .panel-head { flex-direction: column; height: 100%; justify-content: flex-start; padding: 6px 0; gap: 10px; }
-.selected-panel.collapsed .vertical-title { display: block; writing-mode: vertical-rl; font-size: 10px; letter-spacing: 1px; color: #555; }
-.selected-panel.collapsed .collapse-btn { transform: rotate(180deg); }
-#resizer2.hidden { display: none; }
+/* 折叠：两栏收进左侧同一条竖栏（点名字即可展开） */
+.frame-panel.collapsed, .selected-panel.collapsed { display: none; }
+#resizer1.hidden, #resizer2.hidden { display: none; }
+.panel-rail { display: none; }
+.panel-rail.show {
+  display: flex; flex-direction: column; align-items: stretch;
+  width: 24px; flex: 0 0 24px; background: #fafafa; border-right: 1px solid var(--border-strong);
+}
+.rail-item {
+  display: flex; flex-direction: column; align-items: center; gap: 8px;
+  flex: 0 0 auto; padding: 8px 0 12px; border: 0; border-bottom: 1px solid var(--border);
+  background: transparent; color: #666; cursor: pointer; font-family: inherit;
+}
+.rail-item:hover { background: var(--accent-bg); color: var(--accent); }
+.rail-item .rl-arrow { font-size: 12px; line-height: 1; color: var(--accent); }
+.rail-item .rl-text { writing-mode: vertical-rl; letter-spacing: 2px; font-size: 11px; }
 
 /* 全屏时从左侧拉出面板抽屉 */
 .focus-tabs { display: none; }
