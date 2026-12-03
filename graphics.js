@@ -399,10 +399,15 @@
     // lanes
     this.series.forEach(function (sr, i) {
       var y0 = T + i * laneH;
-      if (i % 2 === 1) { ctx.fillStyle = '#fbfbfb'; ctx.fillRect(L, y0, PW, laneH); }
+      if (i % 2 === 1) { ctx.fillStyle = '#f8f8f8'; ctx.fillRect(L, y0, PW, laneH); }
       if (i === hoverLane && self.cursorMode) { ctx.fillStyle = 'rgba(10,110,189,.05)'; ctx.fillRect(L, y0, PW, laneH); }
-      ctx.strokeStyle = '#e8e8e8'; ctx.lineWidth = 1;
-      ctx.beginPath(); ctx.moveTo(L, Math.round(y0) + 0.5); ctx.lineTo(R, Math.round(y0) + 0.5); ctx.stroke();
+      // 通道分割线：贯穿整幅宽度，颜色加深一档，便于区分相邻信号
+      if (i > 0) {
+        ctx.strokeStyle = '#a0a0a0'; ctx.lineWidth = 1;
+        ctx.beginPath(); ctx.moveTo(0, Math.round(y0) + 0.5); ctx.lineTo(W, Math.round(y0) + 0.5); ctx.stroke();
+        ctx.strokeStyle = '#ededed';
+        ctx.beginPath(); ctx.moveTo(0, Math.round(y0) + 1.5); ctx.lineTo(W, Math.round(y0) + 1.5); ctx.stroke();
+      }
 
       if (!sr.points.length) {
         ctx.fillStyle = sr.color; ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;

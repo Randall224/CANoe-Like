@@ -64,6 +64,7 @@
     btnFit: '全域适应（时间轴 + 纵轴）',
     btnZoomSelect: '框选矩形放大，可连续框选',
     btnFitX: '时间轴适应全部数据', btnFitY: '纵轴按可视范围适应',
+    btnFullscreen: '图像区全屏，Esc 退出',
     chkGrid: '显示 / 隐藏网格', chkFollow: '列表跟随当前报文',
     chkEnumAxis: '纵轴按 DBC 枚举显示含义',
     btnAbout: '关于本工具', resizer1: '拖动调整左侧宽度', resizer2: '拖动调整中间宽度'
@@ -343,7 +344,6 @@
     $('statusFrames').textContent = 'Frames: ' + frames.length;
     $('statusMessages').textContent = 'DBC msgs: ' + (state.db ? state.db.messages.length : 0);
     $('statusRange').textContent = 'Range: ' + state.firstTime.toFixed(2) + ' – ' + state.lastTime.toFixed(2) + ' s';
-    if (meta && meta.filename) $('projectName').textContent = meta.filename;
   }
   function makeDemo() {
     var dbcText = [
@@ -458,8 +458,21 @@
     $('chkLoop').onchange = function () { state.loop = this.checked; };
     $('numAnimate').onchange = function () { state.animateMs = Math.max(1, parseInt(this.value, 10) || 100); };
     function togglePanel(id) { $(id).classList.toggle('hidden'); }
+    function setFocusMode(on) {
+      document.querySelector('.graphics-panel').classList.toggle('focused', on);
+      document.body.classList.toggle('focus-mode', on);
+      var btn = $('btnFullscreen');
+      btn.classList.toggle('active', on);
+      btn.querySelector('.lbl').textContent = on ? '退出全屏' : '全屏';
+      requestAnimationFrame(function () { view.resize(); });
+    }
     $('btnToggleFrames').onclick = function () { togglePanel('framePanel'); };
     $('btnToggleSelected').onclick = function () { togglePanel('selectedPanel'); };
+    // 图像区全屏：隐藏标题栏 / Ribbon 与两侧栏，只留图像；Esc 退出
+    $('btnFullscreen').onclick = function () { setFocusMode(!document.querySelector('.graphics-panel').classList.contains('focused')); };
+    document.addEventListener('keydown', function (e) {
+      if (e.key === 'Escape' && document.querySelector('.graphics-panel').classList.contains('focused')) setFocusMode(false);
+    });
     $('chipA').onclick = function () { view.toggleCursorMode('A'); };
     $('chipB').onclick = function () { view.toggleCursorMode('B'); };
     $('btnClearCursors').onclick = function () { view.clearCursors(); };

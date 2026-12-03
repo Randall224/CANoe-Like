@@ -197,6 +197,12 @@ button { cursor: pointer; }
 
 /* right column: playback above the graphics */
 .graphics-panel { flex: 1; min-width: 280px; display: flex; flex-direction: column; background: #fff; }
+/* 图像区全屏：盖住标题栏、Ribbon 与两侧面板，只留图像 */
+.graphics-panel.focused {
+  position: fixed; inset: 0; z-index: 9000; min-width: 0;
+  box-shadow: 0 0 0 1px var(--border-strong);
+}
+body.focus-mode { overflow: hidden; }
 .playbar { flex: 0 0 auto; background: #fafafa; border-bottom: 1px solid var(--border); }
 .play-controls {
   min-height: 36px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
@@ -209,11 +215,13 @@ button { cursor: pointer; }
 .play-btn:hover { background: var(--accent-bg); border-color: var(--accent-border); }
 .play-btn .ic { color: var(--accent); font-size: 13px; margin-right: 3px; }
 .play-btn.playing { background: #dff3e2; border-color: #6aaa6d; color: var(--green); }
+.play-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .play-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
 .graphics-toolbar {
   height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
   font-size: 11px; color: #555;
 }
+.graphics-toolbar .play-btn { padding: 2px 8px; flex: 0 0 auto; }
 /* 游标工具按钮：只显示“单游标 / 双游标”，左边色条对应游标颜色 */
 .cursor-chip { padding: 3px 10px; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
 .cursor-chip:hover { background: var(--accent-bg); border-color: var(--accent-border); }
