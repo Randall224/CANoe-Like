@@ -13,8 +13,8 @@
     <div class="app-icon">CL</div>
     <div class="title-text">CANoe Like</div>
     <div class="file-chips">
-      <span class="file-chip empty" id="chipDbc" title="当前数据库：未导入"><b>DBC</b><i class="fc-name">未导入</i></span>
-      <span class="file-chip empty" id="chipTrace" title="当前数据文件：未导入"><b>数据</b><i class="fc-name">未导入</i></span>
+      <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><i class="fc-caret">▾</i></button>
+      <button class="file-chip empty" id="chipTrace" data-kind="trace" title="当前数据文件：未导入（点击切换 / 删除已导入的数据文件）"><b>数据</b><i class="fc-name">未导入</i><i class="fc-caret">▾</i></button>
     </div>
     <div class="top-actions">
       <button class="top-btn" id="btnLoadDbc">导入 DBC/SYM</button>
@@ -34,13 +34,6 @@
         <button class="ribbon-btn tall mode disabled" data-mode="standalone" title="网页端暂不支持 Standalone">Standalone</button>
       </div>
       <div class="group-label">Mode</div>
-    </div>
-    <div class="ribbon-group">
-      <div class="group-body">
-        <button class="ribbon-btn tall" id="btnToggleFrames">报文列表</button>
-        <button class="ribbon-btn tall" id="btnToggleSelected">选中数据</button>
-      </div>
-      <div class="group-label">Windows</div>
     </div>
     <div class="ribbon-group">
       <div class="group-body">
@@ -96,7 +89,9 @@
     <!-- 中栏：选中的报文数据 -->
     <aside class="panel selected-panel" id="selectedPanel">
       <div class="panel-head">
-        <span>选中的信号</span>
+        <button class="collapse-btn" id="btnCollapseSelected" title="折叠 / 展开选中信号区">‹</button>
+        <span class="panel-title">选中的信号</span>
+        <span class="vertical-title">选中的信号</span>
         <span class="panel-meta" id="selMeta">--</span>
       </div>
       <div class="sel-signals" id="selSignals"></div>
@@ -106,6 +101,10 @@
 
     <!-- 右栏：图像区 -->
     <section class="graphics-panel">
+      <div class="focus-tabs">
+        <button id="tabFrames" title="展开 / 收起报文列表（全屏时也能勾选信号）">报文</button>
+        <button id="tabSignals" title="展开 / 收起选中信号区">信号</button>
+      </div>
       <div class="playbar">
         <div class="play-controls">
           <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
@@ -165,6 +164,12 @@
 <input type="file" id="fileTrace" accept=".asc,.trc,.log,.txt,.csv" hidden>
 <div class="toast hidden" id="toast"></div>
 <div class="tooltip hidden" id="tooltip"></div>
+
+<!-- 已导入文件列表（点顶部 DBC / 数据 chip 打开） -->
+<div class="file-menu hidden" id="fileMenu">
+  <div class="file-menu-head"><span id="fileMenuTitle">数据库</span><span class="file-menu-hint">点名称切换 · × 删除</span></div>
+  <div class="file-menu-list" id="fileMenuList"></div>
+</div>
 
 <!-- 实时总线连接对话框（需要本机运行 bridge/can_bridge.py） -->
 <div class="modal hidden" id="liveDialog">

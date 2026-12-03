@@ -7,6 +7,7 @@
   var state = {
     frames: [], framesById: new Map(),
     db: null, msgById: new Map(), filteredMsgs: [],
+    dbs: [], traces: [], dbIndex: -1, traceIndex: -1,
     selectedSigs: new Map(), expandedMsgs: new Set(), signalMatches: new Map(),
     sortKey: null, sortAsc: true,
     allSeries: [], activeSeries: [], selectedIndex: -1,
@@ -58,7 +59,6 @@
     selSpeed: '回放速度；选「全部数据」后立即呈现整段数据',
     chkLoop: '播放结束后从头循环',
     numAnimate: 'Animate 每帧间隔（ms）',
-    btnToggleFrames: '显示 / 隐藏报文列表', btnToggleSelected: '显示 / 隐藏信号面板',
     chipA: '单游标：点击启用，再点取消',
     chipB: '双游标：测 Δt，两条可各自拖动',
     btnFit: '全域适应（时间轴 + 纵轴）',
@@ -199,6 +199,9 @@
       var item = state.selectedSigs.get(sigKey(sr.sig.messageId, sr.name));
       return !!item && item.visible;
     }).map(function (sr) { return { name: sr.name, sig: sr.sig, points: sr.points }; });
+    view.emptyText = state.frames.length
+      ? '在左栏展开报文、勾选信号，曲线会显示在这里'
+      : '请先导入数据，或点击「示例数据」开始';
     view.setData(state.activeSeries, keepView);
     updateCursorLabels(); updateFoot();
   }
@@ -219,6 +222,114 @@
     }
     el.classList.remove('empty'); nm.textContent = name;
     el.title = label + name + (detail ? '（' + detail + '）' : '');
+  }
+
+  /* ---------- 已导入文件（多 DBC / 多日志，可切换与删除） ---------- */
+  function refreshFileChips() {
+    var db = state.dbs[state.dbIndex] || null;
+    var tr = state.traces[state.traceIndex] || null;
+    setFileChip('chipDbc', db ? db.name : '', db ? db.detail : '');
+    setFileChip('chipTrace', tr ? tr.name : '', tr ? tr.detail : '');
+  }
+  function addDb(name, db) {
+    var entry = {
+      name: name, db: db,
+      detail: db.messages.length + ' msgs / ' + db.signals.length + ' signals'
+    };
+    var i = state.dbs.findIndex(function (x) { return x.name === name; });
+    if (i >= 0) { state.dbs[i] = entry; state.dbIndex = i; }
+    else { state.dbs.push(entry); state.dbIndex = state.dbs.length - 1; }
+    applyDb();
+    return entry;
+  }
+  function applyDb() {
+    if (state.live.on) stopLiveSession();
+    var cur = state.dbs[state.dbIndex] || null;
+    state.db = cur ? cur.db : null;
+    state.selectedSigs.clear(); state.expandedMsgs.clear();
+    buildMsgMap(); rebuildSeries();
+    $('traceFilter').value = ''; applyFilter();
+    updatePlot(false); renderSelected();
+    $('statusDb').textContent = cur
+      ? 'Database: ' + cur.name + ' (' + cur.detail + ')'
+      : 'Database: --';
+    refreshFileChips();
+    if (cur) autoFitWidths();
+  }
+  function addTrace(name, frames, meta) {
+    var entry = {
+      name: name, frames: frames, meta: meta,
+      detail: frames.length + ' frames · ' + String(meta.format || '').toUpperCase()
+    };
+    var i = state.traces.findIndex(function (x) { return x.name === name; });
+    if (i >= 0) { state.traces[i] = entry; state.traceIndex = i; }
+    else { state.traces.push(entry); state.traceIndex = state.traces.length - 1; }
+    applyTrace();
+    return entry;
+  }
+  function applyTrace() {
+    if (state.live.on) stopLiveSession();
+    var cur = state.traces[state.traceIndex] || null;
+    stopPlayback(true);
+    if (view) view.clearCursors();
+    if (cur) setFrames(cur.frames, cur.meta);
+    else {
+      state.frames = []; buildFrameIndex();
+      state.firstTime = state.lastTime = state.time = 0;
+      rebuildSeries(); applyFilter(); updatePlot(false); renderSelected();
+      $('beginInfo').textContent = 'Begin: --'; $('endInfo').textContent = 'End: --';
+      $('divInfo').textContent = 'Div: --'; $('statusFrames').textContent = 'Frames: 0';
+      $('statusRange').textContent = 'Range: --';
+    }
+    refreshFileChips();
+  }
+  function removeFile(kind, idx) {
+    if (kind === 'db') {
+      if (idx < 0 || idx >= state.dbs.length) return;
+      state.dbs.splice(idx, 1);
+      if (!state.dbs.length) state.dbIndex = -1;
+      else if (idx < state.dbIndex) state.dbIndex--;
+      else if (idx === state.dbIndex) state.dbIndex = Math.min(idx, state.dbs.length - 1);
+      applyDb();
+      toast('已删除数据库文件');
+    } else {
+      if (idx < 0 || idx >= state.traces.length) return;
+      state.traces.splice(idx, 1);
+      if (!state.traces.length) state.traceIndex = -1;
+      else if (idx < state.traceIndex) state.traceIndex--;
+      else if (idx === state.traceIndex) state.traceIndex = Math.min(idx, state.traces.length - 1);
+      applyTrace();
+      toast('已删除数据文件');
+    }
+  }
+  function openFileMenu(kind, anchor) {
+    var menu = $('fileMenu'), list = $('fileMenuList');
+    var items = kind === 'db' ? state.dbs : state.traces;
+    var active = kind === 'db' ? state.dbIndex : state.traceIndex;
+    $('fileMenuTitle').textContent = kind === 'db' ? '数据库文件（DBC / SYM）' : '数据文件（ASC / TRC / LOG）';
+    if (!items.length) {
+      list.innerHTML = '<div class="file-menu-empty">还没有导入文件，先点右上角的导入按钮</div>';
+    } else {
+      list.innerHTML = items.map(function (it, i) {
+        return '<div class="file-menu-item' + (i === active ? ' active' : '') + '" data-idx="' + i + '">' +
+          '<span class="fm-dot">' + (i === active ? '●' : '') + '</span>' +
+          '<span class="fm-name">' + escapeHtml(it.name) + '</span>' +
+          '<span class="fm-meta">' + escapeHtml(it.detail || '') + '</span>' +
+          '<button class="fm-del" data-del="' + i + '" title="删除该文件">×</button></div>';
+      }).join('');
+    }
+    menu.dataset.kind = kind;
+    menu.classList.remove('hidden');
+    var r = anchor.getBoundingClientRect();
+    var left = Math.max(6, Math.min(window.innerWidth - menu.offsetWidth - 6, r.left));
+    menu.style.left = left + 'px';
+    menu.style.top = (r.bottom + 4) + 'px';
+  }
+  function closeFileMenu() { $('fileMenu').classList.add('hidden'); }
+  function toggleFileMenu(kind, anchor) {
+    var m = $('fileMenu');
+    if (!m.classList.contains('hidden') && m.dataset.kind === kind) { closeFileMenu(); return; }
+    openFileMenu(kind, anchor);
   }
 
   /* ---------- replay ---------- */
@@ -429,7 +540,7 @@
     state.allSeries = []; state.activeSeries = [];
     view.setData([], false);
     setLiveUI(false);
-    setFileChip('chipTrace', '', '');
+    refreshFileChips();
     $('statusFrames').textContent = 'Frames: 0';
     renderSelected();
   }
@@ -514,11 +625,8 @@
   function loadDemo() {
     if (state.live.on) stopLiveSession();
     var d = makeDemo();
-    state.db = d.db; state.selectedSigs.clear(); state.expandedMsgs.clear();
-    buildMsgMap(); setFrames(d.frames, d.meta);
-    $('statusDb').textContent = 'Database: demo.dbc (1 msg / 4 signals)';
-    setFileChip('chipDbc', 'demo.dbc', '1 msg / 4 signals');
-    setFileChip('chipTrace', d.meta.filename, d.frames.length + ' frames');
+    addDb('demo.dbc', d.db);
+    addTrace(d.meta.filename, d.frames, d.meta);
     toast('已加载示例：1 个 DBC 报文 / 1501 帧日志');
   }
   function readFile(file, cb) {
@@ -591,17 +699,64 @@
     };
     $('chkLoop').onchange = function () { state.loop = this.checked; };
     $('numAnimate').onchange = function () { state.animateMs = Math.max(1, parseInt(this.value, 10) || 100); };
-    function togglePanel(id) { $(id).classList.toggle('hidden'); }
     function setFocusMode(on) {
       document.querySelector('.graphics-panel').classList.toggle('focused', on);
       document.body.classList.toggle('focus-mode', on);
+      if (!on) setDrawer(null);
       var btn = $('btnFullscreen');
       btn.classList.toggle('active', on);
       btn.querySelector('.lbl').textContent = on ? '退出全屏' : '全屏';
       requestAnimationFrame(function () { view.resize(); });
     }
-    $('btnToggleFrames').onclick = function () { togglePanel('framePanel'); };
-    $('btnToggleSelected').onclick = function () { togglePanel('selectedPanel'); };
+    // 全屏时左侧抽屉（报文 / 信号），可增删信号
+    function setDrawer(which) {
+      document.body.classList.toggle('drawer-frames', which === 'frames');
+      document.body.classList.toggle('drawer-signals', which === 'signals');
+      if (which === 'frames') $('framePanel').classList.remove('collapsed');
+      if (which === 'signals') $('selectedPanel').classList.remove('collapsed');
+      $('tabFrames').classList.toggle('on', which === 'frames');
+      $('tabSignals').classList.toggle('on', which === 'signals');
+      if (!which) {
+        $('resizer2').classList.toggle('hidden', $('selectedPanel').classList.contains('collapsed'));
+      }
+      requestAnimationFrame(function () { view.resize(); });
+    }
+    $('tabFrames').onclick = function () { setDrawer(document.body.classList.contains('drawer-frames') ? null : 'frames'); };
+    $('tabSignals').onclick = function () { setDrawer(document.body.classList.contains('drawer-signals') ? null : 'signals'); };
+    // 中栏折叠
+    $('btnCollapseSelected').onclick = function () {
+      if (document.body.classList.contains('drawer-signals')) { setDrawer(null); return; }
+      var p = $('selectedPanel');
+      p.classList.toggle('collapsed');
+      $('resizer2').classList.toggle('hidden', p.classList.contains('collapsed'));
+      view.resize();
+    };
+    // 顶部文件 chip：打开已导入文件列表
+    $('chipDbc').onclick = function () { toggleFileMenu('db', this); };
+    $('chipTrace').onclick = function () { toggleFileMenu('trace', this); };
+    $('fileMenuList').addEventListener('click', function (e) {
+      var kind = $('fileMenu').dataset.kind;
+      var del = e.target.closest('[data-del]');
+      if (del) {
+        e.stopPropagation();
+        removeFile(kind, parseInt(del.dataset.del, 10));
+        if ((kind === 'db' ? state.dbs : state.traces).length) openFileMenu(kind, $(kind === 'db' ? 'chipDbc' : 'chipTrace'));
+        else closeFileMenu();
+        return;
+      }
+      var item = e.target.closest('.file-menu-item');
+      if (!item) return;
+      var idx = parseInt(item.dataset.idx, 10);
+      if (kind === 'db') { state.dbIndex = idx; applyDb(); }
+      else { state.traceIndex = idx; applyTrace(); autoFitWidths(); }
+      closeFileMenu();
+    });
+    document.addEventListener('mousedown', function (e) {
+      var m = $('fileMenu');
+      if (m.classList.contains('hidden')) return;
+      if (m.contains(e.target) || e.target.id === 'chipDbc' || e.target.id === 'chipTrace') return;
+      closeFileMenu();
+    });
     // 图像区全屏：隐藏标题栏 / Ribbon 与两侧栏，只留图像；Esc 退出
     $('btnFullscreen').onclick = function () { setFocusMode(!document.querySelector('.graphics-panel').classList.contains('focused')); };
     document.addEventListener('keydown', function (e) {
@@ -675,6 +830,7 @@
       if (item) { item.visible = !item.visible; renderSelected(); updatePlot(true); }
     });
     $('btnCollapseFrames').onclick = function () {
+      if (document.body.classList.contains('drawer-frames')) { setDrawer(null); return; }
       var p = $('framePanel'); p.classList.toggle('collapsed');
       $('resizer1').classList.toggle('hidden', p.classList.contains('collapsed'));
       view.resize();
@@ -686,16 +842,11 @@
       readFile(e.target.files[0], function (text, name) {
         var db = Parsers.parseDatabase(text, name);
         if (!db.messages.length) { toast('未解析到报文定义，请检查 DBC / SYM 文件', true); return; }
-        var replacing = !!state.db;
+        var exists = state.dbs.some(function (x) { return x.name === name; });
         if (state.live.on) stopLiveSession();
-        state.db = db; state.selectedSigs.clear(); state.expandedMsgs.clear();
-        buildMsgMap(); rebuildSeries();
-        $('traceFilter').value = ''; applyFilter();
-        updatePlot(false); renderSelected();
-        $('statusDb').textContent = 'Database: ' + name + ' (' + db.messages.length + ' msgs / ' + db.signals.length + ' signals)';
-        setFileChip('chipDbc', name, db.messages.length + ' msgs / ' + db.signals.length + ' signals');
-        autoFitWidths();
-        toast((replacing ? '已替换 DBC：' : '已导入 ') + name + '（' + db.messages.length + ' 报文 / ' + db.signals.length + ' 信号）');
+        addDb(name, db);
+        toast((exists ? '已替换数据库：' : '已导入数据库：') + name +
+          '（' + db.messages.length + ' 报文 / ' + db.signals.length + ' 信号）');
       });
       e.target.value = '';
     });
@@ -703,13 +854,10 @@
       readFile(e.target.files[0], function (text, name) {
         var parsed = Parsers.parseTrace(text, name);
         if (!parsed.frames.length) { toast('未解析到有效报文，请检查日志格式', true); return; }
-        var replacing = !!state.frames.length;
+        var exists = state.traces.some(function (x) { return x.name === name; });
         if (state.live.on) stopLiveSession();
-        stopPlayback(true);
-        if (view) view.clearCursors();
-        setFrames(parsed.frames, parsed.meta); autoFitWidths();
-        setFileChip('chipTrace', name, parsed.frames.length + ' frames · ' + parsed.meta.format.toUpperCase());
-        toast((replacing ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧）');
+        addTrace(name, parsed.frames, parsed.meta); autoFitWidths();
+        toast((exists ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧）');
       });
       e.target.value = '';
     });

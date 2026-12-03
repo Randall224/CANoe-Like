@@ -36,6 +36,40 @@ button { cursor: pointer; }
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .file-chip.empty { color: #aaa; background: #f6f6f6; }
 .file-chip.empty b { background: #bdbdbd; }
+.file-chip { cursor: pointer; font-family: inherit; }
+.file-chip:hover { border-color: var(--accent-border); background: var(--accent-bg); }
+.fc-caret { font-style: normal; font-size: 8px; color: #999; flex: 0 0 auto; }
+
+/* 已导入文件列表 */
+.file-menu {
+  position: fixed; z-index: 96; min-width: 260px; max-width: 420px;
+  background: #fff; border: 1px solid var(--border-strong); border-radius: 4px;
+  box-shadow: 0 8px 24px rgba(0,0,0,.18); overflow: hidden;
+}
+.file-menu.hidden { display: none; }
+.file-menu-head {
+  display: flex; align-items: center; justify-content: space-between; gap: 12px;
+  padding: 6px 10px; background: #fafafa; border-bottom: 1px solid var(--border);
+  font-size: 11px; color: #555;
+}
+.file-menu-hint { color: #aaa; font-size: 10px; }
+.file-menu-list { max-height: 260px; overflow: auto; }
+.file-menu-item {
+  display: flex; align-items: center; gap: 8px; padding: 5px 10px;
+  font-size: 11px; color: #333; cursor: pointer; border-bottom: 1px solid #f2f2f2;
+}
+.file-menu-item:last-child { border-bottom: 0; }
+.file-menu-item:hover { background: var(--accent-bg); }
+.file-menu-item.active { background: var(--accent-bg); color: var(--accent); font-weight: 600; }
+.file-menu-item .fm-dot { color: var(--accent); width: 10px; flex: 0 0 10px; }
+.file-menu-item .fm-name { flex: 1; font-family: var(--mono); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.file-menu-item .fm-meta { color: #999; font-size: 10px; flex: 0 0 auto; }
+.file-menu-item .fm-del {
+  border: 0; background: transparent; color: #aaa; font-size: 13px; line-height: 1;
+  padding: 0 2px; cursor: pointer; flex: 0 0 auto;
+}
+.file-menu-item .fm-del:hover { color: var(--red); }
+.file-menu-empty { padding: 12px 10px; font-size: 11px; color: #999; }
 .top-actions { display: flex; gap: 6px; flex: 0 0 auto; }
 .top-btn {
   background: #fff; border: 1px solid var(--accent-border); border-radius: 3px;
@@ -94,7 +128,7 @@ button { cursor: pointer; }
   flex: 0 0 23px; border-top: 1px solid var(--border); background: #fafafa;
   display: flex; align-items: center; padding: 0 8px; font-size: 11px; color: var(--muted); overflow: hidden;
 }
-.collapse-btn { border: 1px solid #c8c8c8; background: #fff; border-radius: 2px; width: 19px; height: 19px; line-height: 1; padding: 0; font-size: 15px; color: var(--accent); }
+.collapse-btn { border: 1px solid #c8c8c8; background: #fff; border-radius: 2px; width: 19px; height: 19px; line-height: 1; padding: 0; font-size: 15px; color: var(--accent); box-sizing: border-box; flex: 0 0 19px; }
 .collapse-btn:hover { background: var(--accent-bg); }
 .vertical-title { display: none; }
 
@@ -144,6 +178,36 @@ button { cursor: pointer; }
 .frame-panel.collapsed .collapse-btn { transform: rotate(180deg); }
 .frame-panel.collapsed .vertical-title { font-size: 10px; letter-spacing: 1px; }
 #resizer1.hidden { display: none; }
+
+/* 中栏折叠（与左栏一致：缩成一条竖标签） */
+.selected-panel.collapsed { width: 20px !important; flex: 0 0 20px !important; min-width: 20px; }
+.selected-panel.collapsed .sel-signals, .selected-panel.collapsed .panel-foot,
+.selected-panel.collapsed .panel-title, .selected-panel.collapsed .panel-meta { display: none; }
+.selected-panel.collapsed .panel-head { flex-direction: column; height: 100%; justify-content: flex-start; padding: 6px 0; gap: 10px; }
+.selected-panel.collapsed .vertical-title { display: block; writing-mode: vertical-rl; font-size: 10px; letter-spacing: 1px; color: #555; }
+.selected-panel.collapsed .collapse-btn { transform: rotate(180deg); }
+#resizer2.hidden { display: none; }
+
+/* 全屏时从左侧拉出面板抽屉 */
+.focus-tabs { display: none; }
+body.focus-mode .focus-tabs {
+  display: flex; position: absolute; left: 0; top: 46%; transform: translateY(-50%);
+  z-index: 9100; flex-direction: column; gap: 4px; transition: left .15s;
+}
+/* 抽屉打开时标签条跟着右移，仍然可以点 */
+body.drawer-frames .focus-tabs, body.drawer-signals .focus-tabs { left: 330px; }
+.focus-tabs button {
+  writing-mode: vertical-rl; letter-spacing: 2px; font-size: 11px; padding: 10px 3px;
+  border: 1px solid var(--border-strong); border-left: 0; border-radius: 0 4px 4px 0;
+  background: #fff; color: var(--accent); cursor: pointer; box-shadow: 1px 0 4px rgba(0,0,0,.1);
+}
+.focus-tabs button:hover, .focus-tabs button.on { background: var(--accent-bg); }
+body.drawer-frames #framePanel,
+body.drawer-signals #selectedPanel {
+  position: fixed; left: 0; top: 0; bottom: 0; z-index: 9200;
+  width: 330px !important; flex: 0 0 330px !important;
+  box-shadow: 2px 0 12px rgba(0,0,0,.25);
+}
 
 /* middle column */
 .selected-panel { width: 292px; flex: 0 0 292px; min-width: 190px; border-right: 1px solid var(--border-strong); }

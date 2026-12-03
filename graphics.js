@@ -365,7 +365,7 @@
     if (!this.series.length) {
       ctx.fillStyle = '#9a9a9a'; ctx.font = '13px ' + getComputedStyle(document.body).fontFamily;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText('请先导入数据，或点击「示例数据」开始', W / 2, H / 2 - 8);
+      ctx.fillText(this.emptyText || '请先导入数据，或点击「示例数据」开始', W / 2, H / 2 - 8);
       ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
       ctx.fillText('支持 .asc / .trc / .log / .txt 日志与 .dbc / .sym 数据库', W / 2, H / 2 + 14);
       return;
