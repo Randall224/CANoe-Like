@@ -58,12 +58,13 @@
       var x = self._x(e);
       self._downX = x;
       if (x < self.margin.left || x > self.width - self.margin.right) return;
-      // 右键拖动 = 平移（各工具模式下都可用，替代原来的“平移”按钮）
-      if (e.button === 2) {
+      // 中键拖动 = 平移；左右键留给游标 / 框选（以及后续功能），不平移
+      if (e.button === 1) {
         self.panStart = { x: x, start: self.viewStart, end: self.viewEnd };
         e.preventDefault();
         return;
       }
+      if (e.button !== 0) { e.preventDefault(); return; }
       var xa = self.cursorA == null ? -9999 : self.timeToX(self.cursorA);
       var xb = self.cursorB == null ? -9999 : self.timeToX(self.cursorB);
       if (self.cursorMode === 'A') {
@@ -78,12 +79,11 @@
           x: Math.max(self.margin.left, Math.min(self.width - self.margin.right, x)),
           y: Math.max(self.margin.top, Math.min(self.height - self.margin.bottom, e.clientY - r0.top))
         };
-      } else {
-        self.panStart = { x: x, start: self.viewStart, end: self.viewEnd };
       }
       e.preventDefault();
     });
-    c.addEventListener('contextmenu', function (e) { e.preventDefault(); });
+    // 右键暂不占用，保留浏览器默认行为
+    c.addEventListener('auxclick', function (e) { if (e.button === 1) e.preventDefault(); });
     c.addEventListener('mousemove', function (e) {
       var x = self._x(e), r = c.getBoundingClientRect();
       self.hoverX = x;
@@ -401,12 +401,10 @@
       var y0 = T + i * laneH;
       if (i % 2 === 1) { ctx.fillStyle = '#f8f8f8'; ctx.fillRect(L, y0, PW, laneH); }
       if (i === hoverLane && self.cursorMode) { ctx.fillStyle = 'rgba(10,110,189,.05)'; ctx.fillRect(L, y0, PW, laneH); }
-      // 通道分割线：贯穿整幅宽度，颜色加深一档，便于区分相邻信号
+      // 通道分割线：贯穿整幅宽度的黑色细线，相邻信号一眼可分
       if (i > 0) {
-        ctx.strokeStyle = '#a0a0a0'; ctx.lineWidth = 1;
+        ctx.strokeStyle = '#000000'; ctx.lineWidth = 1;
         ctx.beginPath(); ctx.moveTo(0, Math.round(y0) + 0.5); ctx.lineTo(W, Math.round(y0) + 0.5); ctx.stroke();
-        ctx.strokeStyle = '#ededed';
-        ctx.beginPath(); ctx.moveTo(0, Math.round(y0) + 1.5); ctx.lineTo(W, Math.round(y0) + 1.5); ctx.stroke();
       }
 
       if (!sr.points.length) {
