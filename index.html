@@ -21,17 +21,13 @@
       <button class="top-btn" id="btnLoadTrace">导入数据</button>
       <button class="top-btn" id="btnDemo">示例数据</button>
     </div>
-    <div class="title-actions"><span class="pill" id="statusMode">Offline</span></div>
+    <div class="title-actions">
+      <button class="menu-mini" id="btnAbout">About</button>
+      <span class="pill" id="statusMode">Offline</span>
+    </div>
   </header>
 
-  <nav class="menubar">
-    <button class="menu-tab active" data-ribbon="home">Home</button>
-    <button class="menu-tab" data-ribbon="analysis">Analysis</button>
-    <span class="menu-spacer"></span>
-    <button class="menu-mini" id="btnAbout">About</button>
-  </nav>
-
-  <div class="ribbon" id="ribbonHome">
+  <div class="ribbon" id="ribbonMain">
     <div class="ribbon-group">
       <div class="group-body">
         <button class="ribbon-btn tall mode active" data-mode="offline">Offline</button>
@@ -46,15 +42,6 @@
         <button class="ribbon-btn tall" id="btnToggleSelected">选中数据</button>
       </div>
       <div class="group-label">Windows</div>
-    </div>
-  </div>
-
-  <div class="ribbon hidden" id="ribbonAnalysis">
-    <div class="ribbon-group">
-      <div class="group-body">
-        <button class="ribbon-btn big" id="btnClearCursors"><span class="ribbon-icon">AB</span><span>清除游标</span></button>
-      </div>
-      <div class="group-label">Cursor</div>
     </div>
     <div class="ribbon-group">
       <div class="group-body">

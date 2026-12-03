@@ -60,7 +60,6 @@
     btnToggleFrames: '显示 / 隐藏报文列表', btnToggleSelected: '显示 / 隐藏信号面板',
     chipA: '单游标：点击启用，再点取消',
     chipB: '双游标：测 Δt，两条可各自拖动',
-    btnClearCursors: '清除游标并退出模式',
     btnFit: '全域适应（时间轴 + 纵轴）',
     btnZoomSelect: '框选矩形放大，可连续框选',
     btnFitX: '时间轴适应全部数据', btnFitY: '纵轴按可视范围适应',
@@ -426,16 +425,6 @@
 
   /* ---------- wiring ---------- */
   function bind() {
-    document.querySelectorAll('.menu-tab').forEach(function (tab) {
-      tab.addEventListener('click', function () {
-        document.querySelectorAll('.menu-tab').forEach(function (t) { t.classList.remove('active'); });
-        tab.classList.add('active');
-        document.querySelectorAll('.menu-tab').forEach(function (t) {
-          var rb = $('ribbon' + t.dataset.ribbon.charAt(0).toUpperCase() + t.dataset.ribbon.slice(1));
-          if (rb) rb.classList.toggle('hidden', t !== tab);
-        });
-      });
-    });
     $('btnLoadDbc').onclick = function () { $('fileDbc').click(); };
     $('btnLoadTrace').onclick = function () { $('fileTrace').click(); };
     $('btnDemo').onclick = loadDemo;
@@ -475,7 +464,6 @@
     });
     $('chipA').onclick = function () { view.toggleCursorMode('A'); };
     $('chipB').onclick = function () { view.toggleCursorMode('B'); };
-    $('btnClearCursors').onclick = function () { view.clearCursors(); };
     $('btnFit').onclick = function () { view.zoomReset(); };   // 全域适应：时间轴 + 纵轴一起复位
     $('btnZoomSelect').onclick = function () {
       view.setToolMode(view.toolMode === 'select' ? null : 'select');
