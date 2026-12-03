@@ -879,7 +879,7 @@
   /* ---------- boot: empty by default ---------- */
   view = new GraphicsView($('graphics'), {
     onCursor: updateCursorLabels,
-    onHover: function (t) { $('hoverInfo').textContent = t == null ? '—' : 't = ' + t.toFixed(6) + ' s'; },
+    onHover: function (t) { $('hoverInfo').textContent = t == null ? '' : 't = ' + t.toFixed(6) + ' s'; },
     formatValue: function (sig, v) { return Parsers.formatValue(sig, v); },
     onToolMode: function (mode) {
       $('graphics').className = mode === 'select' ? 'tool-select' : '';

@@ -258,32 +258,37 @@ body.drawer-signals #selectedPanel {
   box-shadow: 0 0 0 1px var(--border-strong);
 }
 body.focus-mode { overflow: hidden; }
-.playbar { flex: 0 0 auto; background: #fafafa; border-bottom: 1px solid var(--border); }
-.play-controls {
-  min-height: 36px; display: flex; align-items: center; flex-wrap: wrap; gap: 6px;
-  padding: 4px 9px; border-bottom: 1px solid #eee;
+/* 播放 + 游标：合并为同一行 */
+.playbar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 4px;
+  min-height: 34px; padding: 2px 8px; background: #fafafa;
+  border-bottom: 1px solid var(--border); flex-wrap: wrap;
 }
+.play-controls, .graphics-toolbar { display: contents; }
 .play-btn {
-  background: #fff; border: 1px solid #c8c8c8; border-radius: 3px; padding: 3px 9px;
-  font-size: 11px; white-space: nowrap;
+  background: #fff; border: 1px solid #c8c8c8; border-radius: 3px; padding: 3px 8px;
+  font-size: 11px; white-space: nowrap; flex: 0 0 auto;
 }
 .play-btn:hover { background: var(--accent-bg); border-color: var(--accent-border); }
 .play-btn .ic { color: var(--accent); font-size: 13px; margin-right: 3px; }
 .play-btn.playing { background: #dff3e2; border-color: #6aaa6d; color: var(--green); }
 .play-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .play-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
-.graphics-toolbar {
-  height: 28px; display: flex; align-items: center; gap: 8px; padding: 0 10px;
-  font-size: 11px; color: #555;
-}
-.graphics-toolbar .play-btn { padding: 2px 8px; flex: 0 0 auto; }
+.playbar > label.inline { flex: 0 0 auto; font-size: 11px; color: #555; }
+#numAnimate { width: 54px; }
+#selSpeed { width: 104px; }
+.playbar .play-sep { flex: 0 0 auto; }
+.playbar .play-btn { padding: 3px 6px; }
+.play-btn:focus { outline: none; }
+.play-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+.playbar .gap-before { margin-left: 6px; }
 /* 全屏时隐藏播放条、在游标栏补上缩放按钮 */
 .fit-only { display: none; }
 .toolbar-fit { align-items: center; gap: 6px; }
 body.focus-mode .play-controls { display: none; }
 body.focus-mode .fit-only { display: inline-flex; }
 /* 游标工具按钮：只显示“单游标 / 双游标”，左边色条对应游标颜色 */
-.cursor-chip { padding: 3px 10px; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
+.cursor-chip { padding: 3px 8px; flex: 0 0 auto; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
 .cursor-chip:hover { background: var(--accent-bg); border-color: var(--accent-border); }
 .cursor-chip.a { border-left: 3px solid #d81b60; }
 .cursor-chip.b { border-left: 3px solid #00838f; }
