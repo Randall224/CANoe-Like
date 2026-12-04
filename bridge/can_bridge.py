@@ -42,8 +42,20 @@ import argparse
 import asyncio
 import json
 import math
+import os
 import threading
 import time
+from pathlib import Path
+
+# 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
+_here_str = str(Path(__file__).resolve().parent)
+if _here_str not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = _here_str + os.pathsep + os.environ.get("PATH", "")
+if hasattr(os, "add_dll_directory"):
+    try:
+        os.add_dll_directory(_here_str)
+    except OSError:
+        pass
 
 try:
     import can
@@ -102,6 +114,8 @@ class Session:
                 self._push({"type": "status", "state": "error", "message": str(exc)})
                 return
             if msg is None:
+                continue
+            if getattr(msg, "is_error_frame", False):
                 continue
             self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
                        list(msg.data), msg.channel, bool(msg.is_rx))
@@ -178,14 +192,15 @@ class Session:
         if self.thread and self.thread.is_alive():
             await self.loop.run_in_executor(None, self.thread.join, 1.5)
         self.thread = None
-        for attr in ("bus", "tx_bus"):
-            bus = getattr(self, attr)
-            if bus is not None:
-                try:
-                    bus.shutdown()
-                except Exception:
-                    pass
-                setattr(self, attr, None)
+        with self.tx_lock:
+            for attr in ("bus", "tx_bus"):
+                bus = getattr(self, attr)
+                if bus is not None:
+                    try:
+                        bus.shutdown()
+                    except Exception:
+                        pass
+                    setattr(self, attr, None)
         self.state = "closed"
 
     # ---------- 发送 ----------
@@ -205,11 +220,11 @@ class Session:
 
         def do_send():
             with self.tx_lock:
-                if self.tx_bus is None:
-                    self.tx_bus = can.Bus(**self.bus_kwargs)
+                if self.bus is None:
+                    raise RuntimeError("总线未打开，无法发送")
                 message = can.Message(arbitration_id=can_id, is_extended_id=ext,
                                       dlc=len(data), data=bytes(data))
-                self.tx_bus.send(message)
+                self.bus.send(message)
 
         await self.loop.run_in_executor(None, do_send)
         return "bus"

@@ -20,11 +20,15 @@
 """
 
 import argparse
+import atexit
 import collections
+import ctypes
+import ctypes.wintypes
 import importlib.util
 import json
 import mimetypes
 import os
+import signal
 import socket
 import subprocess
 import sys
@@ -40,6 +44,16 @@ HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
 VERSION = "1.0"
+
+# 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
+_here_str = str(HERE)
+if _here_str not in os.environ.get("PATH", "").split(os.pathsep):
+    os.environ["PATH"] = _here_str + os.pathsep + os.environ.get("PATH", "")
+if hasattr(os, "add_dll_directory"):
+    try:
+        os.add_dll_directory(_here_str)
+    except OSError:
+        pass
 
 # 可被网页选择的真实硬件接口；demo 不依赖硬件，永远可用
 INTERFACES = [
@@ -60,6 +74,55 @@ def _port_open(host, port, timeout=0.15):
         return False
 
 
+def _create_win_job():
+    """Windows Job Object：管理器无论以何种方式退出（含直接关控制台窗口），自动结束子进程。"""
+    if os.name != "nt":
+        return None
+    try:
+        k32 = ctypes.windll.kernel32
+        job = k32.CreateJobObjectW(None, None)
+        if not job:
+            return None
+
+        class _IO_COUNTERS(ctypes.Structure):
+            _fields_ = [(n, ctypes.c_uint64) for n in (
+                "ReadOperationCount", "WriteOperationCount", "OtherOperationCount",
+                "ReadTransferCount", "WriteTransferCount", "OtherTransferCount",
+            )]
+
+        class _BASIC_LIMIT(ctypes.Structure):
+            _fields_ = [
+                ("PerProcessUserTimeLimit", ctypes.c_int64),
+                ("PerJobUserTimeLimit", ctypes.c_int64),
+                ("LimitFlags", ctypes.wintypes.DWORD),
+                ("MinimumWorkingSetSize", ctypes.c_size_t),
+                ("MaximumWorkingSetSize", ctypes.c_size_t),
+                ("ActiveProcessLimit", ctypes.wintypes.DWORD),
+                ("Affinity", ctypes.c_size_t),
+                ("PriorityClass", ctypes.wintypes.DWORD),
+                ("SchedulingClass", ctypes.wintypes.DWORD),
+            ]
+
+        class _EXT_LIMIT(ctypes.Structure):
+            _fields_ = [
+                ("BasicLimitInformation", _BASIC_LIMIT),
+                ("IoInfo", _IO_COUNTERS),
+                ("ProcessMemoryLimit", ctypes.c_size_t),
+                ("JobMemoryLimit", ctypes.c_size_t),
+                ("PeakProcessMemoryUsed", ctypes.c_size_t),
+                ("PeakJobMemoryUsed", ctypes.c_size_t),
+            ]
+
+        info = _EXT_LIMIT()
+        info.BasicLimitInformation.LimitFlags = 0x2000  # JOB_OBJECT_LIMIT_KILL_ON_JOB_CLOSE
+        if not k32.SetInformationJobObject(job, 9, ctypes.byref(info), ctypes.sizeof(info)):
+            k32.CloseHandle(job)
+            return None
+        return job
+    except Exception:
+        return None
+
+
 class BridgeProc:
     """管理一个 can_bridge.py 子进程。"""
 
@@ -69,6 +132,7 @@ class BridgeProc:
         self.proc = None
         self.info = {}
         self.tail = collections.deque(maxlen=60)
+        self._job = _create_win_job()
 
     @staticmethod
     def _pump(pipe, tail):
@@ -86,6 +150,8 @@ class BridgeProc:
     def start(self, interface, channel, bitrate):
         with self.lock:
             self.stop()
+            if _port_open("127.0.0.1", self.ws_port):
+                return False, "端口 %d 已被占用（可能有残留的 can_bridge 进程），请先关闭残留进程后重试" % self.ws_port, {}
             cmd = [
                 sys.executable, str(BRIDGE_SCRIPT),
                 "--interface", str(interface),
@@ -104,6 +170,14 @@ class BridgeProc:
                 )
             except Exception as exc:
                 return False, "启动桥接失败：%s" % exc, {}
+
+            if self._job and os.name == "nt":
+                try:
+                    ctypes.windll.kernel32.AssignProcessToJobObject(
+                        self._job, ctypes.c_void_p(int(self.proc._handle))
+                    )
+                except Exception:
+                    pass
 
             self.tail.clear()
             threading.Thread(
@@ -168,8 +242,12 @@ class BridgeProc:
             return result
 
 
-def detect_devices(timeout=2.5, bitrate=500000):
-    """返回每个可选接口的可用通道；枚举后再实际打开一次确认硬件在线。"""
+def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
+    """返回每个可选接口的可用通道；枚举后再实际打开一次确认硬件在线（已连接通道不重复探测）。"""
+    active_running = bool(active_bridge and active_bridge.get("running"))
+    active_iface = str(active_bridge.get("interface") or "") if active_running else ""
+    active_ch = str(active_bridge.get("channel") or "") if active_running else ""
+
     try:
         import can
         has_can = True
@@ -197,6 +275,12 @@ def detect_devices(timeout=2.5, bitrate=500000):
                 configs = can.detect_available_configs(key, timeout=timeout) or []
             except Exception as exc:
                 return key, [], str(exc)
+            if not configs and key == "pcan":
+                try:
+                    from can.interfaces.pcan.basic import PCANBasic
+                    PCANBasic()
+                except Exception as exc:
+                    return key, [], "缺少或无法加载 PCANBasic.dll（请安装 PEAK PCAN-Basic API 并将 64 位 PCANBasic.dll 放入 C:\\Windows\\System32）：%s" % exc
             channels = []
             for cfg in configs:
                 if cfg.get("interface") and cfg.get("interface") != key:
@@ -222,8 +306,14 @@ def detect_devices(timeout=2.5, bitrate=500000):
     devices = []
     for key, label in INTERFACES:
         candidates, err = found.get(key, ([], ""))
+        is_self_connected = active_running and active_iface == key
+        if is_self_connected and active_ch and active_ch not in candidates:
+            candidates = [active_ch] + list(candidates)
         channels, first_error = [], ""
         for ch in candidates:
+            if is_self_connected and (ch == active_ch or (not active_ch and len(candidates) == 1)):
+                channels.append(str(ch))
+                continue
             ok, detail = probe(key, ch)
             if ok:
                 channels.append(str(ch))
@@ -244,10 +334,12 @@ def detect_devices(timeout=2.5, bitrate=500000):
         devices.append({
             "id": key, "label": label, "available": bool(channels),
             "channels": channels, "reason": reason,
+            "connected": is_self_connected,
         })
     devices.append({
         "id": "demo", "label": "演示信号（无硬件）",
         "available": True, "channels": [], "reason": "",
+        "connected": active_running and active_iface == "demo",
     })
     return {"ok": True, "pythonCan": has_can, "devices": devices}
 
@@ -305,7 +397,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 bitrate = int(query.get("bitrate", ["500000"])[0])
             except Exception:
                 bitrate = 500000
-            self._send(200, detect_devices(bitrate=bitrate))
+            self._send(200, detect_devices(bitrate=bitrate, active_bridge=mgr.status()))
         elif path == "/api/bridge/status":
             self._send(200, {"ok": True, "bridge": mgr.status()})
         else:
@@ -363,6 +455,14 @@ def main():
     httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
     httpd.mgr = BridgeProc(args.ws_port)
     httpd.verbose = args.verbose
+    atexit.register(httpd.mgr.stop)
+    for sig_name in ("SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, lambda *_a: sys.exit(0))
+            except Exception:
+                pass
     url = "http://127.0.0.1:%d/" % args.port
     print("CANoe Like bridge manager %s" % VERSION)
     print("  页面/API: %s" % url)

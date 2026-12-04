@@ -363,7 +363,8 @@
     var db = state.dbs[state.dbIndex] || null;
     var tr = state.traces[state.traceIndex] || null;
     setFileChip('chipDbc', db ? db.name : '', db ? db.detail : '');
-    setFileChip('chipTrace', tr ? tr.name : '', tr ? tr.detail : '');
+    if (state.live.on) setFileChip('chipTrace', '实时总线 (' + state.live.interface + ')', 'live · WS');
+    else setFileChip('chipTrace', tr ? tr.name : '', tr ? tr.detail : '');
   }
   function addDb(name, db) {
     var entry = {
@@ -377,13 +378,13 @@
     return entry;
   }
   function applyDb() {
-    if (state.live.on) stopLiveSession();
     var cur = state.dbs[state.dbIndex] || null;
     state.db = cur ? cur.db : null;
     state.selectedSigs.clear(); state.expandedMsgs.clear();
     buildMsgMap(); rebuildSeries();
     $('traceFilter').value = ''; applyFilter();
-    updatePlot(false); renderSelected();
+    updatePlot(!!state.live.on); renderSelected();
+    renderReceive(true); renderTx(); updateTxUI();
     $('statusDb').textContent = cur
       ? 'Database: ' + cur.name + ' (' + cur.detail + ')'
       : 'Database: --';
@@ -402,8 +403,11 @@
     return entry;
   }
   function applyTrace() {
-    if (state.live.on) stopLiveSession();
     var cur = state.traces[state.traceIndex] || null;
+    if (state.live.on) {
+      if (!cur) { refreshFileChips(); return; }
+      disconnectLive();
+    }
     stopPlayback(true);
     if (view) view.clearCursors();
     if (cur) setFrames(cur.frames, cur.meta);
@@ -669,8 +673,16 @@
     var hint = $('managerHint');
     if (d.id === 'demo') {
       hint.className = 'modal-hint ok';
-      hint.textContent = '演示信号：无需硬件，点“连接”即可启动 demo 桥接';
+      hint.textContent = d.connected
+        ? '当前已连接演示信号（demo）'
+        : '演示信号：无需硬件，点“连接”即可启动 demo 桥接';
       $('liveChannel').value = '';
+    } else if (d.connected) {
+      hint.className = 'modal-hint ok';
+      hint.textContent = '当前已连接 ' + d.label + (d.channels.length ? '：' + d.channels.join(' / ') : '');
+      if (d.channels.length && d.channels.indexOf($('liveChannel').value.trim()) < 0) {
+        $('liveChannel').value = d.channels[0] || '';
+      }
     } else if (d.available) {
       hint.className = 'modal-hint ok';
       hint.textContent = '已检测到 ' + d.label + '：' + d.channels.join(' / ');
@@ -690,15 +702,24 @@
     return api('/api/devices?bitrate=' + bitrate, {}, 15000).then(function (res) {
       if (!res.ok || !res.data.ok) throw new Error(res.data.error || '检测失败');
       liveDevices = res.data.devices || [];
-      var sel = $('liveIface'), keep = sel.value;
+      var sel = $('liveIface'), keep = sel.value, connectedId = '';
       sel.innerHTML = '';
       liveDevices.forEach(function (d) {
+        if (d.connected) connectedId = d.id;
         var opt = document.createElement('option');
         opt.value = d.id;
-        opt.textContent = d.label + (d.id === 'demo' ? '' : (d.available ? ' ✓' : '（未检测到）'));
+        var suffix = '';
+        if (d.connected) suffix = ' ✓（已连接）';
+        else if (d.id !== 'demo') {
+          if (d.available) suffix = ' ✓';
+          else if (d.reason && d.reason.indexOf('检测到通道但无法打开') === 0) suffix = '（被占用/无法打开）';
+          else suffix = '（未检测到）';
+        }
+        opt.textContent = d.label + suffix;
         sel.appendChild(opt);
       });
-      if (keep) sel.value = keep;
+      if (connectedId) sel.value = connectedId;
+      else if (keep) sel.value = keep;
       updateDeviceHint();
       return true;
     }).catch(function (e) {
@@ -765,7 +786,6 @@
   }
 
   function connectLive() {
-    if (!state.db) { toast('实时模式需要先导入 DBC', true); return; }
     var cfg = {
       interface: $('liveIface').value,
       channel: $('liveChannel').value.trim(),
@@ -799,6 +819,7 @@
       }
       chain = chain.then(function (proceed) {
         if (proceed === false) return false;
+        if (state.live.link) state.live.link.close();
         hint.textContent = '正在启动桥接程序…';
         return api('/api/bridge/start', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -834,9 +855,22 @@
     view.viewStart = 0; view.viewEnd = state.live.window;
     setFileChip('chipTrace', '实时总线 (' + state.live.interface + ')', 'live · WS');
     setLiveUI(true);
+    if (!state.db && !rightVisible('receive') && !rightVisible('transmit')) {
+      state.right.selected.receive = true;
+      state.right.minimized.receive = false;
+      applyRightLayout();
+    }
     updateTxUI(); renderReceive();
     clearInterval(state.live.timer);
     state.live.timer = setInterval(liveTick, 250);
+  }
+  function disconnectLive() {
+    if (mgrOk) api('/api/bridge/stop', { method: 'POST' }, 3000).catch(function () {});
+    if (state.live.link) {
+      state.live.link.stop();
+      state.live.link.close();
+    }
+    stopLiveSession();
   }
   function stopLiveSession() {
     state.live.on = false;
@@ -873,7 +907,11 @@
     var cutoff = last - win - 5;
     var drop = 0;
     while (drop < arr.length && arr[drop].time < cutoff) drop++;
-    if (drop > 0) arr.splice(0, drop);
+    if (drop > 0) {
+      arr.splice(0, drop);
+      rxScanIndex = Math.max(0, rxScanIndex - drop);
+      rxChronEnd = Math.max(0, rxChronEnd - drop);
+    }
 
     state.time = last;
     state.lastTime = last;
@@ -935,7 +973,7 @@
     return { frames: frames, db: db, meta: { filename: 'BCMTest_demo.asc' } };
   }
   function loadDemo() {
-    if (state.live.on) stopLiveSession();
+    if (state.live.on) disconnectLive();
     var d = makeDemo();
     addDb('demo.dbc', d.db);
     addTrace(d.meta.filename, d.frames, d.meta);
@@ -1163,9 +1201,7 @@
       }
     });
     $('liveDisconnect').onclick = function () {
-      if (mgrOk) api('/api/bridge/stop', { method: 'POST' }, 3000).catch(function () {});
-      if (state.live.link) state.live.link.stop();
-      stopLiveSession();
+      disconnectLive();
       $('liveStatus').className = 'modal-hint';
       $('liveStatus').textContent = '已断开';
     };
@@ -1245,7 +1281,6 @@
         var db = Parsers.parseDatabase(text, name);
         if (!db.messages.length) { toast('未解析到报文定义，请检查 DBC / SYM 文件', true); return; }
         var exists = state.dbs.some(function (x) { return x.name === name; });
-        if (state.live.on) stopLiveSession();
         addDb(name, db);
         toast((exists ? '已替换数据库：' : '已导入数据库：') + name +
           '（' + db.messages.length + ' 报文 / ' + db.signals.length + ' 信号）');
@@ -1257,7 +1292,7 @@
         var parsed = Parsers.parseTrace(text, name);
         if (!parsed.frames.length) { toast('未解析到有效报文，请检查日志格式', true); return; }
         var exists = state.traces.some(function (x) { return x.name === name; });
-        if (state.live.on) stopLiveSession();
+        if (state.live.on) disconnectLive();
         addTrace(name, parsed.frames, parsed.meta); autoFitWidths();
         toast((exists ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧）');
       });
@@ -1508,6 +1543,7 @@
     if (list.dataset.mode !== 'id') { list.innerHTML = ''; list.dataset.mode = 'id'; }
     if (all !== rxSource || end < rxScanIndex) {
       rxSource = all; rxLatest.clear(); rxOrder = []; rxScanIndex = 0;
+      list.innerHTML = '';
     }
     // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
     for (var i = rxScanIndex; i < end; i++) {
@@ -1758,9 +1794,52 @@
     });
   }
 
+  var colSpecs = {
+    'rx:time': { body: 'rxBody', css: '--rx-time-w', def: 62, min: 40, max: 160, dir: 1 },
+    'rx:id': { body: 'rxBody', css: '--rx-id-w', def: 84, min: 44, max: 220, dir: 1 },
+    'rx:name': { body: 'rxBody', css: '--rx-name-w', def: 110, min: 40, max: 360, dir: 1 },
+    'tx:id': { body: 'txBody', css: '--tx-id-w', def: 86, min: 54, max: 220, dir: 1 },
+    'tx:name': { body: 'txBody', css: '--tx-name-w', def: 96, min: 40, max: 360, dir: 1 },
+    'tx:period': { body: 'txBody', css: '--tx-period-w', def: 54, min: 38, max: 140, dir: -1 }
+  };
+  function bindColResizers() {
+    document.addEventListener('mousedown', function (e) {
+      var h = e.target.closest && e.target.closest('[data-resize-col]');
+      if (!h) return;
+      var spec = colSpecs[h.dataset.resizeCol];
+      var body = spec && $(spec.body);
+      if (!spec || !body) return;
+      e.preventDefault();
+      var cur = parseFloat(getComputedStyle(body).getPropertyValue(spec.css)) || spec.def;
+      var x0 = e.clientX;
+      h.classList.add('active');
+      document.body.style.cursor = 'col-resize';
+      function move(ev) {
+        var w = clampNum(cur + (ev.clientX - x0) * spec.dir, spec.min, spec.max);
+        body.style.setProperty(spec.css, Math.round(w) + 'px');
+      }
+      function up() {
+        h.classList.remove('active');
+        document.body.style.cursor = '';
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+      }
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+    document.addEventListener('dblclick', function (e) {
+      var h = e.target.closest && e.target.closest('[data-resize-col]');
+      if (!h) return;
+      var spec = colSpecs[h.dataset.resizeCol];
+      var body = spec && $(spec.body);
+      if (spec && body) body.style.removeProperty(spec.css);
+    });
+  }
+
   function bindRightViews() {
     bindRightLayout();
     bindSigNameSplitters();
+    bindColResizers();
     applyRightLayout();
     $('rxFollow').onchange = function () { renderReceive(); };
     $('rxList').onclick = function (e) {

@@ -188,8 +188,8 @@
                 <button class="view-btn" data-view-min="receive" title="最小化：Receive 收到右侧窄栏">—</button>
               </span>
             </div>
-            <div class="view-body rx-body">
-              <div class="rx-head"><span></span><span>Time</span><span>ID</span><span>Name</span><span>Data</span></div>
+            <div class="view-body rx-body" id="rxBody">
+              <div class="rx-head"><span></span><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="id">ID<i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span>Data</span></div>
               <div class="rx-list" id="rxList"></div>
             </div>
           </div>
@@ -203,7 +203,7 @@
                 <button class="view-btn" data-view-min="transmit" title="最小化：Transmit 收到右侧窄栏">—</button>
               </span>
             </div>
-            <div class="view-body tx-body">
+            <div class="view-body tx-body" id="txBody">
               <div class="tx-tools">
                 <button class="play-btn" id="txAdd">添加</button>
                 <button class="play-btn" id="txRemove">删除</button>
@@ -212,7 +212,7 @@
                 <button class="play-btn" id="txStopCycle">停止周期</button>
                 <span class="tx-hint" id="txHint">未连接 Real Bus</span>
               </div>
-              <div class="tx-head"><span></span><span>✓</span><span>ID</span><span>Name</span><span>Data</span><span>周期 ms</span></div>
+              <div class="tx-head"><span></span><span>✓</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span></span></div>
               <div class="tx-list" id="txList"></div>
             </div>
           </div>
