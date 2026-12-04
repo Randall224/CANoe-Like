@@ -16,8 +16,9 @@
     follow: true, lastValueUpdate: 0,
     manualW: { frames: false, signals: false },   // 手动拖过宽度后，自适应不再覆盖
     sigNameW: null,                                // 信号名列宽（拖拽后固定，null = 按内容自适应）
+    uiFont: { rx: null, tx: null },                // Receive / Transmit 字号（null = 随窗口自适应）
     tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
-    live: { on: false, link: null, window: 10, frames: [], timer: 0, rate: 0, dropped: 0, interface: '', channel: '' },
+    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '' },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxSigNameW: null, txSigNameW: null,   // 展开区信号名列宽（手动拖过则固定）
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
@@ -64,7 +65,6 @@
   var TIPS = {
     btnLoadDbc: '导入 DBC / SYM 数据库',
     btnLoadTrace: '导入 ASC / TRC / LOG 日志',
-    btnDemo: '加载内置示例数据',
     btnCollapseFrames: '折叠 / 展开报文列表',
     btnStart: '按原始时间戳回放', btnStop: '停止并回到起点',
     btnStep: '前进一帧', btnAnimate: '按固定间隔逐帧播放', btnBreak: '暂停',
@@ -77,9 +77,9 @@
     btnZoomSelect: '框选矩形放大，可连续框选',
     btnFitX: '时间轴适应全部数据', btnFitY: '纵轴按可视范围适应',
     btnFullscreen: '图像区全屏，Esc 退出',
-    chkGrid: '显示 / 隐藏网格', chkFollow: '列表跟随当前报文',
-    chkEnumAxis: '纵轴按 DBC 枚举显示含义',
-    btnAbout: '关于本工具', resizer1: '拖动调整左侧宽度', resizer2: '拖动调整中间宽度',
+    btnDisplay: '显示选项：网格 / 列表跟随播放 / 纵轴含义',
+    btnDisplayFocus: '显示选项：网格 / 列表跟随播放 / 纵轴含义',
+    btnAbout: '关于：示例数据 / 工具说明', resizer1: '拖动调整左侧宽度', resizer2: '拖动调整中间宽度',
     btnDetectDevices: '重新检测本机 CAN 硬件与可用通道',
     hwYes: '改用内置演示信号启动桥接（无需硬件）',
     hwNo: '取消本次连接，不启动桥接',
@@ -305,7 +305,7 @@
   }
   function updateFoot() {
     var t = valueTime();
-    $('hoverInfo').textContent = 't = ' + t.toFixed(3) + ' s';
+    $('footTime').textContent = 't = ' + t.toFixed(3) + ' s';
     $('selFoot').textContent = '已选 ' + state.selectedSigs.size + ' 个信号 · ' +
       state.activeSeries.length + ' 个绘制在图像中' + (state.playing ? ' · 回放中' : '');
   }
@@ -335,7 +335,7 @@
     view.hasData = state.frames.length > 0;
     view.emptyText = state.frames.length
       ? '在左栏展开报文、勾选信号，曲线会显示在这里'
-      : '请先导入数据，或点击「示例数据」开始';
+      : '请先导入数据，或在 About ▾ 里点「示例数据」开始';
     view.setData(state.activeSeries, keepView);
     updateCursorLabels(); updateFoot();
   }
@@ -407,6 +407,9 @@
     if (state.live.on) {
       if (!cur) { refreshFileChips(); return; }
       disconnectLive();
+      // 断开会把这段实时会话另存为一份数据（并成为当前项），这里要回到真正要应用的那份
+      var back = state.traces.indexOf(cur);
+      if (back >= 0) state.traceIndex = back;
     }
     stopPlayback(true);
     if (view) view.clearCursors();
@@ -419,6 +422,9 @@
       $('divInfo').textContent = 'Div: --'; $('statusFrames').textContent = 'Frames: 0';
       $('statusRange').textContent = 'Range: --';
     }
+    // 导入/切换日志后必须重刷右侧列表：否则列表停留在上一份数据（或实时断开时被清空）的状态
+    renderReceive(true);
+    renderTx();
     refreshFileChips();
   }
   function removeFile(kind, idx) {
@@ -846,6 +852,8 @@
     state.live.interface = info.interface || '';
     state.live.channel = info.channel || '';
     state.live.frames = [];
+    state.live.session = [];   // 本次连接的完整副本，断开后作为一份数据保留
+    state.live.capped = false;
     state.frames = state.live.frames;
     state.framesById = new Map();
     state.time = 0; state.firstTime = 0; state.lastTime = 0;
@@ -872,31 +880,74 @@
     }
     stopLiveSession();
   }
+  // 断开时把这段会话存成一份"实时会话"数据：Receive / Image 都还能看，
+  // 按 ID 覆盖时保留断开那一刻各 ID 的值，切到逐帧能看到整段报文
+  function freezeLiveSession() {
+    var ses = state.live.session || [];
+    var frames = ses.length ? ses.slice() : (state.live.frames || []).slice();
+    if (!frames.length) return false;
+    var d = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
+    var name = '实时会话 ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+    var entry = { name: name, frames: frames, meta: { format: 'live' }, detail: frames.length + ' frames · LIVE' };
+    state.traces.push(entry);
+    state.traceIndex = state.traces.length - 1;
+    state.live.session = [];
+    setFrames(frames, entry.meta);
+    // 停在断开那一刻：覆盖模式即"断开瞬间的值"，逐帧模式即截至断开的最后一段报文
+    state.time = state.lastTime;
+    view.setCurrentTime(state.time);
+    view.clampCursors();
+    view.scheduleRender();
+    // 只保留最近 10 段实时会话，避免反复连接把内存堆满
+    var liveIdx = [];
+    state.traces.forEach(function (t, i) { if (t.meta && t.meta.format === 'live') liveIdx.push(i); });
+    while (liveIdx.length > 10) {
+      var cut = liveIdx.shift();
+      if (cut === state.traceIndex) continue;
+      state.traces.splice(cut, 1);
+      if (cut < state.traceIndex) state.traceIndex--;
+      liveIdx = liveIdx.map(function (i) { return i > cut ? i - 1 : i; });
+    }
+    return true;
+  }
   function stopLiveSession() {
-    state.live.on = false;
     clearInterval(state.live.timer);
     state.live.timer = 0;
+    state.live.on = false;
+    var kept = freezeLiveSession();
     state.live.frames = [];
-    state.frames = []; state.framesById = new Map();
-    state.allSeries = []; state.activeSeries = [];
-    view.setData([], false);
+    if (!kept) {
+      state.frames = []; state.framesById = new Map();
+      state.allSeries = []; state.activeSeries = [];
+      view.setData([], false);
+      $('statusFrames').textContent = 'Frames: 0';
+    }
     setLiveUI(false);
     updateTxUI();
     refreshFileChips();
-    $('statusFrames').textContent = 'Frames: 0';
     renderSelected();
+    renderReceive(true);
   }
   function liveOnFrames(items) {
     if (!state.live.on || !items || !items.length) return;
-    var arr = state.live.frames;
+    var arr = state.live.frames, ses = state.live.session;
     for (var i = 0; i < items.length; i++) {
       var f = items[i];
-      arr.push({
+      var fr = {
         time: f.t, channel: (f.ch || 0) + 1, id: f.id, extended: !!f.ext,
         dir: f.dir || 'Rx', dlc: f.dlc, bus: 'CAN', data: f.data
-      });
+      };
+      arr.push(fr);
+      ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
     }
     if (arr.length > 200000) arr.splice(0, arr.length - 150000);   // 兜底，防止不刷新的极端情况
+    if (ses.length > 300000) {
+      ses.splice(0, ses.length - 300000);
+      if (!state.live.capped) {
+        state.live.capped = true;
+        toast('实时会话帧数过多，较早的数据不再保留（上限 30 万帧）');
+      }
+    }
   }
   function liveTick() {
     if (!state.live.on) return;
@@ -979,6 +1030,116 @@
     addTrace(d.meta.filename, d.frames, d.meta);
     toast('已加载示例：1 个 DBC 报文 / 1501 帧日志');
   }
+
+  /* ---------- 工具说明（About → 工具说明，可模糊搜索） ---------- */
+  var HELP = [
+    { cat: '快速开始', title: '三步开始', body: '① 点 <b>导入 DBC/SYM</b> 选数据库（没有就先看下一条用示例）；② 点 <b>导入数据</b> 选日志；③ 在左栏展开报文、勾选信号。曲线与中栏卡片随即出现，按 <b>Start</b> 回放。' },
+    { cat: '快速开始', title: '没有 DBC 与日志时先看示例', body: '<b>About ▾ → 示例数据</b> 会载入内置 demo（0x123 BCM_Status，1501 帧），可以直接体验勾选信号、游标、缩放、Receive 展开，不需要准备文件。' },
+    { cat: '快速开始', title: '界面由三栏组成', body: '<b>左栏</b> 是 DBC 报文与信号（选什么）、<b>中栏</b> 是已选信号卡片（看数值）、<b>右栏</b> 是 Image / Receive / Transmit（看曲线与报文）。三栏之间的分隔条都可以拖动，双击恢复默认。' },
+    { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>Real Bus</b>（灰边=未连接，连上后整块变实心绿）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
+
+    { cat: '导入与文件', title: '导入 DBC / SYM', body: '支持 <code>.dbc</code> 与 <code>.sym</code>，会<b>全量解析</b>所有报文与信号，不是只解析当前用到的，所以在左栏能直接挑任意信号。文本编码自动识别 UTF-8 与 GBK。' },
+    { cat: '导入与文件', title: '导入日志数据', body: '支持 <code>.asc</code>、<code>.trc</code>、<code>.log</code>、<code>.txt</code>、<code>.csv</code>。导入后 Receive 直接铺满整份日志，Image 停在起点，按 Start 开始回放。' },
+    { cat: '导入与文件', title: '文件 chip 与多文件', body: '顶部 <b>DBC</b> / <b>数据</b> 两个 chip 显示当前文件。点开菜单可切换（● 当前）、删除（×）。同名文件再次导入是<b>替换</b>而不是新增。' },
+    { cat: '导入与文件', title: '实时会话快照', body: '断开 Real Bus 时，这段实时数据会另存为一份 <code>实时会话 HH:MM:SS</code>，可在数据 chip 里切回查看：按 ID 覆盖保留断开那一刻的值，取消覆盖则按时间看整段报文。' },
+
+    { cat: '左栏 · 报文与信号', title: '报文列表来自 DBC', body: '左栏列的是 <b>DBC 中定义的报文</b>，不是日志里的帧；日志只提供信号数值与时间轴。点报文行首的箭头展开，里面是可勾选的信号。' },
+    { cat: '左栏 · 报文与信号', title: '勾选信号', body: '勾选后中栏出现该信号的卡片、Image 开始绘制；取消勾选即移除。启动时是空白的，不会自动加载任何示例。' },
+    { cat: '左栏 · 报文与信号', title: '信号注释与悬停提示', body: '信号名右侧的灰字是 DBC 里的 <code>CM_ SG_</code> 注释。鼠标停在<b>已勾选信号的名字</b>上会显示长度、起始位、类型、取值范围；提示右上角 × 关掉后不再自动弹出，取消再勾选可恢复。报文行悬停看 <code>CM_ BO_</code> 报文注释。' },
+    { cat: '左栏 · 报文与信号', title: '搜索、排序与列宽', body: '搜索框按报文名、ID、信号名过滤，命中信号时自动展开并高亮，× 一键清空。点表头 <b>ID</b> / <b>Name</b> 切换升序 / 降序（▲▼）。信号名与注释之间的分隔线可拖动调列宽，双击恢复按内容自适应。' },
+
+    { cat: '中栏 · 选中的信号', title: '信号卡片', body: '每条信号一张卡片：名称、来源报文（<code>0x??</code> + 报文名）、<b>当前值 / Min / Max</b>，单位取自 DBC。' },
+    { cat: '中栏 · 选中的信号', title: '显示 / 隐藏只影响图像', body: '卡片上的眼睛图标只控制 <b>Image 是否绘制</b>；隐藏不会取消左栏的勾选，也不会删掉卡片。' },
+
+    { cat: '播放', title: '开始 / 停止 / 步进 / 动画', body: '<b>Start</b> 按时间戳回放，<b>Stop</b> 停止并回到起点，<b>Step</b> 前进一帧，<b>Animate</b> 按固定间隔推进，<b>Break</b> 暂停并保持当前位置。' },
+    { cat: '播放', title: '速度与 All data', body: '速度下拉可选 0.25× ~ 10×；选 <b>All data</b> 不做逐帧播放，直接把整段时间轴一次呈现出来，数据量大时用它一眼看全。' },
+    { cat: '播放', title: '间隔与循环', body: '<b>间隔</b>只对 Animate 生效：每 N 毫秒推进 N × 速度 毫秒的数据（1× 即实时）。<b>循环</b>让播放到末尾后从头再来。' },
+
+    { cat: '图像与缩放', title: 'SEL / ALL / X / Y', body: '工具栏在双游标后面：<b>SEL</b> 框选矩形放大（可连续框选，再点一次退出）、<b>ALL</b> 全域适应（时间轴 + 纵轴一起复位）、<b>X</b> 时间轴适应、<b>Y</b> 纵轴按可视范围适应。按钮只显示英文，中文说明在悬停提示里。' },
+    { cat: '图像与缩放', title: '鼠标操作', body: '<b>中键拖动</b>平移视图、<b>滚轮</b>缩放时间轴、<b>左键</b>空闲时不平移（只用于游标与区域框选），右键保留浏览器默认行为。' },
+    { cat: '图像与缩放', title: '通道与纵轴', body: '每条信号一条通道，交替底色便于区分；通道标题不显示 min/max（数值在中栏卡片里）。有 DBC 枚举的离散信号，纵轴会标注 <code>枚举名 (数值)</code>，不放游标也能看出状态。' },
+    { cat: '图像与缩放', title: '底部时间行', body: '最左的 <code>t = … s</code> 是<b>当前回放时间</b>，随播放持续变化（不是鼠标读数）。右边依次是日志起点 <b>Begin</b>、终点 <b>End</b>、刻度间隔 <b>Div</b>；开双游标后同一行右侧显示 <b>Δt</b>。' },
+
+    { cat: '游标', title: '单游标与双游标', body: '点 <b>单游标</b> 后在图像上单击放置 A；点 <b>双游标</b> 依次放 A、B 并显示 Δt（在底部与 Begin / End / Div 同一行）。再点同一按钮即取消，游标线可直接拖动。' },
+
+    { cat: 'Display', title: 'Display ▾ 菜单', body: '位置在标题栏 <b>About 左边</b>（图像全屏时工具栏里也有一个，两处同步）：<b>显示网格</b>、<b>列表跟随播放</b>（播放时 Receive 跟着当前时间走）、<b>纵轴含义</b>。勾选 / 取消后菜单不会收起，可以连续操作，鼠标离开菜单范围才关闭。' },
+    { cat: 'Display', title: '纵轴含义', body: '打开后，枚举型离散信号的纵轴显示 <code>Level 1 (1)</code> 这类含义标签；连续量仍然显示数值刻度。这类通道不做 Y 向缩放，保证「一值一刻度」。' },
+
+    { cat: 'Receive', title: '按 ID 覆盖 / 逐帧', body: '标题栏 <b>按 ID 覆盖</b>（默认）：同一 ID 只占一行，新帧原地更新，适合盯值变化。取消后是<b>逐帧</b>：按时间一条条列出，默认最近 2000 帧，可在标题栏「报文容量」调 100~10000。' },
+    { cat: 'Receive', title: '展开解码与分隔线', body: 'ID 在 DBC 中有定义时，行首 <code>+</code> 可展开该帧解码出的全部信号与值；信号名与值之间有一条可拖动分隔线，双击恢复自适应。「跟随」让列表自动滚到最新内容。' },
+    { cat: 'Receive', title: '列表与播放位置的关系', body: '导入日志后先铺满整份；按 Start 从头回放时列表回到跟随播放位置、随播放重新积累（All data 一次铺满）。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚展开的行被新帧顶掉。' },
+    { cat: 'Receive', title: '列表字号', body: 'Receive 与 Transmit 标题栏各有 <b>A− / 自 / A+</b>：A−、A+ 手动增减一档，中间的「自」恢复成<b>随窗口宽度自适应</b>（默认）。手动调过之后「自」会高亮，点一下回到自适应，列宽与行高都会跟着字号走。' },
+
+    { cat: 'Transmit', title: '发送列表', body: '每行含使能、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms；可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
+    { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，可按信号名赋值（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
+
+    { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
+    { cat: 'Real Bus', title: '实时模式的行为', body: 'Image 按「显示窗口」（5 / 10 / 30 / 60 s）滚动，回放按钮禁用；游标、区域放大、纵轴含义照常可用；Transmit 可单次 / 周期真实发送；Receive 显示实时帧，展开同样能解码信号。断开后这段数据会留成「实时会话」快照。' },
+
+    { cat: '布局与全屏', title: '面板折叠与竖栏', body: '每栏标题栏左侧的 ‹ 可折叠；左右两栏折叠后<b>共用左侧一条竖栏</b>，点竖栏里的名字就能展开对应面板。' },
+    { cat: '布局与全屏', title: '三视图与全屏', body: '标题栏 <b>Image / Receive / Transmit</b> 是选中 / 取消选中开关（默认只选中 Image）；每个视图标题栏有 □ 最大化 / — 最小化，最小化后收到第三栏最右侧窄栏。<b>全屏</b> 把图像铺满窗口，左边缘的 <b>报文</b> / <b>信号</b> 标签可以拉出抽屉继续勾选，Esc 退出。' },
+
+    { cat: '提示', title: 'Esc 与界面收起顺序', body: 'Esc 会先收起下拉菜单 / 弹窗，再退出全屏，不会一次全关掉。菜单在鼠标离开后会自己收起。' },
+    { cat: '提示', title: '为什么左栏没有日志里的某些 ID', body: '左栏只显示 DBC 里定义过的报文；日志里出现但 DBC 未定义的 ID 不会进左栏和曲线，但 <b>Receive</b> 仍会显示它的原始 ID 与数据字节。' }
+  ];
+  HELP.forEach(function (e) { e._t = (e.cat + ' ' + e.title + ' ' + e.body.replace(/<[^>]+>/g, ' ')).toLowerCase(); });
+  // 模糊匹配：查询串的字符按顺序出现在文本里即命中（不要求连续）
+  function helpFuzzy(q, text) {
+    var qi = 0;
+    for (var i = 0; i < text.length && qi < q.length; i++) {
+      if (text.charAt(i) === q.charAt(qi)) qi++;
+    }
+    return qi >= q.length;
+  }
+  function helpHighlight(text, tokens) {
+    var out = escapeHtml(text);
+    tokens.forEach(function (tk) {
+      if (!tk) return;
+      var re = new RegExp(tk.replace(/[.*+?^${}()|[\]\\]/g, '\\$&'), 'gi');
+      out = out.replace(re, function (m) { return '<mark>' + m + '</mark>'; });
+    });
+    return out;
+  }
+  function renderHelp(query) {
+    var list = $('helpList');
+    var tokens = String(query || '').toLowerCase().split(/\s+/).filter(Boolean);
+    var hits = [];
+    HELP.forEach(function (e, i) {
+      var ok = tokens.every(function (tk) { return e._t.indexOf(tk) >= 0 || helpFuzzy(tk, e._t); });
+      if (!ok) return;
+      // 排序：标题整串命中 > 标题命中某词 > 正文命中，同分保持原顺序
+      var score = 0, tl = e.title.toLowerCase();
+      if (tokens.length && tokens.join(' ') && tl.indexOf(tokens.join(' ')) >= 0) score += 4;
+      tokens.forEach(function (tk) { if (tl.indexOf(tk) >= 0) score += 2; });
+      hits.push({ e: e, i: i, score: score });
+    });
+    hits.sort(function (a, b) { return b.score - a.score || a.i - b.i; });
+    $('helpCount').textContent = tokens.length
+      ? hits.length + ' / ' + HELP.length + ' 条'
+      : HELP.length + ' 条';
+    if (!hits.length) {
+      list.innerHTML = '<div class="help-empty">没有找到匹配的条目<br>试试更短的关键词，比如「游标」「导入」「receive」「实时」</div>';
+      return;
+    }
+    list.innerHTML = hits.map(function (h) {
+      var e = h.e;
+      var title = tokens.length ? helpHighlight(e.title, tokens) : escapeHtml(e.title);
+      return '<div class="help-item"><div class="help-cat">' + escapeHtml(e.cat) + '</div>' +
+        '<div class="help-title">' + title + '</div>' +
+        '<div class="help-body">' + e.body + '</div></div>';
+    }).join('');
+    list.scrollTop = 0;
+  }
+  function openHelp() {
+    $('helpDialog').classList.remove('hidden');
+    $('helpSearch').value = '';
+    renderHelp('');
+    setTimeout(function () { $('helpSearch').focus(); }, 0);
+  }
+  function closeHelp() {
+    $('helpDialog').classList.add('hidden');
+    $('helpSearch').blur();
+  }
   function readFile(file, cb) {
     if (!file) return;
     var r = new FileReader();
@@ -1056,7 +1217,7 @@
   function bind() {
     $('btnLoadDbc').onclick = function () { $('fileDbc').click(); };
     $('btnLoadTrace').onclick = function () { $('fileTrace').click(); };
-    $('btnDemo').onclick = loadDemo;
+    $('btnDemo').onclick = function () { closeDisplayMenus(); loadDemo(); };
     $('btnStart').onclick = function () { startPlayback('standard'); };
     $('btnAnimate').onclick = function () { startPlayback('animate'); };
     $('btnStop').onclick = function () { stopPlayback(true); toast('已停止并回到起点'); };
@@ -1155,10 +1316,13 @@
       if (m.contains(e.target) || e.target.id === 'chipDbc' || e.target.id === 'chipTrace') return;
       closeFileMenu();
     });
-    // 图像区全屏：隐藏标题栏 / Ribbon 与两侧栏，只留图像；Esc 退出
+    // 图像区全屏：隐藏标题栏与两侧栏，只留图像；Esc 退出
     $('btnFullscreen').onclick = function () { setFocusMode(!document.querySelector('.graphics-panel').classList.contains('focused')); };
     document.addEventListener('keydown', function (e) {
-      if (e.key === 'Escape' && document.querySelector('.graphics-panel').classList.contains('focused')) setFocusMode(false);
+      if (e.key !== 'Escape') return;
+      if (!$('helpDialog').classList.contains('hidden')) { closeHelp(); return; }
+      if (document.querySelector('.dd.open')) return;   // 先收起下拉菜单，不直接退出全屏
+      if (document.querySelector('.graphics-panel').classList.contains('focused')) setFocusMode(false);
     });
     $('chipA').onclick = function () { view.toggleCursorMode('A'); };
     $('chipB').onclick = function () { view.toggleCursorMode('B'); };
@@ -1169,21 +1333,71 @@
     };
     $('btnFitX').onclick = function () { view.fitX(); };
     $('btnFitY').onclick = function () { view.fitY(); };
-    $('btnFit2').onclick = function () { view.zoomReset(); };
-    $('btnFitX2').onclick = function () { view.fitX(); };
-    $('btnFitY2').onclick = function () { view.fitY(); };
-    $('chkGrid').onchange = function () { view.showGrid = this.checked; view.scheduleRender(); };
-    function applyEnumAxis(on, quiet) {
-      view.showEnumAxis = on;
-      $('chkEnumAxis').checked = on;
-      $('chkEnumAxis2').checked = on;
-      view.relayoutRanges();
-      if (!quiet) toast(on ? '纵轴显示信号含义（按 DBC 枚举定义）' : '纵轴改为纯数值刻度');
+    // Display 下拉：所有展示选项集中在这里（标题栏 + 全屏工具栏两处共用状态）
+    function syncDisplayOpts() {
+      var map = { grid: view.showGrid, follow: state.follow, enumAxis: view.showEnumAxis };
+      Array.prototype.forEach.call(document.querySelectorAll('[data-opt]'), function (el) {
+        var v = map[el.dataset.opt];
+        if (v != null) el.checked = !!v;
+      });
     }
-    $('chkEnumAxis').onchange = function () { applyEnumAxis(this.checked); };
-    $('chkEnumAxis2').onchange = function () { applyEnumAxis(this.checked); };
-    $('chkFollow').onchange = function () { state.follow = this.checked; };
-    $('btnAbout').onclick = function () { toast('CANoe Like — 浏览器端 CAN 日志回放与游标分析原型'); };
+    function setDisplayOpt(key, on) {
+      if (key === 'grid') { view.showGrid = on; view.scheduleRender(); }
+      else if (key === 'follow') state.follow = on;
+      else if (key === 'enumAxis') {
+        view.showEnumAxis = on;
+        view.relayoutRanges();
+        toast(on ? '纵轴显示信号含义（按 DBC 枚举定义）' : '纵轴改为纯数值刻度');
+      }
+      syncDisplayOpts();
+    }
+    document.addEventListener('change', function (e) {
+      var el = e.target;
+      if (!el || !el.dataset || !el.dataset.opt) return;
+      // 只改选项，不收起菜单：可以连续勾选/取消，鼠标离开菜单范围才关
+      setDisplayOpt(el.dataset.opt, el.checked);
+    });
+    function closeDisplayMenu(d) {
+      d.classList.remove('open');
+      var pop = d.querySelector('.dd-pop');
+      if (pop) pop.classList.add('hidden');
+    }
+    function closeDisplayMenus() {
+      Array.prototype.forEach.call(document.querySelectorAll('.dd.open'), closeDisplayMenu);
+    }
+    // 鼠标移出菜单（按钮 + 弹出面板）才收起；按钮与面板间有 3px 间隙，
+    // 用短延时兜住"从按钮移到面板"的那一瞬间，面板里的 mousemove 会清掉这个延时
+    Array.prototype.forEach.call(document.querySelectorAll('.dd'), function (d) {
+      var leaveTimer = null;
+      d.addEventListener('mousemove', function () { clearTimeout(leaveTimer); });
+      d.addEventListener('mouseleave', function () {
+        clearTimeout(leaveTimer);
+        leaveTimer = setTimeout(function () { closeDisplayMenu(d); }, 220);
+      });
+    });
+    Array.prototype.forEach.call(document.querySelectorAll('.dd-btn'), function (btn) {
+      btn.onclick = function (e) {
+        e.stopPropagation();
+        var dd = btn.closest('.dd'), pop = dd.querySelector('.dd-pop');
+        var willOpen = pop.classList.contains('hidden');
+        closeDisplayMenus();
+        if (willOpen) { pop.classList.remove('hidden'); dd.classList.add('open'); }
+      };
+    });
+    document.addEventListener('mousedown', function (e) {
+      if (!e.target.closest || !e.target.closest('.dd')) closeDisplayMenus();
+    });
+    document.addEventListener('keydown', function (e) { if (e.key === 'Escape') closeDisplayMenus(); });
+    syncDisplayOpts();
+    $('btnHelp').onclick = function () { closeDisplayMenus(); openHelp(); };
+    $('helpClose').onclick = closeHelp;
+    $('helpDialog').addEventListener('mousedown', function (e) {
+      if (e.target.id === 'helpDialog') closeHelp();
+    });
+    $('helpSearch').addEventListener('input', function () { renderHelp(this.value); });
+    $('helpSearch').addEventListener('keydown', function (e) {
+      if (e.key === 'Escape') { e.stopPropagation(); closeHelp(); }
+    });
     $('btnRealBus').onclick = openLiveDialog;
     $('liveClose').onclick = closeLiveDialog;
     $('liveDialog').addEventListener('mousedown', function (e) {
@@ -1302,7 +1516,7 @@
 
   /* ---------- right side: Image / Receive / Transmit ---------- */
   var rxIds = new WeakMap(), rxFrameById = new Map(), rxNextId = 1, rxExpanded = new Set(), rxLastRender = 0;
-  var rxOverwrite = false, rxIdExpanded = new Set();
+  var rxOverwrite = true, rxIdExpanded = new Set();
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
   var rxChronEnd = 0, rxChronSource = null;
   function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -1491,6 +1705,9 @@
   function rxFrameEnd() {
     var all = state.frames || [];
     if (state.live.on) return all.length;
+    // 刚导入日志、还没开始播放（时间停在起点）时按整份日志呈现：
+    // 否则列表只剩第一帧，看起来像"导入后数据被清空了"。开始播放后回到跟随播放位置。
+    if (!state.playing && state.time <= state.firstTime + 1e-9) return all.length;
     var end = lowerBoundTime(all, state.time + 1e-9);
     return end < 0 ? 0 : end;
   }
@@ -1507,8 +1724,10 @@
   }
 
   function renderReceiveFrames(list, all, end) {
+    // 时间一次性跳得很远（All data / 大跨度前进）时，增量追加会瞬间塞进十几万行，
+    // 所以只要跨度超过容量上限就走整表重建，避免撑爆渲染进程。
     var rebuild = list.dataset.mode !== 'frame' || all !== rxChronSource ||
-      end < rxChronEnd || list.querySelector('.rx-empty');
+      end < rxChronEnd || (end - rxChronEnd) > state.rxLimit || list.querySelector('.rx-empty');
     if (rebuild) {
       list.innerHTML = '';
       list.dataset.mode = 'frame';
@@ -1522,7 +1741,9 @@
       // 增量追加新帧，不必每次重建整张列表
       var frag = document.createDocumentFragment();
       var tmp = document.createElement('div');
-      for (var k = rxChronEnd; k < end; k++) {
+      // 增量分支同样不超过容量上限：只补最后 rxLimit 帧
+      var from = Math.max(rxChronEnd, end - state.rxLimit);
+      for (var k = from; k < end; k++) {
         tmp.innerHTML = rxRowHtml(all[k]);
         while (tmp.firstChild) frag.appendChild(tmp.firstChild);
       }
@@ -1584,7 +1805,8 @@
         panel.innerHTML = sigs.map(function (sig) {
           return '<div class="rx-sig"><span class="rx-sig-name">' + escapeHtml(sig.name) +
             '</span><span class="rx-sig-val"></span></div>';
-        }).join('');
+        }).join('') +
+          '<div class="sig-split" data-sig-split="rx" title="拖动调整信号名列宽（双击恢复自适应）"></div>';
         row.appendChild(panel);
       } else if (!open && panel) {
         panel.remove();
@@ -1740,27 +1962,118 @@
     if (state.tx.timer) { clearInterval(state.tx.timer); state.tx.timer = 0; }
     renderTx(); toast('周期发送已停止');
   }
+  function viewFontPx(kind) {
+    var body = $(kind === 'rx' ? 'rxBody' : 'txBody');
+    return (body && parseFloat(body.dataset.fs)) || 11;
+  }
+  /* 信号名右侧要给"值"留的宽度：Transmit 是输入框（宽度随字号），Receive 是数值文本 */
+  function sigReserve(kind) {
+    var fs = viewFontPx(kind);
+    return kind === 'tx' ? Math.round(fs * 7.8 + 24) : Math.round(fs * 5 + 20);
+  }
+  /* 视图字号：默认随面板宽度自适应，A− / A+ 手动覆盖，中间按钮恢复自适应 */
+  function autoViewFont(w) {
+    // 360px 宽 → 10px；之后每宽 200px 加 1px；上限 15px
+    return clampNum(Math.round(10 + (w - 360) / 200), 10, 15);
+  }
+  function applyViewFont(kind) {
+    var body = $(kind === 'rx' ? 'rxBody' : 'txBody');
+    if (!body) return;
+    var manual = state.uiFont[kind];
+    var fs = manual || autoViewFont(body.clientWidth || 360);
+    // 尺寸没变就不重复写，避免 ResizeObserver 因滚动条变化来回抖
+    var key = fs + (manual ? 'm' : 'a');
+    if (body.dataset.fsKey !== key) {
+      body.dataset.fsKey = key;
+      body.dataset.fs = fs;
+      body.style.setProperty('--vfs', fs + 'px');
+    }
+    var lab = document.querySelector('[data-fs-label="' + kind + '"]');
+    if (lab) {
+      lab.textContent = manual ? String(fs) : '自';
+      lab.classList.toggle('manual', !!manual);
+      lab.title = manual
+        ? '当前 ' + fs + 'px（点击恢复随窗口自适应）'
+        : '字号随窗口自适应：当前 ' + fs + 'px（点 A− / A+ 手动调整）';
+    }
+  }
+  function setViewFont(kind, act) {
+    var body = $(kind === 'rx' ? 'rxBody' : 'txBody');
+    if (!body) return;
+    if (act === 'auto') state.uiFont[kind] = null;
+    else {
+      var cur = state.uiFont[kind] || autoViewFont(body.clientWidth || 360);
+      state.uiFont[kind] = clampNum(cur + (act === '+' ? 1 : -1), 9, 20);
+    }
+    applyViewFont(kind);
+    applySigNameWidth(kind);
+  }
+  function bindFontControls() {
+    document.addEventListener('click', function (e) {
+      var b = e.target.closest && e.target.closest('[data-font]');
+      if (!b) return;
+      var parts = b.dataset.font.split(':');
+      setViewFont(parts[0], parts[1]);
+    });
+    if (window.ResizeObserver) {
+      var ro = new ResizeObserver(function (entries) {
+        entries.forEach(function (en) {
+          var kind = en.target.id === 'rxBody' ? 'rx' : 'tx';
+          applyViewFont(kind);
+          applySigNameWidth(kind);
+        });
+      });
+      ['rxBody', 'txBody'].forEach(function (id) { var el = $(id); if (el) ro.observe(el); });
+    }
+    applyViewFont('rx'); applyViewFont('tx');
+  }
+
+  /* 展开的信号块与 ID 列左对齐（再往右 4px），因为 ID 列宽/Time 列宽都可拖拽，得实测 */
+  function alignSigIndent(kind) {
+    var panels = document.querySelectorAll(kind === 'rx' ? '.rx-sigs' : '.tx-sigs');
+    Array.prototype.forEach.call(panels, function (panel) {
+      var row = panel.parentElement;
+      if (!row) return;
+      var anchor = kind === 'rx'
+        ? row.querySelector('.rx-main .rx-id')
+        : row.querySelector('.tx-id-in');
+      if (!anchor) return;
+      var pr = panel.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
+      var left = Math.max(10, Math.round(ar.left - pr.left) + 4);
+      if (panel.style.paddingLeft !== left + 'px') panel.style.paddingLeft = left + 'px';
+    });
+  }
   function applySigNameWidth(kind) {
+    alignSigIndent(kind);
     var panels = document.querySelectorAll(kind === 'rx' ? '.rx-sigs' : '.tx-sigs');
     var nameSel = kind === 'rx' ? '.rx-sig-name' : '.tx-sig-name';
     Array.prototype.forEach.call(panels, function (panel) {
       var names = panel.querySelectorAll(nameSel);
       var pad = parseFloat(getComputedStyle(panel).paddingLeft) || 0;
-      // 间距 30px：Receive 给值留 60px，Transmit 还要放下 78px 的输入框
-      var reserve = kind === 'tx' ? 130 : 90;
+      // 值紧贴分隔线，reserve 只需覆盖值本身的宽度（随字号变化）
+      var reserve = sigReserve(kind);
       var max = Math.max(40, panel.clientWidth - reserve - pad);
       var w = state[kind + 'SigNameW'];
+      // 名字文字与右侧留白（列宽按 border-box 算，文字宽度要单独量）
+      var pr = names.length ? (parseFloat(getComputedStyle(names[0]).paddingRight) || 12) : 12;
       if (w == null) {
-        // 先去掉固定宽度再量自然宽度，否则 scrollWidth 会把裁剪后的宽度当成内容宽度
-        panel.style.removeProperty('--sig-name-w');
+        // 用 Range 量纯文字宽度：scrollWidth 不含 padding，且会被 ellipsis 裁剪影响
+        var rng = document.createRange();
         w = 0;
-        Array.prototype.forEach.call(names, function (n) { w = Math.max(w, n.scrollWidth); });
-        w = Math.max(40, w);
+        Array.prototype.forEach.call(names, function (n) {
+          rng.selectNodeContents(n);
+          var tw = rng.getBoundingClientRect().width;
+          if (tw > w) w = tw;
+        });
+        w = Math.max(40, Math.ceil(w) + pr);
       }
       w = clampNum(w, 40, max);
       panel.style.setProperty('--sig-name-w', w + 'px');
       var sp = panel.querySelector('.sig-split');
-      if (sp) sp.style.left = (pad + w) + 'px';
+      if (sp) {
+        // 线落在"名字文字右缘 → 值左缘"这段留白的中点，两侧各约 6px，不压文字
+        sp.style.left = (pad + w - pr / 2) + 'px';
+      }
     });
   }
   function bindSigNameSplitters() {
@@ -1770,7 +2083,7 @@
       e.preventDefault();
       var kind = sp.dataset.sigSplit, panel = sp.parentElement;
       var pad = parseFloat(getComputedStyle(panel).paddingLeft) || 0;
-      var max = Math.max(40, panel.clientWidth - (kind === 'tx' ? 130 : 90) - pad);
+      var max = Math.max(40, panel.clientWidth - sigReserve(kind) - pad);
       var startW = parseFloat(panel.style.getPropertyValue('--sig-name-w')) || 40;
       var x0 = e.clientX;
       sp.classList.add('active');
@@ -1794,13 +2107,32 @@
     });
   }
 
+  // 表头列的当前实际宽度（列宽变量是 calc()，取计算值不可靠，直接量表头格子）
+  function headWidth(viewSel, col) {
+    return function () {
+      var el = document.querySelector(viewSel + ' .rx-head span[data-col="' + col + '"], ' +
+        viewSel + ' .tx-head span[data-col="' + col + '"]');
+      return el ? el.offsetWidth : 0;
+    };
+  }
   var colSpecs = {
-    'rx:time': { body: 'rxBody', css: '--rx-time-w', def: 62, min: 40, max: 160, dir: 1 },
-    'rx:id': { body: 'rxBody', css: '--rx-id-w', def: 84, min: 44, max: 220, dir: 1 },
-    'rx:name': { body: 'rxBody', css: '--rx-name-w', def: 110, min: 40, max: 360, dir: 1 },
-    'tx:id': { body: 'txBody', css: '--tx-id-w', def: 86, min: 54, max: 220, dir: 1 },
-    'tx:name': { body: 'txBody', css: '--tx-name-w', def: 96, min: 40, max: 360, dir: 1 },
-    'tx:period': { body: 'txBody', css: '--tx-period-w', def: 54, min: 38, max: 140, dir: -1 }
+    'rx:time': { body: 'rxBody', css: '--rx-time-w', def: 62, min: 40, max: 200, dir: 1, measure: headWidth('#viewReceive', 'time') },
+    'rx:id': { body: 'rxBody', css: '--rx-id-w', def: 84, min: 44, max: 240, dir: 1, measure: headWidth('#viewReceive', 'id') },
+    'rx:name': { body: 'rxBody', css: '--rx-name-w', def: 110, min: 40, max: 380, dir: 1, measure: headWidth('#viewReceive', 'name') },
+    // Data 默认 flex:1 自适应，一旦拖过就锁定为固定宽度（attr 用于切换 CSS）
+    'rx:data': {
+      body: 'rxBody', css: '--rx-data-w', def: 160, min: 60, max: 1200, dir: 1, attr: 'data-dataw',
+      measure: headWidth('#viewReceive', 'data')
+    },
+    'tx:id': { body: 'txBody', css: '--tx-id-w', def: 86, min: 54, max: 240, dir: 1, measure: headWidth('#viewTransmit', 'id') },
+    'tx:name': { body: 'txBody', css: '--tx-name-w', def: 96, min: 40, max: 380, dir: 1, measure: headWidth('#viewTransmit', 'name') },
+    'tx:period': {
+      body: 'txBody', css: '--tx-period-w', def: 54, min: 38, max: 200, dir: -1,
+      measure: function () {
+        var el = document.querySelector('#viewTransmit .tx-head span:nth-child(6)');
+        return el ? el.offsetWidth : 54;
+      }
+    }
   };
   function bindColResizers() {
     document.addEventListener('mousedown', function (e) {
@@ -1810,13 +2142,18 @@
       var body = spec && $(spec.body);
       if (!spec || !body) return;
       e.preventDefault();
-      var cur = parseFloat(getComputedStyle(body).getPropertyValue(spec.css)) || spec.def;
+      // 从当前实际宽度起算（列宽默认值随字号缩放，变量本身是 calc，不能直接 parse）
+      var cur = spec.measure ? spec.measure() : 0;
+      if (!isFinite(cur) || !cur) cur = parseFloat(getComputedStyle(body).getPropertyValue(spec.css));
+      if (!isFinite(cur) || !cur) cur = spec.def;
       var x0 = e.clientX;
       h.classList.add('active');
       document.body.style.cursor = 'col-resize';
       function move(ev) {
         var w = clampNum(cur + (ev.clientX - x0) * spec.dir, spec.min, spec.max);
         body.style.setProperty(spec.css, Math.round(w) + 'px');
+        if (spec.attr) body.setAttribute(spec.attr, '');
+        applySigNameWidth(spec.body === 'rxBody' ? 'rx' : 'tx');
       }
       function up() {
         h.classList.remove('active');
@@ -1832,7 +2169,11 @@
       if (!h) return;
       var spec = colSpecs[h.dataset.resizeCol];
       var body = spec && $(spec.body);
-      if (spec && body) body.style.removeProperty(spec.css);
+      if (spec && body) {
+        body.style.removeProperty(spec.css);
+        if (spec.attr) body.removeAttribute(spec.attr);
+        applySigNameWidth(spec.body === 'rxBody' ? 'rx' : 'tx');
+      }
     });
   }
 
@@ -1840,6 +2181,7 @@
     bindRightLayout();
     bindSigNameSplitters();
     bindColResizers();
+    bindFontControls();
     applyRightLayout();
     $('rxFollow').onchange = function () { renderReceive(); };
     $('rxList').onclick = function (e) {

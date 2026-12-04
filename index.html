@@ -4,65 +4,89 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>CANoe Like — 网页端 CAN 数据回放与分析</title>
-<link rel="icon" href="data:,">
+<link rel="icon" href='data:image/svg+xml,<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 24 24"><rect width="24" height="24" rx="6" fill="%231479cf"/><path d="M4.8 12h4.2l1.7-5 2.5 10 1.7-5h4.3" fill="none" stroke="%23fff" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"/></svg>'>
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
 <div class="app">
   <header class="titlebar">
-    <div class="app-icon">CL</div>
-    <div class="title-text">CANoe Like</div>
+    <div class="brand" title="CANoe Like — 网页端 CAN 数据回放与分析">
+      <svg class="app-logo" viewBox="0 0 24 24" aria-hidden="true">
+        <defs>
+          <linearGradient id="clMark" x1="2" y1="1" x2="21" y2="24" gradientUnits="userSpaceOnUse">
+            <stop offset="0" stop-color="#3aa0ef"/>
+            <stop offset=".55" stop-color="#1479cf"/>
+            <stop offset="1" stop-color="#0a5da8"/>
+          </linearGradient>
+        </defs>
+        <rect width="24" height="24" rx="6.5" fill="url(#clMark)"/>
+        <rect x=".6" y=".6" width="22.8" height="22.8" rx="6" fill="none" stroke="#fff" stroke-opacity=".22"/>
+        <path d="M4.8 12h4.2l1.7-5 2.5 10 1.7-5h4.3" fill="none" stroke="#fff"
+              stroke-width="1.45" stroke-linecap="round" stroke-linejoin="round"/>
+      </svg>
+      <span class="title-text">CANoe Like</span>
+    </div>
+    <div class="tb-views">
+      <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像">Image</button>
+      <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）">Receive</button>
+      <button class="view-switch" data-view="transmit" title="Transmit：发送报文列表（需连接 Real Bus）">Transmit</button>
+    </div>
     <div class="file-chips">
-      <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><i class="fc-caret">▾</i></button>
-      <button class="file-chip empty" id="chipTrace" data-kind="trace" title="当前数据文件：未导入（点击切换 / 删除已导入的数据文件）"><b>数据</b><i class="fc-name">未导入</i><i class="fc-caret">▾</i></button>
+      <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
+      <button class="file-chip empty" id="chipTrace" data-kind="trace" title="当前数据文件：未导入（点击切换 / 删除已导入的数据文件）"><b>数据</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
     </div>
+    <!-- 数据导入：两段拼成一个分段按钮，表示同一类操作 -->
     <div class="top-actions">
-      <button class="top-btn" id="btnLoadDbc">导入 DBC/SYM</button>
-      <button class="top-btn" id="btnLoadTrace">导入数据</button>
-      <button class="top-btn" id="btnDemo">示例数据</button>
-      <span class="top-sep"></span>
-      <button class="top-btn bus-btn" id="btnRealBus">Real Bus</button>
+      <div class="btn-group" role="group" aria-label="导入">
+        <button class="top-btn" id="btnLoadDbc">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
+          <span>导入 DBC/SYM</span>
+        </button>
+        <button class="top-btn" id="btnLoadTrace">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
+          <span>导入数据</span>
+        </button>
+      </div>
+      <button class="top-btn bus-btn" id="btnRealBus">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v2.8M10 2v2.8"/><path d="M4.4 4.8h7.2v2.4a3.6 3.6 0 0 1-7.2 0z"/><path d="M8 10.8V14"/></svg>
+        <span>Real Bus</span>
+      </button>
     </div>
+    <!-- 显示选项 / 帮助：菜单类按钮，中性色以区别于上面的操作按钮 -->
     <div class="title-actions">
-      <button class="menu-mini" id="btnAbout">About</button>
+      <span class="tb-sep"></span>
+      <div class="dd" id="ddDisplay">
+        <button class="dd-btn" id="btnDisplay">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
+          <span>Display</span>
+          <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+        </button>
+        <div class="dd-pop hidden" id="ddDisplayPop">
+          <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
+          <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
+          <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
+        </div>
+      </div>
+      <div class="dd" id="ddAbout">
+        <button class="dd-btn" id="btnAbout">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.7"/><path d="M8 7.3v3.5"/><path d="M8 5.1v.1"/></svg>
+          <span>About</span>
+          <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+        </button>
+        <div class="dd-pop dd-pop-menu hidden" id="ddAboutPop">
+          <button class="dd-item" id="btnDemo" title="加载内置示例：1 个 DBC 报文 + 1501 帧日志">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4v6.2"/><path d="M5.7 6.3 8 8.6l2.3-2.3"/><path d="M3 10.6v1.9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-1.9"/></svg>
+            <span>示例数据</span>
+          </button>
+          <button class="dd-item" id="btnHelp" title="打开使用说明（可搜索）">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.3C6.8 3.4 5.2 3.1 3.2 3.1v8.1c2 0 3.6.3 4.8 1.2 1.2-.9 2.8-1.2 4.8-1.2V3.1c-2 0-3.6.3-4.8 1.2z"/><path d="M8 4.3v8.1"/></svg>
+            <span>工具说明…</span>
+          </button>
+        </div>
+      </div>
       <span class="pill" id="statusMode">Offline</span>
     </div>
   </header>
-
-  <div class="ribbon" id="ribbonMain">
-    <div class="ribbon-group">
-      <div class="group-body">
-        <button class="ribbon-btn big" id="btnZoomSelect"><span class="ribbon-icon">SEL</span><span>区域放大</span></button>
-      </div>
-      <div class="group-label">Zoom</div>
-    </div>
-    <div class="ribbon-group">
-      <div class="group-body">
-        <button class="ribbon-btn big" id="btnFit"><span class="ribbon-icon">ALL</span><span>全域适应</span></button>
-        <button class="ribbon-btn big" id="btnFitX"><span class="ribbon-icon">X</span><span>X 轴适应</span></button>
-        <button class="ribbon-btn big" id="btnFitY"><span class="ribbon-icon">Y</span><span>Y 轴适应</span></button>
-      </div>
-      <div class="group-label">Fit</div>
-    </div>
-    <div class="ribbon-group">
-      <div class="group-body">
-        <div class="display-checks">
-          <label class="inline"><input type="checkbox" id="chkGrid" checked> 显示网格</label>
-          <label class="inline"><input type="checkbox" id="chkFollow" checked> 列表跟随播放</label>
-          <label class="inline" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" id="chkEnumAxis" checked> 纵轴含义</label>
-        </div>
-      </div>
-      <div class="group-label">Display</div>
-    </div>
-    <div class="ribbon-group">
-      <div class="group-body">
-        <button class="ribbon-btn view-switch active" data-view="image" title="显示信号曲线图像">Image</button>
-        <button class="ribbon-btn view-switch" data-view="receive" title="显示逐帧接收报文（可展开 DBC 信号）">Receive</button>
-        <button class="ribbon-btn view-switch" data-view="transmit" title="显示发送报文列表（需连接 Real Bus）">Transmit</button>
-      </div>
-      <div class="group-label">View</div>
-    </div>
-  </div>
 
   <main class="workspace">
     <!-- 折叠后共用的竖栏：点名字即可展开对应面板 -->
@@ -87,8 +111,8 @@
         </div>
         <div class="frame-table-head">
           <span></span>
-          <button class="sort-head" data-sort="id">ID <span class="sort-arrow" id="sortArrowId"></span></button>
-          <button class="sort-head" data-sort="name">Name <span class="sort-arrow" id="sortArrowName"></span></button>
+          <button class="sort-head" data-sort="id" title="点击按 ID 排序（升序 / 降序切换）">ID <span class="sort-arrow" id="sortArrowId"></span></button>
+          <button class="sort-head" data-sort="name" title="点击按报文名排序（升序 / 降序切换）">Name <span class="sort-arrow" id="sortArrowName"></span></button>
           <span>DLC</span><span>Sig</span>
         </div>
         <div class="frame-list" id="traceBody"></div>
@@ -138,13 +162,25 @@
           <button class="cursor-chip a" id="chipA">单游标</button>
           <button class="cursor-chip b" id="chipB">双游标</button>
           <span class="toolbar-sep"></span>
-          <span class="fit-only toolbar-sep"></span>
-          <label class="inline fit-only" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" id="chkEnumAxis2" checked> 纵轴含义</label>
-          <span class="fit-only toolbar-fit">
-            <button class="play-btn" id="btnFit2" title="全域适应（时间轴 + 纵轴）">全域</button>
-            <button class="play-btn" id="btnFitX2" title="时间轴适应全部数据">X 轴</button>
-            <button class="play-btn" id="btnFitY2" title="纵轴按可视范围适应">Y 轴</button>
+          <span class="zoom-group">
+            <button class="zoom-btn" id="btnZoomSelect"><b>SEL</b></button>
+            <button class="zoom-btn" id="btnFit"><b>ALL</b></button>
+            <button class="zoom-btn" id="btnFitX"><b>X</b></button>
+            <button class="zoom-btn" id="btnFitY"><b>Y</b></button>
           </span>
+          <span class="fit-only toolbar-sep"></span>
+          <div class="dd fit-only" id="ddDisplayFocus">
+            <button class="play-btn dd-btn" id="btnDisplayFocus">
+              <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
+              <span>Display</span>
+              <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+            </button>
+            <div class="dd-pop hidden">
+              <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
+              <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
+              <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
+            </div>
+          </div>
           <button class="play-btn" id="btnFullscreen"><span class="ic">⛶</span><span class="lbl">全屏</span></button>
         </div>
       </div>
@@ -163,7 +199,7 @@
             <canvas id="graphics" aria-label="信号曲线绘图区"></canvas>
           </div>
           <div class="graphics-footer">
-            <span class="footer-hover" id="hoverInfo">t = 0.000 s</span>
+            <span class="footer-time" id="footTime">t = 0.000 s</span>
             <span id="beginInfo">Begin: --</span>
             <span id="endInfo">End: --</span>
             <span id="divInfo">Div: --</span>
@@ -179,17 +215,23 @@
               <span class="view-title">Receive</span>
               <span class="view-meta" id="rxMeta">0 frames</span>
               <span class="view-actions">
-                <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化"><input type="checkbox" id="rxOverwrite"> 按 ID 覆盖</label>
+                <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
                 <span class="view-action-sep"></span>
                 <label class="inline" title="逐帧模式最多保留多少行报文（默认 2000；过大可能卡顿）">报文容量 <input type="number" id="rxLimit" value="2000" min="100" max="10000" step="100"></label>
                 <span class="view-action-sep"></span>
                 <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID）；取消后可停在任意位置查看旧数据，不影响播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
+                <span class="view-action-sep"></span>
+                <span class="fs-ctl" title="列表字号：默认跟随窗口大小自适应">
+                  <button class="fs-btn" data-font="rx:-" title="减小 Receive 字号">A−</button>
+                  <button class="fs-btn fs-state" data-font="rx:auto" data-fs-label="rx" title="字号随窗口自适应（点击恢复自适应）">自</button>
+                  <button class="fs-btn" data-font="rx:+" title="增大 Receive 字号">A+</button>
+                </span>
                 <button class="view-btn" data-view-max="receive" title="最大化：Receive 占满第三栏">□</button>
                 <button class="view-btn" data-view-min="receive" title="最小化：Receive 收到右侧窄栏">—</button>
               </span>
             </div>
             <div class="view-body rx-body" id="rxBody">
-              <div class="rx-head"><span></span><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="id">ID<i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span>Data</span></div>
+              <div class="rx-head"><span></span><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="id">ID<i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>
               <div class="rx-list" id="rxList"></div>
             </div>
           </div>
@@ -199,6 +241,11 @@
               <span class="view-title">Transmit</span>
               <span class="view-meta" id="txMeta">0 messages</span>
               <span class="view-actions">
+                <span class="fs-ctl" title="列表字号：默认跟随窗口大小自适应">
+                  <button class="fs-btn" data-font="tx:-" title="减小 Transmit 字号">A−</button>
+                  <button class="fs-btn fs-state" data-font="tx:auto" data-fs-label="tx" title="字号随窗口自适应（点击恢复自适应）">自</button>
+                  <button class="fs-btn" data-font="tx:+" title="增大 Transmit 字号">A+</button>
+                </span>
                 <button class="view-btn" data-view-max="transmit" title="最大化：Transmit 占满第三栏">□</button>
                 <button class="view-btn" data-view-min="transmit" title="最小化：Transmit 收到右侧窄栏">—</button>
               </span>
@@ -298,6 +345,25 @@
     <div class="modal-foot">
       <button class="play-btn" id="liveConnect">连接</button>
       <button class="play-btn" id="liveDisconnect">断开</button>
+    </div>
+  </div>
+</div>
+
+<!-- 工具说明（操作手册，支持模糊搜索） -->
+<div class="modal hidden" id="helpDialog">
+  <div class="modal-box help-box">
+    <div class="modal-head">
+      <span>工具说明 · CANoe Like</span>
+      <button class="modal-x" id="helpClose" title="关闭（Esc）">×</button>
+    </div>
+    <div class="help-search">
+      <input type="text" id="helpSearch" spellcheck="false" autocomplete="off"
+             placeholder="搜索功能 / 关键词，支持模糊匹配（如 游标、receive、dbc、总线、缩放）">
+      <span class="help-count" id="helpCount"></span>
+    </div>
+    <div class="help-list" id="helpList"></div>
+    <div class="modal-foot help-foot">
+      <span class="help-foot-hint">输入即筛选 · Esc 关闭</span>
     </div>
   </div>
 </div>
