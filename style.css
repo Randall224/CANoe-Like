@@ -18,10 +18,15 @@ button { cursor: pointer; }
   height: 36px; flex: 0 0 36px; display: flex; align-items: center; gap: 9px;
   padding: 0 12px; background: #fafafa; border-bottom: 1px solid var(--border);
 }
-/* 品牌块：图标 + 名称作为一个整体，与右侧的视图分段明确分开 */
-.brand { display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto; }
+/* 品牌块：图标 + 名称用同一个描边框住，读作一个整体，与右侧视图分段明确分开 */
+.brand {
+  display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto;
+  height: 26px; padding: 0 10px 0 5px;
+  border: 1px solid #d5d5d5; border-radius: 6px; background: #fff;
+  box-shadow: 0 1px 0 rgba(0,0,0,.03);
+}
 /* Logo：24×24 的圆角方块 + 白色信号波形（内联 SVG，随页面缩放不糊） */
-.app-logo { width: 21px; height: 21px; flex: 0 0 auto; display: block; }
+.app-logo { width: 18px; height: 18px; flex: 0 0 auto; display: block; }
 .title-text {
   font-size: 12.5px; font-weight: 600; letter-spacing: .01em; color: #262626;
   white-space: nowrap; flex: 0 0 auto;
@@ -167,7 +172,7 @@ button { cursor: pointer; }
 .dd-btn:hover .dd-caret, .dd.open .dd-caret { color: var(--accent); }
 .dd.open .dd-caret { transform: rotate(180deg); }
 /* 全屏工具栏里的 Display 是同一套按钮，但高度跟随播放条（22px） */
-.playbar .dd-btn { height: 22px; padding: 0 7px; border-radius: 3px; }
+.playbar .dd-btn, .graphics-toolbar .dd-btn { height: 22px; padding: 0 7px; border-radius: 3px; }
 .dd-pop {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 95; min-width: 158px;
   background: #fff; border: 1px solid #cfcfcf; border-radius: 6px;
@@ -225,7 +230,7 @@ button { cursor: pointer; }
 .help-foot-hint { font-size: 11px; color: #999; }
 
 /* 窄窗时先牺牲标题文字，保证视图分段与文件 chip 可读 */
-@media (max-width: 1120px) { .title-text { display: none; } .brand { gap: 0; } }
+@media (max-width: 1120px) { .title-text { display: none; } .brand { gap: 0; padding: 0 4px; } }
 /* 更窄时收紧间距，把宽度让给文件 chip，避免文件名被截成 "未…" */
 @media (max-width: 1080px) {
   .tb-views { margin-left: 6px; }
@@ -239,7 +244,7 @@ button { cursor: pointer; }
 /* 图像工具栏里的缩放按钮：只显示英文缩写，中文见悬停提示 */
 .zoom-group { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
 .zoom-btn {
-  width: 32px; height: 22px; padding: 0; flex: 0 0 auto;
+  width: 30px; height: 22px; padding: 0; flex: 0 0 auto;
   border: 1px solid #c8c8c8; border-radius: 3px; background: #fff; color: #555;
   display: inline-flex; align-items: center; justify-content: center;
   font-size: 10px; font-weight: 600; letter-spacing: .2px;
@@ -381,6 +386,9 @@ body.drawer-signals #selectedPanel {
 .graphics-panel { flex: 1; min-width: 280px; display: flex; flex-direction: column; background: #fff; }
 /* ---- 右侧三视图：Image / Receive / Transmit ---- */
 .right-body { flex: 1; display: flex; min-height: 0; min-width: 0; }
+/* 三个视图全部取消选中时，第三栏整块消失，只留报文区与选中信号区 */
+.workspace.no-right #resizer2 { display: none; }
+.workspace.no-right .selected-panel { flex: 1 1 0 !important; width: auto !important; }
 .right-views { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
 .view-cell { display: flex; flex-direction: column; min-height: 0; min-width: 0; overflow: hidden; background: #fff; }
 .view-image { flex: 0 0 55%; }
@@ -513,19 +521,34 @@ body.drawer-signals #selectedPanel {
 .sig-split:hover::after, .sig-split.active::after { background: var(--accent); width: 2px; left: 4px; }
 
 
-/* 图像区全屏：盖住标题栏与两侧面板，只留图像 */
+/* 图像区全屏：盖住标题栏与两侧面板，只留图像（常驻栏也收掉，见下方 focus-mode 规则） */
 .graphics-panel.focused {
   position: fixed; inset: 0; z-index: 9000; min-width: 0;
   box-shadow: 0 0 0 1px var(--border-strong);
 }
+/* 全屏只留图像：Receive / Transmit 及其分隔条一起收掉 */
+body.focus-mode #viewRow,
+body.focus-mode #rightSplitH,
+body.focus-mode #rightSplitV,
+body.focus-mode #rightRail { display: none !important; }
+/* 图像吃掉全部高度（覆盖平时设的 flex-basis 比例） */
+body.focus-mode #viewImage { flex: 1 1 auto !important; }
 body.focus-mode { overflow: hidden; }
-/* 播放 + 游标：合并为同一行 */
+/* 常驻栏：只装播放控制，横跨三栏上方，与打开哪个视图无关 */
 .playbar {
-  flex: 0 0 auto; display: flex; align-items: center; gap: 4px;
-  min-height: 34px; padding: 2px 8px; background: #fafafa;
+  flex: 0 0 auto; display: flex; align-items: center; gap: 3px;
+  min-height: 32px; padding: 3px 12px; background: #fafafa;
   border-bottom: 1px solid var(--border); flex-wrap: wrap;
 }
-.play-controls, .graphics-toolbar { display: contents; }
+.play-controls {
+  display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0;
+}
+/* 图像工具栏：属于 Image 的一条独立栏，跟着 Image 一起出现 / 收起 */
+.graphics-toolbar {
+  flex: 0 0 auto; display: flex; align-items: center; gap: 3px;
+  padding: 3px 8px; background: #fafafa;
+  border-bottom: 1px solid var(--border); flex-wrap: wrap; min-width: 0;
+}
 .play-btn {
   background: #fff; border: 1px solid #c8c8c8; border-radius: 3px; padding: 3px 8px;
   font-size: 11px; white-space: nowrap; flex: 0 0 auto;
@@ -535,7 +558,7 @@ body.focus-mode { overflow: hidden; }
 .play-btn.playing { background: #dff3e2; border-color: #6aaa6d; color: var(--green); }
 .play-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .play-sep { width: 1px; height: 18px; background: var(--border); margin: 0 4px; }
-.playbar > label.inline { flex: 0 0 auto; font-size: 11px; color: #555; }
+.playbar label.inline { flex: 0 0 auto; font-size: 11px; color: #555; }
 #numAnimate { width: 54px; }
 #selSpeed { width: 84px; }
 .playbar .play-sep { flex: 0 0 auto; }
@@ -543,12 +566,12 @@ body.focus-mode { overflow: hidden; }
 .play-btn:focus { outline: none; }
 .play-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .playbar .gap-before { margin-left: 6px; }
-/* 全屏时隐藏播放条、在游标栏补上缩放按钮 */
+/* Display 副本只在全屏时出现（平时标题栏里已有），其余时间收掉 */
 .fit-only { display: none; }
-body.focus-mode .play-controls { display: none; }
+body.focus-mode .playbar { display: none; }
 body.focus-mode .fit-only { display: inline-flex; }
 /* 游标工具按钮：只显示“单游标 / 双游标”，左边色条对应游标颜色 */
-.cursor-chip { padding: 3px 8px; flex: 0 0 auto; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
+.cursor-chip { padding: 3px 7px; flex: 0 0 auto; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
 .cursor-chip:hover { background: var(--accent-bg); border-color: var(--accent-border); }
 .cursor-chip.a { border-left: 3px solid #d81b60; }
 .cursor-chip.b { border-left: 3px solid #00838f; }
@@ -566,8 +589,18 @@ body.focus-mode .fit-only { display: inline-flex; }
 .graphics-footer {
   height: 22px; flex: 0 0 22px; display: flex; align-items: center; gap: 18px; padding: 0 10px;
   border-top: 1px solid var(--border); background: #fafafa; font-size: 10px; color: #666; font-family: var(--mono);
+  overflow-x: auto; overflow-y: hidden; white-space: nowrap; scrollbar-width: none;
 }
-.footer-help { margin-left: auto; font-family: var(--font); color: #999; }
+.graphics-footer::-webkit-scrollbar { height: 0; }
+.footer-help {
+  margin-left: auto; font-family: var(--font); color: #999;
+  min-width: 0; overflow: hidden; text-overflow: ellipsis;
+}
+/* 图像变窄（三栏挤在一起）时先让出这条操作提示，放不下就折成两行，不做裁切 */
+@media (max-width: 1240px) {
+  .footer-help { display: none; }
+  .graphics-footer { height: auto; flex: 0 0 auto; flex-wrap: wrap; row-gap: 2px; padding: 3px 10px; overflow: visible; }
+}
 
 .statusbar {
   height: 23px; flex: 0 0 23px; background: #f5f5f5; border-top: 1px solid var(--border-strong);

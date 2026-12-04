@@ -88,6 +88,26 @@
     </div>
   </header>
 
+  <!-- 常驻栏：只放播放控制，横跨三栏上方（与打开哪个视图无关） -->
+  <div class="playbar">
+    <div class="play-controls">
+      <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
+      <button class="play-btn" id="btnStop"><span class="ic">■</span> Stop</button>
+      <button class="play-btn" id="btnStep"><span class="ic">⤼</span> Step</button>
+      <button class="play-btn" id="btnAnimate"><span class="ic">▷|</span> Animate</button>
+      <button class="play-btn" id="btnBreak"><span class="ic">❚❚</span> Break</button>
+      <span class="play-sep"></span>
+      <label class="inline">速度 <select id="selSpeed">
+        <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
+        <option value="1" selected>1×</option><option value="2">2×</option>
+        <option value="5">5×</option><option value="10">10×</option>
+        <option value="all">All data</option>
+      </select></label>
+      <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
+      <label class="inline gap-before" title="Animate 模式：每 N 毫秒推进 N 毫秒数据（再乘以速度倍率）">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="1"></label>
+    </div>
+  </div>
+
   <main class="workspace">
     <!-- 折叠后共用的竖栏：点名字即可展开对应面板 -->
     <div class="panel-rail" id="panelRail">
@@ -141,49 +161,6 @@
         <button id="tabFrames" title="展开 / 收起报文列表（全屏时也能勾选信号）">报文</button>
         <button id="tabSignals" title="展开 / 收起选中信号区">信号</button>
       </div>
-      <div class="playbar">
-        <div class="play-controls">
-          <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
-          <button class="play-btn" id="btnStop"><span class="ic">■</span> Stop</button>
-          <button class="play-btn" id="btnStep"><span class="ic">⤼</span> Step</button>
-          <button class="play-btn" id="btnAnimate"><span class="ic">▷|</span> Animate</button>
-          <button class="play-btn" id="btnBreak"><span class="ic">❚❚</span> Break</button>
-          <span class="play-sep"></span>
-          <label class="inline">速度 <select id="selSpeed">
-            <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
-            <option value="1" selected>1×</option><option value="2">2×</option>
-            <option value="5">5×</option><option value="10">10×</option>
-            <option value="all">All data</option>
-          </select></label>
-          <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
-          <label class="inline gap-before" title="Animate 模式：每 N 毫秒推进 N 毫秒数据（再乘以速度倍率）">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="1"></label>
-        </div>
-        <div class="graphics-toolbar">
-          <button class="cursor-chip a" id="chipA">单游标</button>
-          <button class="cursor-chip b" id="chipB">双游标</button>
-          <span class="toolbar-sep"></span>
-          <span class="zoom-group">
-            <button class="zoom-btn" id="btnZoomSelect"><b>SEL</b></button>
-            <button class="zoom-btn" id="btnFit"><b>ALL</b></button>
-            <button class="zoom-btn" id="btnFitX"><b>X</b></button>
-            <button class="zoom-btn" id="btnFitY"><b>Y</b></button>
-          </span>
-          <span class="fit-only toolbar-sep"></span>
-          <div class="dd fit-only" id="ddDisplayFocus">
-            <button class="play-btn dd-btn" id="btnDisplayFocus">
-              <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
-              <span>Display</span>
-              <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
-            </button>
-            <div class="dd-pop hidden">
-              <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
-              <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
-              <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
-            </div>
-          </div>
-          <button class="play-btn" id="btnFullscreen"><span class="ic">⛶</span><span class="lbl">全屏</span></button>
-        </div>
-      </div>
       <div class="right-body" id="rightBody">
       <div class="right-views" id="rightViews">
         <div class="view-cell view-image" id="viewImage">
@@ -193,6 +170,32 @@
               <button class="view-btn" data-view-max="image" title="最大化：图像占满第三栏">□</button>
               <button class="view-btn" data-view-min="image" title="最小化：图像收到右侧窄栏">—</button>
             </span>
+          </div>
+          <!-- 图像工具栏：Image 视图内独立一条，随 Image 开关 -->
+          <div class="graphics-toolbar">
+            <button class="cursor-chip a" id="chipA">单游标</button>
+            <button class="cursor-chip b" id="chipB">双游标</button>
+            <span class="toolbar-sep"></span>
+            <span class="zoom-group">
+              <button class="zoom-btn" id="btnZoomSelect"><b>SEL</b></button>
+              <button class="zoom-btn" id="btnFit"><b>ALL</b></button>
+              <button class="zoom-btn" id="btnFitX"><b>X</b></button>
+              <button class="zoom-btn" id="btnFitY"><b>Y</b></button>
+            </span>
+            <span class="fit-only toolbar-sep"></span>
+            <div class="dd fit-only" id="ddDisplayFocus">
+              <button class="play-btn dd-btn" id="btnDisplayFocus">
+                <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
+                <span>Display</span>
+                <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+              </button>
+              <div class="dd-pop hidden">
+                <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
+                <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
+                <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
+              </div>
+            </div>
+            <button class="play-btn" id="btnFullscreen"><span class="ic">⛶</span><span class="lbl">全屏</span></button>
           </div>
           <div class="view-body image-body">
     <div class="canvas-wrap" id="canvasWrap">

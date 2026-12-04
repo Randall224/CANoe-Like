@@ -1035,8 +1035,8 @@
   var HELP = [
     { cat: '快速开始', title: '三步开始', body: '① 点 <b>导入 DBC/SYM</b> 选数据库（没有就先看下一条用示例）；② 点 <b>导入数据</b> 选日志；③ 在左栏展开报文、勾选信号。曲线与中栏卡片随即出现，按 <b>Start</b> 回放。' },
     { cat: '快速开始', title: '没有 DBC 与日志时先看示例', body: '<b>About ▾ → 示例数据</b> 会载入内置 demo（0x123 BCM_Status，1501 帧），可以直接体验勾选信号、游标、缩放、Receive 展开，不需要准备文件。' },
-    { cat: '快速开始', title: '界面由三栏组成', body: '<b>左栏</b> 是 DBC 报文与信号（选什么）、<b>中栏</b> 是已选信号卡片（看数值）、<b>右栏</b> 是 Image / Receive / Transmit（看曲线与报文）。三栏之间的分隔条都可以拖动，双击恢复默认。' },
-    { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>Real Bus</b>（灰边=未连接，连上后整块变实心绿）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
+    { cat: '快速开始', title: '界面由三栏组成', body: '标题栏下面是一条<b>常驻栏</b>（只放 Start / Stop / Step / Animate / Break 与速度、循环、间隔），横跨三栏、始终可点。再往下才是三栏：<b>左栏</b> 是 DBC 报文与信号（选什么）、<b>中栏</b> 是已选信号卡片（看数值）、<b>右栏</b> 是 Image / Receive / Transmit（看曲线与报文）。三栏之间的分隔条都可以拖动，双击恢复默认。把右栏三个视图全部取消选中，右栏会整块收起，只剩左栏与中栏，中栏占满剩余宽度。' },
+    { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（描边方块里是图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>Real Bus</b>（灰边=未连接，连上后整块变实心绿）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
 
     { cat: '导入与文件', title: '导入 DBC / SYM', body: '支持 <code>.dbc</code> 与 <code>.sym</code>，会<b>全量解析</b>所有报文与信号，不是只解析当前用到的，所以在左栏能直接挑任意信号。文本编码自动识别 UTF-8 与 GBK。' },
     { cat: '导入与文件', title: '导入日志数据', body: '支持 <code>.asc</code>、<code>.trc</code>、<code>.log</code>、<code>.txt</code>、<code>.csv</code>。导入后 Receive 直接铺满整份日志，Image 停在起点，按 Start 开始回放。' },
@@ -1051,18 +1051,18 @@
     { cat: '中栏 · 选中的信号', title: '信号卡片', body: '每条信号一张卡片：名称、来源报文（<code>0x??</code> + 报文名）、<b>当前值 / Min / Max</b>，单位取自 DBC。' },
     { cat: '中栏 · 选中的信号', title: '显示 / 隐藏只影响图像', body: '卡片上的眼睛图标只控制 <b>Image 是否绘制</b>；隐藏不会取消左栏的勾选，也不会删掉卡片。' },
 
-    { cat: '播放', title: '开始 / 停止 / 步进 / 动画', body: '<b>Start</b> 按时间戳回放，<b>Stop</b> 停止并回到起点，<b>Step</b> 前进一帧，<b>Animate</b> 按固定间隔推进，<b>Break</b> 暂停并保持当前位置。' },
+    { cat: '播放', title: '开始 / 停止 / 步进 / 动画', body: '播放控在<b>常驻栏最左侧</b>（标题栏下面那一行），不管打开哪个视图都在。<b>Start</b> 按时间戳回放，<b>Stop</b> 停止并回到起点，<b>Step</b> 前进一帧，<b>Animate</b> 按固定间隔推进，<b>Break</b> 暂停并保持当前位置。' },
     { cat: '播放', title: '速度与 All data', body: '速度下拉可选 0.25× ~ 10×；选 <b>All data</b> 不做逐帧播放，直接把整段时间轴一次呈现出来，数据量大时用它一眼看全。' },
     { cat: '播放', title: '间隔与循环', body: '<b>间隔</b>只对 Animate 生效：每 N 毫秒推进 N × 速度 毫秒的数据（1× 即实时）。<b>循环</b>让播放到末尾后从头再来。' },
 
-    { cat: '图像与缩放', title: 'SEL / ALL / X / Y', body: '工具栏在双游标后面：<b>SEL</b> 框选矩形放大（可连续框选，再点一次退出）、<b>ALL</b> 全域适应（时间轴 + 纵轴一起复位）、<b>X</b> 时间轴适应、<b>Y</b> 纵轴按可视范围适应。按钮只显示英文，中文说明在悬停提示里。' },
+    { cat: '图像与缩放', title: 'SEL / ALL / X / Y', body: '在 <b>Image 标题栏下面的图像工具栏</b>里、双游标后面（取消选中 Image 时整条工具栏一起消失）：<b>SEL</b> 框选矩形放大（可连续框选，再点一次退出）、<b>ALL</b> 全域适应（时间轴 + 纵轴一起复位）、<b>X</b> 时间轴适应、<b>Y</b> 纵轴按可视范围适应。按钮只显示英文，中文说明在悬停提示里。' },
     { cat: '图像与缩放', title: '鼠标操作', body: '<b>中键拖动</b>平移视图、<b>滚轮</b>缩放时间轴、<b>左键</b>空闲时不平移（只用于游标与区域框选），右键保留浏览器默认行为。' },
     { cat: '图像与缩放', title: '通道与纵轴', body: '每条信号一条通道，交替底色便于区分；通道标题不显示 min/max（数值在中栏卡片里）。有 DBC 枚举的离散信号，纵轴会标注 <code>枚举名 (数值)</code>，不放游标也能看出状态。' },
     { cat: '图像与缩放', title: '底部时间行', body: '最左的 <code>t = … s</code> 是<b>当前回放时间</b>，随播放持续变化（不是鼠标读数）。右边依次是日志起点 <b>Begin</b>、终点 <b>End</b>、刻度间隔 <b>Div</b>；开双游标后同一行右侧显示 <b>Δt</b>。' },
 
     { cat: '游标', title: '单游标与双游标', body: '点 <b>单游标</b> 后在图像上单击放置 A；点 <b>双游标</b> 依次放 A、B 并显示 Δt（在底部与 Begin / End / Div 同一行）。再点同一按钮即取消，游标线可直接拖动。' },
 
-    { cat: 'Display', title: 'Display ▾ 菜单', body: '位置在标题栏 <b>About 左边</b>（图像全屏时工具栏里也有一个，两处同步）：<b>显示网格</b>、<b>列表跟随播放</b>（播放时 Receive 跟着当前时间走）、<b>纵轴含义</b>。勾选 / 取消后菜单不会收起，可以连续操作，鼠标离开菜单范围才关闭。' },
+    { cat: 'Display', title: 'Display ▾ 菜单', body: '位置在标题栏 <b>About 左边</b>（图像全屏时图像工具栏里也会出现一个，两处同步）：<b>显示网格</b>、<b>列表跟随播放</b>（播放时 Receive 跟着当前时间走）、<b>纵轴含义</b>。勾选 / 取消后菜单不会收起，可以连续操作，鼠标离开菜单范围才关闭。' },
     { cat: 'Display', title: '纵轴含义', body: '打开后，枚举型离散信号的纵轴显示 <code>Level 1 (1)</code> 这类含义标签；连续量仍然显示数值刻度。这类通道不做 Y 向缩放，保证「一值一刻度」。' },
 
     { cat: 'Receive', title: '按 ID 覆盖 / 逐帧', body: '标题栏 <b>按 ID 覆盖</b>（默认）：同一 ID 只占一行，新帧原地更新，适合盯值变化。取消后是<b>逐帧</b>：按时间一条条列出，默认最近 2000 帧，可在标题栏「报文容量」调 100~10000。' },
@@ -1077,7 +1077,7 @@
     { cat: 'Real Bus', title: '实时模式的行为', body: 'Image 按「显示窗口」（5 / 10 / 30 / 60 s）滚动，回放按钮禁用；游标、区域放大、纵轴含义照常可用；Transmit 可单次 / 周期真实发送；Receive 显示实时帧，展开同样能解码信号。断开后这段数据会留成「实时会话」快照。' },
 
     { cat: '布局与全屏', title: '面板折叠与竖栏', body: '每栏标题栏左侧的 ‹ 可折叠；左右两栏折叠后<b>共用左侧一条竖栏</b>，点竖栏里的名字就能展开对应面板。' },
-    { cat: '布局与全屏', title: '三视图与全屏', body: '标题栏 <b>Image / Receive / Transmit</b> 是选中 / 取消选中开关（默认只选中 Image）；每个视图标题栏有 □ 最大化 / — 最小化，最小化后收到第三栏最右侧窄栏。<b>全屏</b> 把图像铺满窗口，左边缘的 <b>报文</b> / <b>信号</b> 标签可以拉出抽屉继续勾选，Esc 退出。' },
+    { cat: '布局与全屏', title: '三视图与全屏', body: '标题栏 <b>Image / Receive / Transmit</b> 是选中 / 取消选中开关（默认只选中 Image）；每个视图标题栏有 □ 最大化 / — 最小化，最小化后收到第三栏最右侧窄栏。三个视图全部取消选中时，右栏整块消失，只剩左栏与中栏（再点标题栏的 Image 就能回来），顶部常驻栏仍在。<b>游标 / 缩放 / 全屏</b> 是 Image 自己的工具栏，排在 Image 标题栏下面、跟着 Image 开闭。<b>全屏</b> 让图像铺满整屏（常驻栏收起，工具栏留在图像顶部，退出全屏的按钮也在那儿），左边缘的 <b>报文</b> / <b>信号</b> 标签可以拉出抽屉继续勾选，Esc 退出。' },
 
     { cat: '提示', title: 'Esc 与界面收起顺序', body: 'Esc 会先收起下拉菜单 / 弹窗，再退出全屏，不会一次全关掉。菜单在鼠标离开后会自己收起。' },
     { cat: '提示', title: '为什么左栏没有日志里的某些 ID', body: '左栏只显示 DBC 里定义过的报文；日志里出现但 DBC 未定义的 ID 不会进左栏和曲线，但 <b>Receive</b> 仍会显示它的原始 ID 与数据字节。' }
@@ -1244,6 +1244,13 @@
     $('numAnimate').oninput = function () { readAnimateMs(this); };   // 边打边生效，不用等失焦
     $('numAnimate').onchange = function () { readAnimateMs(this); if (String(state.animateMs) !== this.value) this.value = state.animateMs; };
     function setFocusMode(on) {
+      // 全屏只显示图像：进来前先把 Image 恢复成“选中且未最小化”
+      if (on) {
+        var R = state.right;
+        var dirty = !R.selected.image || R.minimized.image || R.maximized;
+        R.selected.image = true; R.minimized.image = false; R.maximized = null;
+        if (dirty) applyRightLayout();
+      }
       document.querySelector('.graphics-panel').classList.toggle('focused', on);
       document.body.classList.toggle('focus-mode', on);
       if (!on) setDrawer(null);
@@ -1534,6 +1541,11 @@
       receive: rightVisible('receive'),
       transmit: rightVisible('transmit')
     };
+    // 三个视图都没选中：整条第三栏（含播放条）一起消失，中栏吃掉剩余宽度
+    var anyView = R.selected.image || R.selected.receive || R.selected.transmit;
+    $('rightPanel').classList.toggle('hidden', !anyView);
+    document.querySelector('.workspace').classList.toggle('no-right', !anyView);
+    if (!anyView) exitFocusForLayout();
     ['image', 'receive', 'transmit'].forEach(function (id) {
       var cell = rightCell(id);
       cell.classList.remove('hidden');
@@ -1583,6 +1595,19 @@
     });
     $('rightRail').classList.toggle('hidden', !anyMinimized);
     if (view) requestAnimationFrame(function () { view.resize(); });
+  }
+  // 三视图全部取消时不可能还停在全屏，顺手把全屏状态收掉
+  function exitFocusForLayout() {
+    var gp = $('rightPanel');
+    if (!gp.classList.contains('focused')) return;
+    gp.classList.remove('focused');
+    document.body.classList.remove('focus-mode', 'drawer-frames', 'drawer-signals');
+    var fb = $('btnFullscreen');
+    if (fb) {
+      fb.classList.remove('active');
+      var lb = fb.querySelector('.lbl');
+      if (lb) lb.textContent = '全屏';
+    }
   }
   function visibleRightCount() {
     var n = 0;
