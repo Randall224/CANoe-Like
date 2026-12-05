@@ -43,6 +43,7 @@ import asyncio
 import json
 import math
 import os
+import sys
 import threading
 import time
 from pathlib import Path
@@ -57,6 +58,11 @@ if hasattr(os, "add_dll_directory"):
     except OSError:
         pass
 
+# 便携 Python（embeddable 包）是 isolated 模式，脚本目录默认不在 sys.path，
+# 而 driver_errors.py 就在脚本旁边 —— 显式加进去，免得退回原始报错。
+if _here_str not in sys.path:
+    sys.path.insert(0, _here_str)
+
 try:
     import can
 except Exception:  # pragma: no cover - 没装 python-can 时只能用 demo
@@ -66,6 +72,12 @@ try:
     from websockets.asyncio.server import serve as ws_serve
 except Exception:  # 兼容老版本 websockets
     from websockets.server import serve as ws_serve
+
+try:  # 与 manager.py 共用的驱动错误翻译，缺文件时退化成原样报错
+    from driver_errors import classify_open_error
+except Exception:
+    def classify_open_error(detail):
+        return "unknown", ""
 
 BRIDGE_VERSION = "1.1"
 SEND_BATCH = 300          # 一次最多合并多少帧
@@ -180,7 +192,14 @@ class Session:
             if bitrate:
                 kwargs["bitrate"] = int(bitrate)
             self.bus_kwargs = dict(kwargs)
-            self.bus = can.Bus(**kwargs)
+            try:
+                self.bus = can.Bus(**kwargs)
+            except Exception as exc:
+                # 把驱动原文翻成原因：被占用 / 参数不支持 / 找不到通道 ……
+                kind, text = classify_open_error(str(exc))
+                if text:
+                    raise RuntimeError("%s。原始错误：%s" % (text, exc))
+                raise
             self.thread = threading.Thread(target=self._bus_loop, daemon=True)
 
         self.stop_flag.clear()

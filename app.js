@@ -714,7 +714,9 @@
       }
     } else {
       hint.className = 'modal-hint err';
-      hint.textContent = '未检测到 ' + d.label + '：' + (d.reason || '无可用设备');
+      // state 由桥接管理器给出：virtual / busy / param / error / none（老版没有 state）
+      var head = (d.state && d.state !== 'none') ? (d.label + '：') : ('未检测到 ' + d.label + '：');
+      hint.textContent = head + (d.reason || '无可用设备');
     }
   }
   function detectLiveDevices() {
@@ -735,8 +737,10 @@
         if (d.connected) suffix = ' ✓（已连接）';
         else if (d.id !== 'demo') {
           if (d.available) suffix = ' ✓';
-          else if (d.reason && d.reason.indexOf('检测到通道但无法打开') === 0) suffix = '（被占用/无法打开）';
-          else suffix = '（未检测到）';
+          else {
+            var shortTag = { virtual: '仅虚拟通道', busy: '被占用', param: '打不开', error: '出错' };
+            suffix = '（' + (shortTag[d.state] || '未检测到') + '）';
+          }
         }
         opt.textContent = d.label + suffix;
         sel.appendChild(opt);

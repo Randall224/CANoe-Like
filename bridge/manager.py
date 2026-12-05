@@ -45,6 +45,18 @@ ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
 VERSION = "1.0"
 
+# 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）
+if str(HERE) not in sys.path:
+    sys.path.insert(0, str(HERE))
+try:
+    from driver_errors import classify_open_error, is_virtual_device
+except Exception:  # 兜底：文件缺失时退化成原样显示错误
+    def classify_open_error(detail):
+        return "unknown", ""
+
+    def is_virtual_device(name):
+        return False
+
 # 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
 _here_str = str(HERE)
 if _here_str not in os.environ.get("PATH", "").split(os.pathsep):
@@ -274,44 +286,59 @@ def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
             try:
                 configs = can.detect_available_configs(key, timeout=timeout) or []
             except Exception as exc:
-                return key, [], str(exc)
+                return key, [], str(exc), {}
             if not configs and key == "pcan":
                 try:
                     from can.interfaces.pcan.basic import PCANBasic
                     PCANBasic()
                 except Exception as exc:
-                    return key, [], "缺少或无法加载 PCANBasic.dll（请安装 PEAK PCAN-Basic API 并将 64 位 PCANBasic.dll 放入 C:\\Windows\\System32）：%s" % exc
+                    return key, [], "缺少或无法加载 PCANBasic.dll（请安装 PEAK PCAN-Basic API 并将 64 位 PCANBasic.dll 放入 C:\\Windows\\System32）：%s" % exc, {}
             channels = []
+            names = {}   # 通道号 → 驱动给出的设备名，用来认出虚拟通道
             for cfg in configs:
                 if cfg.get("interface") and cfg.get("interface") != key:
                     continue
                 ch = cfg.get("channel")
                 if ch is not None and str(ch) not in channels:
                     channels.append(str(ch))
-            return key, channels, ""
+                if ch is not None:
+                    names.setdefault(str(ch), str(cfg.get("device_name") or ""))
+            return key, channels, "", names
 
         with ThreadPoolExecutor(max_workers=len(INTERFACES)) as pool:
             futures = [pool.submit(one, key) for key, _ in INTERFACES]
             try:
                 for future in as_completed(futures, timeout=timeout + 2):
                     try:
-                        key, channels, err = future.result()
+                        key, channels, err, names = future.result()
                     except Exception:
                         continue
-                    found[key] = (channels, err)
+                    found[key] = (channels, err, names)
             except TimeoutError:
                 pass  # 个别驱动探测卡住时，用已拿到的结果继续
 
     no_serial = importlib.util.find_spec("serial") is None
     devices = []
     for key, label in INTERFACES:
-        candidates, err = found.get(key, ([], ""))
+        candidates, err, names = found.get(key, ([], "", {}))
         is_self_connected = active_running and active_iface == key
         if is_self_connected and active_ch and active_ch not in candidates:
             candidates = [active_ch] + list(candidates)
-        channels, first_error = [], ""
+
+        # 驱动自带的虚拟通道（如 Kvaser Virtual CAN Driver）不是硬件：
+        # 它能被枚举出来，但打不开，既不能算"检测到设备"，也不该说成"被占用"。
+        virtual_names, real_candidates = [], []
         for ch in candidates:
-            if is_self_connected and (ch == active_ch or (not active_ch and len(candidates) == 1)):
+            vname = names.get(str(ch), "")
+            if is_virtual_device(vname) and not (is_self_connected and str(ch) == active_ch):
+                if vname and vname not in virtual_names:
+                    virtual_names.append(vname)
+                continue
+            real_candidates.append(ch)
+
+        channels, first_error = [], ""
+        for ch in real_candidates:
+            if is_self_connected and (ch == active_ch or (not active_ch and len(real_candidates) == 1)):
                 channels.append(str(ch))
                 continue
             ok, detail = probe(key, ch)
@@ -319,26 +346,39 @@ def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
                 channels.append(str(ch))
             elif not first_error:
                 first_error = detail
-        reason = ""
-        if not channels:
-            if err:
-                reason = "检测失败：" + err
-            elif not has_can:
-                reason = "未安装 python-can"
-            elif candidates and first_error:
-                reason = "检测到通道但无法打开（未连接 / 驱动异常 / 被占用）：" + first_error[:90]
-            elif key == "slcan" and no_serial:
-                reason = "未检测到串口设备（安装 pyserial 可扫描 USB-CAN）"
-            else:
-                reason = "未检测到设备（可能未连接或驱动未安装）"
+
+        reason, dev_state = "", "none"
+        if channels:
+            dev_state = "ok"
+        elif err:
+            dev_state = "error"
+            reason = "检测失败：" + err
+        elif not has_can:
+            dev_state = "error"
+            reason = "未安装 python-can"
+        elif virtual_names and not real_candidates:
+            # 只有虚拟通道：明确告诉用户"没插硬件"，不要拿原始报错吓人
+            dev_state = "virtual"
+            reason = "只找到虚拟通道（%s），没有物理设备：插上设备后再检测，或改用演示信号" % " / ".join(virtual_names)
+        elif real_candidates and first_error:
+            kind, text = classify_open_error(first_error)
+            dev_state = {
+                "busy": "busy", "param": "param",
+                "notfound": "none", "hw": "error", "driver": "error",
+            }.get(kind, "error")
+            reason = "%s。原始错误：%s" % (text or "通道打不开", first_error[:90])
+        elif key == "slcan" and no_serial:
+            reason = "未检测到串口设备（安装 pyserial 可扫描 USB-CAN）"
+        else:
+            reason = "未检测到设备（可能未连接或驱动未安装）"
         devices.append({
             "id": key, "label": label, "available": bool(channels),
-            "channels": channels, "reason": reason,
+            "channels": channels, "reason": reason, "state": dev_state,
             "connected": is_self_connected,
         })
     devices.append({
         "id": "demo", "label": "演示信号（无硬件）",
-        "available": True, "channels": [], "reason": "",
+        "available": True, "channels": [], "reason": "", "state": "ok",
         "connected": active_running and active_iface == "demo",
     })
     return {"ok": True, "pythonCan": has_can, "devices": devices}
