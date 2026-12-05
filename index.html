@@ -311,6 +311,10 @@
     </div>
     <div class="modal-body">
       <div class="modal-hint" id="managerHint">正在检测桥接管理器…</div>
+      <div class="modal-hint warn hidden" id="grantHint">
+        <span id="grantHintText">当前是<b>在线页面</b>：浏览器询问「是否允许访问本地网络中的设备」时请点<b>允许</b>；若之前点过拒绝，到地址栏左侧站点设置里改成允许，再点右边的<b>重试</b>。</span>
+        <button class="mini-btn" id="grantRetry" type="button" title="重新检测桥接管理器">重试</button>
+      </div>
       <label class="modal-row" id="liveUrlRow"><span>桥接地址</span><input type="text" id="liveUrl" value="ws://127.0.0.1:8765"></label>
       <label class="modal-row"><span>接口</span>
         <select id="liveIface">

@@ -604,6 +604,15 @@
     var rb = $('btnRealBus');
     if (rb) rb.classList.toggle('active', on);
   }
+  // 在线页面（非 127.0.0.1/localhost）：访问本机桥接要先拿到浏览器的本地网络访问权限
+  function onCloudPage() {
+    var h = location.hostname;
+    return h !== '127.0.0.1' && h !== 'localhost' && h !== '';
+  }
+  function setGrantHint(show) {
+    var el = $('grantHint');
+    if (el) el.classList.toggle('hidden', !show);
+  }
   function managerBase() {
     if (!mgrBase) {
       var onLocalPage = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
@@ -644,11 +653,13 @@
     mgrOk = false;
     var hint = $('managerHint');
     hint.className = 'modal-hint'; hint.textContent = '正在检测桥接管理器…';
+    setGrantHint(false);
     $('btnDetectDevices').classList.add('hidden');
     $('liveUrlRow').classList.remove('hidden');
     api('/api/ping', {}, 1200).then(function (res) {
       if (!res.ok || !res.data.ok) throw new Error('管理器不可用');
       mgrOk = true;
+      setGrantHint(false);
       hint.className = 'modal-hint ok';
       hint.textContent = '桥接管理器已就绪：选接口 → 自动检测 → 自动启动桥接';
       $('btnDetectDevices').classList.remove('hidden');
@@ -657,7 +668,12 @@
     }).catch(function () {
       mgrOk = false;
       hint.className = 'modal-hint err';
-      hint.textContent = '未检测到桥接管理器：双击 start_realtime.bat，或手动启动 bridge/can_bridge.py 后直接连接';
+      if (onCloudPage()) {
+        hint.textContent = '连不上本机桥接：可能是浏览器还没放行「访问本地网络中的设备」';
+        setGrantHint(true);
+      } else {
+        hint.textContent = '未检测到桥接管理器：双击 start_realtime.bat，或手动启动 bridge/can_bridge.py 后直接连接';
+      }
     });
   }
 
@@ -781,7 +797,10 @@
               (s.dropped ? ' · 丢 ' + s.dropped : '');
           }
         },
-        onError: function (m) { hint.className = 'modal-hint err'; hint.textContent = m; toast(m, true); },
+        onError: function (m) {
+          hint.className = 'modal-hint err'; hint.textContent = m; toast(m, true);
+          if (onCloudPage()) setGrantHint(true);
+        },
         onClose: function () {
           if (state.live.on) stopLiveSession();
           hint.className = 'modal-hint'; hint.textContent = '未连接';
@@ -1412,6 +1431,7 @@
       if (e.target.id === 'liveDialog') closeLiveDialog();
     });
     $('liveConnect').onclick = connectLive;
+    $('grantRetry').onclick = function () { probeManager(); };
     $('btnDetectDevices').onclick = function () { detectLiveDevices(); };
     $('hwYes').onclick = function () { answerDemo(true); };
     $('hwNo').onclick = function () { answerDemo(false); };

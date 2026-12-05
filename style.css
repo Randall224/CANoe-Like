@@ -644,6 +644,13 @@ body.focus-mode .fit-only { display: inline-flex; }
 .modal-hint { font-size: 11px; color: #777; background: #f7f7f7; border: 1px solid #e6e6e6; border-radius: 3px; padding: 6px 8px; min-height: 18px; }
 .modal-hint.ok { color: #2b7a2b; background: #f2f8f2; border-color: #cfe4cf; }
 .modal-hint.err { color: #c62828; background: #fdf3f3; border-color: #f0cfcf; }
+/* 在线页面需要用户授权访问本机：提示条带一个「重试」按钮 */
+.modal-hint.warn { color: #8a5a00; background: #fff8e6; border-color: #efdca6; display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
+.modal-hint.warn > span { flex: 1 1 auto; }
+.modal-hint.warn > span b { color: #7a4d00; }
+.modal-hint.warn.hidden { display: none; }
+.modal-hint.warn .mini-btn { border-color: #d9bf7a; color: #7a4d00; background: #fffdf6; }
+.modal-hint.warn .mini-btn:hover { background: #fff3d6; }
 .mini-btn {
   flex: 0 0 auto; height: 24px; padding: 0 8px; font-size: 11px; cursor: pointer;
   border: 1px solid var(--accent-border); border-radius: 3px; background: #fff; color: var(--accent);

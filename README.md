@@ -4,7 +4,8 @@
 需要时接真实 CAN 总线做实时监视与发送。
 
 页面本身是零依赖的 HTML / CSS / JS + Canvas，没有构建步骤，双击 `index.html` 就能用；
-只有接真实硬件时才需要一个可选的本地 Python 桥接管理器（见「实时总线」）。
+同一份页面也托管在 **https://canoe-like.pages.dev/**（Cloudflare Pages），打开就能导入本地文件做离线回放。
+接真实硬件时，本机需要跑一个 Python 桥接程序——见「在线版」与「实时总线」两节。
 
 ---
 
@@ -16,6 +17,9 @@
 # 方式二：起一个本地静态服务（推荐，避免个别浏览器的 file:// 限制）
 python -m http.server 8080
 # 然后打开 http://127.0.0.1:8080/
+
+# 方式三：直接用在线版（无需任何文件）
+# https://canoe-like.pages.dev/     ← 导入本地 DBC / 日志照常可用
 ```
 
 打开后是**空白界面**（不自动加载示例）：
@@ -216,6 +220,49 @@ OFF (0)          ← 值 0
 
 ---
 
+## 在线版（Cloudflare Pages）
+
+前端已托管在 **https://canoe-like.pages.dev/**，纯静态，任何能上网的电脑打开就能用，不用安装。
+
+| 能力 | 在线版 |
+|---|---|
+| 导入本地 DBC / SYM 与日志，回放、游标、缩放、Receive / Transmit 查看 | ✅ 完全可用（文件只在本机读取，不会上传） |
+| 示例数据、工具说明 | ✅ |
+| Real Bus 接真实总线 | ⚠️ 需要本机跑桥接程序，并在浏览器里**允许访问本地网络** |
+
+### 给别人用：只需要一个桥接程序包
+
+对方**不需要整份仓库**，只要 `bridge.zip`：
+
+1. 打开 <https://canoe-like.pages.dev/>；
+2. **About ▾ → 桥接程序** 下载 `bridge.zip`（约 310 KB，含 `manager.py`、`can_bridge.py`、
+   `PCANBasic.dll`、`requirements.txt`、`start_realtime.bat`）；
+3. 解压到任意目录（例如放到 D 盘的某个文件夹）；
+4. 装 Python 3.10+ 与依赖：`pip install -r bridge\requirements.txt`（`python-can` + `websockets`）；
+5. 双击 `start_realtime.bat`：启动本机管理器（`127.0.0.1:8766`）并打开在线页面；
+6. 页面里点 **Real Bus** → 选接口 → 连接。
+
+### 首次连接要授权（新版 Chrome / Edge）
+
+在线页面是公网 https，去访问 `127.0.0.1` 属于「本地网络访问」，浏览器会弹窗询问
+**「是否允许 xxx 访问本地网络中的设备」**：
+
+- 点 **允许** → 对话框里点 **重试**（或再点一次 Real Bus），即可检测到管理器；
+- 点 **拒绝**、或直接关掉弹窗 → 提示「连不上本机桥接」，Real Bus 整条链路不可用。
+
+被拒过一次后浏览器会记住：到地址栏左侧的站点设置里把「本地网络访问」改成允许，再点 **重试**。
+
+`start_realtime.bat` 用 `--page-url` 决定打开哪个页面，默认是在线页面。若想省掉这一步授权，
+改成打开**本地页面**（同源，Real Bus 直接可用）：把参数换成 `--page-url http://127.0.0.1:8766/`，或删掉该参数。
+
+### 更新部署
+
+仓库里不含 Cloudflare 配置文件，托管是在 Cloudflare 控制台侧建的（Pages 项目取 `main` 分支的静态文件）。
+推送到 `main` 后页面会自动重建；若项目是手动上传模式，则需要重新上传根目录的
+`index.html` / `style.css` / `app.js` / `graphics.js` / `parsers.js` / `live.js` / `bridge.zip`。
+
+---
+
 ## 实时总线（Real Bus）
 
 浏览器拿不到 USB CAN 设备（PCAN / Kvaser / USB-CAN 都是厂商驱动 + 私有 USB 协议），
@@ -228,7 +275,8 @@ CAN 设备 ──USB──> can_bridge.py ──WebSocket──> 浏览器页面
 ```
 
 管理器负责：检测本机有哪些 CAN 硬件、按网页选择启动 / 停止 `can_bridge.py`、托管本页面。
-它只监听 `127.0.0.1`，不对外网开放。
+它只监听 `127.0.0.1`，不对外网开放。管理器就在本仓库的 `bridge/` 目录里；
+只想把工具发给别人时，用在线页面 **About ▾ → 桥接程序** 下载的 `bridge.zip` 即可（见上一节）。
 
 ### 1. 安装依赖
 
@@ -241,12 +289,16 @@ SLCAN（USB-CAN 串口）若要自动扫描串口，另装 `pyserial`。
 
 ### 2. 一键启动
 
-双击项目根目录的 **`start_realtime.bat`**：启动管理器并自动打开浏览器（`http://127.0.0.1:8766/`）。
-也可手动启动：
+双击项目根目录的 **`start_realtime.bat`**：启动管理器并自动打开浏览器。默认打开的是**在线页面**，
+把参数改成 `--page-url http://127.0.0.1:8766/` 就改回本地页面。也可手动启动：
 
 ```bash
-python bridge/manager.py --open-browser
+python bridge/manager.py --open-browser                                        # 本地页面
+python bridge/manager.py --open-browser --page-url https://canoe-like.pages.dev/   # 在线页面
 ```
+
+管理器的静态托管目录里没有前端文件时（例如只用 `bridge.zip` 解压出来的目录），本地页面会 404，
+直接打开在线页面即可。
 
 管理器默认 HTTP 端口 `8766`，桥接 WebSocket 端口 `8765`；可用 `--port` / `--ws-port` 改。
 按 Ctrl+C 退出管理器时会自动停掉桥接进程；网页关闭时桥接也会被停止。
@@ -283,9 +335,12 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 **检测的判据**：先用 `python-can.detect_available_configs()` 枚举候选通道，再对每个通道
 实际打开一次总线确认硬件在线——只装了驱动但没插设备（例如 Kvaser 驱动会列出 0/1）会被排除。
 
-**手动模式（没开管理器）**：检测不到管理器时，对话框会提示「未检测到桥接管理器」并显示桥接地址栏，
-可自行运行 `python bridge/can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000`
-再点连接。
+**没开管理器 / 没授权**：对话框会分两种情况提示——
+
+- 本地页面：提示「未检测到桥接管理器」，并显示桥接地址栏；此时可自行运行
+  `python bridge/can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000` 再点连接；
+- 在线页面：提示「连不上本机桥接：可能是浏览器还没放行访问本地网络中的设备」，并给出
+  **授权说明 + 重试** 按钮。
 
 ### 实时模式的行为
 
@@ -312,6 +367,7 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 | `bridge/manager.py` | 本地桥接管理器：硬件检测、启动 / 停止桥接、托管页面 |
 | `bridge/PCANBasic.dll` | PEAK 的 PCAN-Basic 库，放在这里可免安装驱动直接用 `pcan` 接口（不需要可删） |
 | `start_realtime.bat` | 一键启动管理器并打开浏览器 |
+| `bridge.zip` | 给别人的桥接程序包（`bridge/` 的三个脚本 + `PCANBasic.dll` + `start_realtime.bat`），从在线页面的 About 菜单下载 |
 
 ---
 
@@ -322,4 +378,6 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 - 文本文件按“UTF-8 严格解码失败则用 GBK”处理，中文注释不会乱码；
 - 时间轴以日志原始秒数为单位，不换算绝对时间；
 - 实时模式需要本机跑 `bridge/manager.py`，网页不能直接开 USB 设备；多通道同时采集需要在桥接端合并成一路（当前一次只开一路）；
+- **在线页面**接实时总线要先取得浏览器的「本地网络访问」授权（新版 Chrome / Edge 强制），否则一律连不上；
+  本地页面（同源）没有这一步；
 - Transmit 的周期发送最小间隔 50 ms，数据最多 8 字节；扩展帧按 ID > 0x7FF 自动判定。
