@@ -613,6 +613,11 @@
     var el = $('grantHint');
     if (el) el.classList.toggle('hidden', !show);
   }
+  // 管理器没起来时给一个"看安装步骤"的入口（点开工具说明第一条：装桥接包 / Python / bat / pip）
+  function setSetupHint(show) {
+    var el = $('setupHint');
+    if (el) el.classList.toggle('hidden', !show);
+  }
   function managerBase() {
     if (!mgrBase) {
       var onLocalPage = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
@@ -654,12 +659,14 @@
     var hint = $('managerHint');
     hint.className = 'modal-hint'; hint.textContent = '正在检测桥接管理器…';
     setGrantHint(false);
+    setSetupHint(false);
     $('btnDetectDevices').classList.add('hidden');
     $('liveUrlRow').classList.remove('hidden');
     api('/api/ping', {}, 1200).then(function (res) {
       if (!res.ok || !res.data.ok) throw new Error('管理器不可用');
       mgrOk = true;
       setGrantHint(false);
+      setSetupHint(false);
       hint.className = 'modal-hint ok';
       hint.textContent = '桥接管理器已就绪：选接口 → 自动检测 → 自动启动桥接';
       $('btnDetectDevices').classList.remove('hidden');
@@ -674,6 +681,7 @@
       } else {
         hint.textContent = '未检测到桥接管理器：双击 start_realtime.bat，或手动启动 bridge/can_bridge.py 后直接连接';
       }
+      setSetupHint(true);
     });
   }
 
@@ -804,6 +812,7 @@
         onError: function (m) {
           hint.className = 'modal-hint err'; hint.textContent = m; toast(m, true);
           if (onCloudPage()) setGrantHint(true);
+          setSetupHint(true);
         },
         onClose: function () {
           if (state.live.on) stopLiveSession();
@@ -1057,7 +1066,38 @@
 
   /* ---------- 工具说明（About → 工具说明，可模糊搜索） ---------- */
   var HELP = [
-    { cat: '快速开始', title: '三步开始', body: '① 点 <b>导入 DBC/SYM</b> 选数据库（没有就先看下一条用示例）；② 点 <b>导入数据</b> 选日志；③ 在左栏展开报文、勾选信号。曲线与中栏卡片随即出现，按 <b>Start</b> 回放。' },
+    // —— 第一条：Real Bus 初次接入全流程（离线回放不需要这些，见下一条）——
+    { cat: '快速开始', title: '直接看这里：从 Real Bus 到连上总线（装桥接程序 / 启动 bat）', body:
+      '<b>只用离线回放（导入 DBC / 日志、游标、缩放、Receive / Transmit 查看）不用装任何东西</b>，打开网页就能用；只有接真实总线才需要在<b>本机</b>跑一个桥接程序——浏览器拿不到 USB CAN 设备。三步：<br>' +
+      '① <b>下载桥接包</b>：点 <b>About ▾ → 桥接程序</b>，得到 <code>bridge.zip</code>（约 300 KB），<b>解压</b>到任意目录（例如 D 盘新建一个文件夹）。解压后要能看到 <code>start_realtime.bat</code> 和 <code>bridge\\</code> 文件夹——<b>不要直接在压缩包里双击</b>。<br>' +
+      '② <b>装 Python 3.10+</b>：从 python.org 下载 Windows 安装包，第一屏<b>务必勾选 Add python.exe to PATH</b>；装完<b>新开</b>一个命令提示符敲 <code>python -V</code>，能出版本号才算成功。<br>' +
+      '③ <b>双击 start_realtime.bat</b>：它会先<b>自检</b>——找 Python、检查 <code>python-can</code> 与 <code>websockets</code>。缺库时它<b>不会替你安装</b>，而是停下窗口、把该敲的 pip 命令整行打出来（可直接复制），装完再双击一次；两个库都在才启动管理器（<code>127.0.0.1:8766</code>）并打开页面。页面点 <b>Real Bus</b> → 选接口 → <b>连接</b>。<br>' +
+      '成功的标志：窗口显示「Python 就绪 / 依赖就绪」并停在「关闭本窗口即停止桥接」，页面对话框提示「桥接管理器已就绪」、接口下拉出现 <b>✓</b>、右上角状态灯变 <b>Live</b>。没装 Python、装了但缺库、双击后连不上，分别看后面三条；管理器没起来时，Real Bus 对话框里还会直接给出一个「看安装步骤」的链接。' },
+    { cat: '快速开始', title: '没装 Python 会怎样：bat 会直接告诉你', body:
+      '网页端<b>不会</b>提示你装 Python——它只会说「连不上本机桥接 / 未检测到桥接管理器」，因为浏览器看不到本机环境。真正的判断在 bat 里，双击后它会自己报：<br>' +
+      '· <b>「没找到 Python（或者装了但没加到 PATH）」</b>：按窗口里那三行做——python.org 下载 Windows installer (64-bit)，安装第一屏勾 <b>Add python.exe to PATH</b>，装完关掉窗口重新双击。<br>' +
+      '· <b>敲 python 弹出 Microsoft Store</b>：那是 Windows 自带占位符，不是真 Python——到「设置 → 应用 → 应用执行别名」关掉 <code>python.exe</code> / <code>python3.exe</code>，再重装并勾 Add to PATH。<br>' +
+      '· <b>「Python 版本太低」</b>：需要 3.9 以上，建议直接装 3.12。<br>' +
+      '· <b>装了但不在默认目录</b>：bat 会依次找常见安装路径 → <code>where python</code> → <code>py -3</code>，都找不到才报错；这时用记事本改 bat 里 <code>set "PY=…"</code> 那一行。<br>' +
+      '· <b>窗口一闪就没了</b>：说明在 pause 之前就退了，从命令提示符里执行 <code>start_realtime.bat</code> 能看到完整报错。<br>' +
+      '装好 Python 后<b>重新双击 bat</b>，管理器不会自己出现。' },
+    { cat: '快速开始', title: 'Python 库（python-can / websockets）：bat 只检查，命令自己敲', body:
+      '桥接只依赖两个库：<code>python-can</code>（真正驱动 PCAN / Kvaser / Vector / SLCAN）和 <code>websockets</code>（把帧推给网页）。bat <b>只检查、不自动安装</b>，缺了就停下并告诉你该敲什么：<br>' +
+      '· 两行 <code>[检查] Python 就绪 / 依赖就绪</code> → 什么都不缺，直接启动管理器；<br>' +
+      '· 显示 <code>[错误] 缺少 Python 库：python-can websockets</code> → 窗口里会列出<b>可以直接复制</b>的整行命令，形如 <code>"…\\python.exe" -m pip install -r "bridge\\requirements.txt"</code>，在<b>解压目录</b>里粘到命令提示符执行（要联网），装完关掉窗口重新双击 bat；<br>' +
+      '· 报权限错误（Permission denied / Access is denied）加 <code>--user</code>；下载慢加镜像 <code>-i https://pypi.tuna.tsinghua.edu.cn/simple</code>；提示 <code>No module named pip</code> 就先 <code>-m ensurepip --upgrade</code>；<br>' +
+      '· 只缺一个也可以单独装，例如 <code>-m pip install python-can</code>；<br>' +
+      '· SLCAN（USB-CAN 串口）想让它扫串口，再装可选的 <code>pyserial</code>：<code>-m pip install pyserial</code>。<br>' +
+      '库只装一次，之后完全离线可用。' },
+    { cat: '快速开始', title: 'bat 起来了还是连不上：按顺序排查', body:
+      '前提：窗口里已经显示「Python 就绪 / 依赖就绪」且没有退出，说明本机环境没问题，卡在网络、浏览器或硬件这一侧。<br>' +
+      '① <b>在线页面要授权</b>：用 <code>https://canoe-like.pages.dev/</code> 时浏览器会问「是否允许访问本地网络中的设备」，点<b>允许</b>；曾点过拒绝就到地址栏左侧站点设置改回允许，再点对话框里的<b>重试</b>。不想走这步就改用本地页面（同源，无需授权）。<br>' +
+      '② <b>端口被占</b>：提示「端口 8765 已被占用」= 上次的桥接进程没退干净，任务管理器里结束残留的 <code>python.exe</code> 再双击 bat。<br>' +
+      '③ <b>没解压就双击</b>：会找不到 <code>bridge\\manager.py</code>，必须先解压。<br>' +
+      '④ <b>硬件与驱动</b>：PCAN、Kvaser、USB-CAN 都要装厂商驱动，否则下拉只显示「未检测到」；Kvaser 驱动自带的虚拟通道会显示「仅虚拟通道」，那不是被占用。没有硬件就选 <b>演示信号（demo）</b>，整条链路照样能验证。<br>' +
+      '⑤ <b>连上了却收不到帧</b>：波特率要和总线上其他节点一致（500 k 最常见），否则要么打开失败、要么一直无数据。<br>' +
+      '⑥ <b>管理器实在起不来</b>：手动跑 <code>python bridge\\can_bridge.py --interface demo</code>，在对话框「桥接地址」填 <code>ws://127.0.0.1:8765</code> 直接连。' },
+    { cat: '快速开始', title: '三步开始（离线回放）', body: '① 点 <b>导入 DBC/SYM</b> 选数据库（没有就先看下一条用示例）；② 点 <b>导入数据</b> 选日志；③ 在左栏展开报文、勾选信号。曲线与中栏卡片随即出现，按 <b>Start</b> 回放。' },
     { cat: '快速开始', title: '没有 DBC 与日志时先看示例', body: '<b>About ▾ → 示例数据</b> 会载入内置 demo（0x123 BCM_Status，1501 帧），可以直接体验勾选信号、游标、缩放、Receive 展开，不需要准备文件。' },
     { cat: '快速开始', title: '界面由三栏组成', body: '标题栏下面是一条<b>常驻栏</b>（只放 Start / Stop / Step / Animate / Break 与速度、循环、间隔），横跨三栏、始终可点。再往下才是三栏：<b>左栏</b> 是 DBC 报文与信号（选什么）、<b>中栏</b> 是已选信号卡片（看数值）、<b>右栏</b> 是 Image / Receive / Transmit（看曲线与报文）。三栏之间的分隔条都可以拖动，双击恢复默认。把右栏三个视图全部取消选中，右栏会整块收起，只剩左栏与中栏，中栏占满剩余宽度。' },
     { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（描边方块里是图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>Real Bus</b>（灰边=未连接，连上后整块变实心绿）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
@@ -1436,6 +1476,7 @@
     });
     $('liveConnect').onclick = connectLive;
     $('grantRetry').onclick = function () { probeManager(); };
+    $('lnkSetupHelp').onclick = function () { closeLiveDialog(); openHelp(); };
     $('btnDetectDevices').onclick = function () { detectLiveDevices(); };
     $('hwYes').onclick = function () { answerDemo(true); };
     $('hwNo').onclick = function () { answerDemo(false); };

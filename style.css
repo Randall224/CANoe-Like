@@ -651,6 +651,11 @@ body.focus-mode .fit-only { display: inline-flex; }
 .modal-hint.warn.hidden { display: none; }
 .modal-hint.warn .mini-btn { border-color: #d9bf7a; color: #7a4d00; background: #fffdf6; }
 .modal-hint.warn .mini-btn:hover { background: #fff3d6; }
+/* 管理器没起来时的“怎么装”入口：一行小字链接，点开工具说明第一条 */
+.modal-hint-tip { font-size: 11px; color: #8a8a8a; padding: 0 2px; line-height: 1.6; }
+.modal-hint-tip.hidden { display: none; }
+.modal-hint-tip a { color: var(--accent); text-decoration: underline; cursor: pointer; }
+.modal-hint-tip a:hover { color: var(--accent-strong, #0a5da8); }
 .mini-btn {
   flex: 0 0 auto; height: 24px; padding: 0 8px; font-size: 11px; cursor: pointer;
   border: 1px solid var(--accent-border); border-radius: 3px; background: #fff; color: var(--accent);

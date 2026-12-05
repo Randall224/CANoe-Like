@@ -33,6 +33,8 @@ python -m http.server 8080
 
 手头没有数据文件时，点标题栏 **About ▾ → 示例数据**，会载入内置的 1 报文 / 4 信号 / 1501 帧演示数据。
 **About ▾ → 工具说明…** 打开一份可搜索的操作手册（支持关键词模糊匹配，如「游标」「receive」「缩放」）。
+手册**第一条就是「从 Real Bus 到连上总线」**：下载桥接包、装 Python、双击 `start_realtime.bat`、
+没装 Python / 缺 `python-can` 或 `websockets` / 双击后连不上分别怎么办，都按顺序写在那里。
 
 仓库里不含任何 DBC 与日志文件，需要自备。
 
@@ -235,12 +237,17 @@ OFF (0)          ← 值 0
 对方**不需要整份仓库**，只要 `bridge.zip`：
 
 1. 打开 <https://canoe-like.pages.dev/>；
-2. **About ▾ → 桥接程序** 下载 `bridge.zip`（约 310 KB，含 `manager.py`、`can_bridge.py`、
-   `PCANBasic.dll`、`requirements.txt`、`start_realtime.bat`）；
-3. 解压到任意目录（例如放到 D 盘的某个文件夹）；
-4. 装 Python 3.10+ 与依赖：`pip install -r bridge\requirements.txt`（`python-can` + `websockets`）；
-5. 双击 `start_realtime.bat`：启动本机管理器（`127.0.0.1:8766`）并打开在线页面；
-6. 页面里点 **Real Bus** → 选接口 → 连接。
+2. **About ▾ → 桥接程序** 下载 `bridge.zip`（约 316 KB，含 `manager.py`、`can_bridge.py`、
+   `driver_errors.py`、`PCANBasic.dll`、`requirements.txt`、`start_realtime.bat`）；
+3. **完整解压**到任意目录（例如放到 D 盘的某个文件夹），不要在压缩包预览窗口里直接双击；
+4. 装 **Python 3.10+**（推荐 3.12），安装第一屏勾选 **Add python.exe to PATH**；
+5. 双击 `start_realtime.bat`：它会**自检**——找不到 Python 会直接告诉你下载地址；
+   缺 `python-can` / `websockets` 时**不会自动安装**，而是停下并列出可直接复制的 `pip install` 命令，
+   在解压目录里执行完、再双击一次 bat；
+6. 管理器起来后打开在线页面，点 **Real Bus** → 选接口 → 连接。
+
+窗口里看到 `[检查] Python 就绪` + `[检查] 依赖就绪` 就说明本机环境没问题了，之后停在
+「关闭本窗口即停止桥接」是正常的。
 
 ### 首次连接要授权（新版 Chrome / Edge）
 
@@ -290,7 +297,17 @@ SLCAN（USB-CAN 串口）若要自动扫描串口，另装 `pyserial`。
 ### 2. 一键启动
 
 双击项目根目录的 **`start_realtime.bat`**：启动管理器并自动打开浏览器。默认打开的是**在线页面**，
-把参数改成 `--page-url http://127.0.0.1:8766/` 就改回本地页面。也可手动启动：
+把参数改成 `--page-url http://127.0.0.1:8766/` 就改回本地页面。
+
+这个 bat 会先做三项自检，不会把问题留给你猜：
+
+| 检查 | 结果不满足时 |
+|---|---|
+| `bridge\manager.py` 是否存在 | 提示「没有解压完整」，让你先解压 |
+| 能否找到 Python 3.9+ | 列出常见安装路径 → `where python` → `py -3`；都没有就打印 python.org 下载地址与「勾 Add python.exe to PATH」 |
+| `python-can` / `websockets` 能否 import | 缺哪个报哪个，**不自动安装**：打印可直接复制的 `pip install -r bridge\requirements.txt`、`--user`、镜像与 `ensurepip` 提示后退出；装完再双击一次 |
+
+三项都过了才启动管理器。也可手动启动：
 
 ```bash
 python bridge/manager.py --open-browser                                        # 本地页面
@@ -367,8 +384,8 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 | `bridge/can_bridge.py` | CAN ↔ WebSocket 桥接服务（python-can / demo 后端，RX 推送 + TX 发送） |
 | `bridge/manager.py` | 本地桥接管理器：硬件检测、启动 / 停止桥接、托管页面 |
 | `bridge/PCANBasic.dll` | PEAK 的 PCAN-Basic 库，放在这里可免安装驱动直接用 `pcan` 接口（不需要可删） |
-| `start_realtime.bat` | 一键启动管理器并打开浏览器 |
-| `bridge.zip` | 给别人的桥接程序包（`bridge/` 的三个脚本 + `PCANBasic.dll` + `start_realtime.bat`），从在线页面的 About 菜单下载 |
+| `start_realtime.bat` | 一键启动：先自检 Python 与依赖（缺库时给出 pip 命令，不自动安装），再启动管理器并打开浏览器 |
+| `bridge.zip` | 给别人的桥接程序包（`bridge/` 的四个脚本 + `PCANBasic.dll` + `start_realtime.bat`），从在线页面的 About 菜单下载 |
 
 ---
 
