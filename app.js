@@ -606,8 +606,9 @@
   }
   function managerBase() {
     if (!mgrBase) {
-      mgrBase = (location.protocol === 'http:' || location.protocol === 'https:')
-        ? location.origin : 'http://127.0.0.1:8766';
+      var onLocalPage = (location.hostname === '127.0.0.1' || location.hostname === 'localhost')
+        && (location.protocol === 'http:' || location.protocol === 'https:');
+      mgrBase = onLocalPage ? location.origin : 'http://127.0.0.1:8766';
     }
     return mgrBase;
   }

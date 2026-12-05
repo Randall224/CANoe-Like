@@ -12,5 +12,5 @@ if errorlevel 1 (
   exit /b 1
 )
 echo [CANoe Like] Starting bridge manager...
-echo [CANoe Like] Page: http://127.0.0.1:8766/
-"%PY%" "bridge\manager.py" --open-browser
+echo [CANoe Like] Page: https://canoe-like.pages.dev/
+"%PY%" "bridge\manager.py" --open-browser --page-url https://canoe-like.pages.dev/
