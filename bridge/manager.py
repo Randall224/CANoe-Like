@@ -449,6 +449,7 @@ def main():
     ap.add_argument("--port", type=int, default=8766, help="网页/API 的 HTTP 端口")
     ap.add_argument("--ws-port", type=int, default=8765, help="桥接推送帧的 WebSocket 端口")
     ap.add_argument("--open-browser", action="store_true", help="启动后打开浏览器")
+    ap.add_argument("--page-url", default="", help="--open-browser 时打开的页面地址（默认本机页面；可填云端页面地址）")
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
@@ -469,7 +470,7 @@ def main():
     print("  桥接 WS : ws://127.0.0.1:%d" % args.ws_port)
     print("  按 Ctrl+C 退出（会自动停止桥接）")
     if args.open_browser:
-        threading.Timer(0.8, webbrowser.open, args=[url]).start()
+        threading.Timer(0.8, webbrowser.open, args=[args.page_url or url]).start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
