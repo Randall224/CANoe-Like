@@ -804,6 +804,11 @@
           }
         },
         onFrames: liveOnFrames,
+        onTx: function (ack) {
+          if (ack.ok) return;
+          if (state.tx.timer) { txCancelCycle(); renderTx(); }
+          toast('桥接端发送失败：' + (ack.message || '未知错误'), true);
+        },
         onStats: function (s) {
           state.live.rate = s.fps || 0;
           state.live.dropped = s.dropped || 0;
@@ -1934,24 +1939,50 @@
   }
 
   function txParseId(text) {
-    var t = String(text || '').trim().toLowerCase();
-    if (t.indexOf('0x') === 0) return parseInt(t.slice(2), 16);
-    return parseInt(t, 10);
+    var t = String(text || '').trim();
+    if (!/^(?:0x[0-9a-f]+|\d+)$/i.test(t)) return NaN;
+    var n = Number(t);
+    return Number.isSafeInteger(n) && n <= 0x1FFFFFFF ? n : NaN;
   }
   function txParseData(text) {
-    return String(text || '').trim().split(/[\s,]+/).filter(Boolean)
-      .map(function (x) { var v = parseInt(x, 16); return isFinite(v) ? (v & 255) : 0; }).slice(0, 8);
+    var parts = String(text || '').trim().split(/[\s,]+/).filter(Boolean);
+    if (parts.length > 8 || parts.some(function (x) { return !/^(?:0x)?[0-9a-f]{1,2}$/i.test(x); })) return null;
+    return parts.map(function (x) { return parseInt(x, 16); });
   }
   function txFrame(row) {
+    if (row.signalError) throw new Error(row.signalError);
     var id = txParseId(row.idText), data = txParseData(row.dataText);
-    return { id: isFinite(id) ? id : 0, ext: id > 0x7FF, data: data, channel: 0 };
+    if (!Number.isFinite(id)) throw new Error('ID 无效，请填写 0 至 0x1FFFFFFF 的完整数值');
+    if (!data) throw new Error('Data 无效，请填写最多 8 个十六进制字节');
+    var msg = state.msgById.get(id);
+    if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
+      throw new Error('Data 长度与 DBC 定义的 DLC（' + msg.dlc + '）不一致');
+    }
+    return { id: id, ext: id > 0x7FF, data: data, channel: 0 };
+  }
+  function txPayloadForSignal(row, msg) {
+    var data = txParseData(row.dataText);
+    if (!data || !Number.isInteger(msg.dlc) || msg.dlc < data.length || msg.dlc > 8) return null;
+    while (data.length < msg.dlc) data.push(0);
+    return data;
+  }
+  function txSignalText(sig, data) {
+    if (!data) return '';
+    if (sig.length > 32 && sig.factor === 1 && sig.offset === 0 && !sig.enum) {
+      var raw = Parsers.decodeRawSignal(sig, data);
+      return raw === null ? '' : String(raw);
+    }
+    var value = Parsers.decodeSignal(sig, data);
+    // Do not prefill a rounded, unsafe wide value that could be sent back to the ECU.
+    return Number.isFinite(value) && (sig.length <= 32 || Math.abs(value) <= Number.MAX_SAFE_INTEGER)
+      ? String(value) : '';
   }
   function updateTxUI() {
     var on = !!state.live.on;
     $('txHint').textContent = on ? '已连接 Real Bus：可发送到总线' : '未连接 Real Bus：发送已禁用';
     $('txHint').style.color = on ? 'var(--green)' : '#999';
     ['txSendOnce', 'txCycle'].forEach(function (id) { $(id).disabled = !on; });
-    if (!on && state.tx.timer) { clearInterval(state.tx.timer); state.tx.timer = 0; }
+    if (!on && state.tx.timer) txCancelCycle();
   }
   var txNextRid = 1, txExpanded = new Set();
   function txEnsureRid(row) { if (!row.rid) row.rid = txNextRid++; return row.rid; }
@@ -1967,14 +1998,15 @@
   function txSigInputHtml(sig, value) {
     var name = escapeHtml(sig.name);
     if (sig.enum) {
-      var keys = Object.keys(sig.enum), sel = Math.round(value);
+      var keys = Object.keys(sig.enum), sel = value === '' ? NaN : Math.round(Number(value));
       return '<select class="tx-sig-input" data-sig="' + name + '" title="按信号名赋值">' +
+        (keys.some(function (k) { return Number(k) === sel; }) ? '' : '<option value="" selected disabled>—</option>') +
         keys.map(function (k) {
           return '<option value="' + k + '"' + (Number(k) === sel ? ' selected' : '') + '>' +
             escapeHtml(sig.enum[k]) + ' (' + k + ')</option>';
         }).join('') + '</select>';
     }
-    var v = isFinite(value) ? Number(value.toFixed(4)) : 0;
+    var v = escapeHtml(value);
     return '<input type="number" step="any" class="tx-sig-input" data-sig="' + name +
       '" value="' + v + '" title="按信号名赋值' + (sig.unit ? '（' + escapeHtml(sig.unit) + '）' : '') + '">';
   }
@@ -1989,8 +2021,7 @@
     list.innerHTML = rows.map(function (row, i) {
       var rid = txEnsureRid(row), msg = state.msgById.get(txParseId(row.idText));
       var sigs = msg ? msg.signals : [], open = txExpanded.has(rid) && sigs.length > 0;
-      var data = txParseData(row.dataText);
-      while (data.length < 8) data.push(0);
+      var data = msg ? txPayloadForSignal(row, msg) : null;
       var html = '<div class="tx-row' + (state.tx.timer && row.enabled ? ' tx-cycle-on' : '') + '">' +
         (sigs.length
           ? '<button class="tx-toggle" data-tx-toggle="' + rid + '" title="展开 / 收起信号赋值">' + (open ? '−' : '+') + '</button>'
@@ -2003,7 +2034,7 @@
         '<button class="view-btn" data-del="' + i + '" title="删除此行">×</button></div>';
       if (open) {
         html += '<div class="tx-sigs" data-rid="' + rid + '">' + sigs.map(function (sig) {
-          var v = Parsers.decodeSignal(sig, data);
+          var v = txSignalText(sig, data);
           return '<div class="tx-sig-row"><span class="tx-sig-name" title="' + escapeHtml(sig.name) +
             (sig.unit ? ' / ' + escapeHtml(sig.unit) : '') + '">' + escapeHtml(sig.name) +
             (sig.unit ? ' <span class="tx-sig-unit">' + escapeHtml(sig.unit) + '</span>' : '') +
@@ -2020,8 +2051,7 @@
     if (!panel) return;
     var msg = state.msgById.get(txParseId(row.idText));
     if (!msg) return;
-    var data = txParseData(row.dataText);
-    while (data.length < 8) data.push(0);
+    var data = txPayloadForSignal(row, msg);
     Array.prototype.forEach.call(panel.querySelectorAll('[data-sig]'), function (inp) {
       if (inp === document.activeElement) return;
       var sig = null;
@@ -2029,42 +2059,91 @@
         if (msg.signals[i].name === inp.dataset.sig) { sig = msg.signals[i]; break; }
       }
       if (!sig) return;
-      var v = Parsers.decodeSignal(sig, data);
-      inp.value = inp.tagName === 'SELECT' ? String(Math.round(v)) : String(Number(v.toFixed(4)));
+      var v = txSignalText(sig, data);
+      inp.value = inp.tagName === 'SELECT' && v !== '' ? String(Math.round(Number(v))) : v;
     });
   }
 
   function txSendFrame(frame) {
-    if (!state.live.on || !state.live.link) { toast('发送需要先连接 Real Bus', true); return false; }
-    state.live.link.sendFrame(frame);
-    return true;
+    return !!(state.live.on && state.live.link && state.live.link.sendFrame(frame));
+  }
+  function txPreparedRows(periodic) {
+    var rows = [];
+    state.tx.rows.forEach(function (row, i) {
+      if (!row.enabled) return;
+      try {
+        var period = 0;
+        if (periodic) {
+          var t = String(row.period).trim();
+          if (!/^\d+$/.test(t) || !Number.isSafeInteger(Number(t)) || Number(t) > 2147483647) {
+            throw new Error('周期必须是有效的整数毫秒');
+          }
+          period = Number(t);
+          if (period === 0) return;
+          if (period < 50) throw new Error('周期须为 0 或至少 50 ms');
+        }
+        rows.push({ frame: txFrame(row), period: period });
+      } catch (e) {
+        throw new Error('发送列表第 ' + (i + 1) + ' 行：' + e.message);
+      }
+    });
+    return rows;
   }
   function txSendOnce() {
+    var rows;
+    try { rows = txPreparedRows(false); }
+    catch (e) { toast(e.message, true); return; }
+    if (!rows.length) { toast('没有启用的发送报文', true); return; }
     var n = 0;
-    state.tx.rows.forEach(function (row) {
-      if (row.enabled && txSendFrame(txFrame(row))) n++;
-    });
-    toast(n ? '已发送 ' + n + ' 帧' : '没有启用的发送报文', !n);
+    for (var i = 0; i < rows.length; i++) {
+      if (!txSendFrame(rows[i].frame)) break;
+      n++;
+    }
+    toast(n === rows.length ? '已提交 ' + n + ' 帧，尚未确认总线发送' :
+      '连接不可用，已提交 ' + n + ' / ' + rows.length + ' 帧', n !== rows.length);
   }
   function txStartCycle() {
-    if (state.tx.timer) return;
-    updateTxUI();
-    if (!state.live.on) return;
-    state.tx.timer = setInterval(function () {
-      if (!state.live.on) { clearInterval(state.tx.timer); state.tx.timer = 0; updateTxUI(); return; }
-      state.tx.rows.forEach(function (row) {
-        if (!row.enabled) return;
-        var p = Math.max(50, parseInt(row.period, 10) || 0);
-        if (!p) return;
-        row._acc = (row._acc || 0) + 50;
-        if (row._acc >= p) { row._acc = 0; txSendFrame(txFrame(row)); }
-      });
-    }, 50);
+    if (state.tx.timer || !state.live.on) return;
+    var rows;
+    try { rows = txPreparedRows(true); }
+    catch (e) { toast(e.message, true); return; }
+    if (!rows.length) { toast('没有启用周期发送的报文（周期 0 不发送）', true); return; }
+    var start = performance.now();
+    rows.forEach(function (r) { r.due = start + r.period; });
+    function schedule() {
+      var next = rows.reduce(function (min, r) { return Math.min(min, r.due); }, Infinity);
+      state.tx.timer = setTimeout(tickTx, Math.max(1, Math.ceil(next - performance.now())));
+    }
+    function tickTx() {
+      var now = performance.now();
+      for (var i = 0; i < rows.length; i++) {
+        var r = rows[i];
+        if (r.due > now) continue;
+        if (!txSendFrame(r.frame)) {
+          txCancelCycle(); renderTx(); toast('连接不可用，周期发送已停止', true);
+          return;
+        }
+        // Skip missed deadlines on tab stalls rather than emitting a catch-up burst.
+        r.due = now + r.period;
+      }
+      schedule();
+    }
+    schedule();
     renderTx();
     toast('周期发送已启动');
   }
+  function txCancelCycle() {
+    if (state.tx.timer) clearTimeout(state.tx.timer);
+    state.tx.timer = 0;
+  }
+  function txPauseForEdit() {
+    if (!state.tx.timer) return;
+    txCancelCycle();
+    $('txList').querySelectorAll('.tx-cycle-on').forEach(function (el) { el.classList.remove('tx-cycle-on'); });
+    toast('发送列表已更改，周期发送已停止，请核对后重启');
+  }
   function txStopCycle() {
-    if (state.tx.timer) { clearInterval(state.tx.timer); state.tx.timer = 0; }
+    txCancelCycle();
     renderTx(); toast('周期发送已停止');
   }
   function viewFontPx(kind) {
@@ -2346,6 +2425,7 @@
       renderReceive(true);
     };
     $('txAdd').onclick = function () {
+      txPauseForEdit();
       var row = { enabled: true, idText: '0x100', dataText: '00 00 00 00 00 00 00 00', period: '100' };
       txEnsureRid(row);
       state.tx.rows.push(row);
@@ -2353,12 +2433,14 @@
     };
     $('txRemove').onclick = function () {
       if (!state.tx.rows.length) return;
+      txPauseForEdit();
       state.tx.rows.pop(); renderTx();
     };
     $('txSendOnce').onclick = txSendOnce;
     $('txCycle').onclick = txStartCycle;
     $('txStopCycle').onclick = txStopCycle;
     $('txList').addEventListener('input', function (e) {
+      txPauseForEdit();
       var sigInp = e.target.closest && e.target.closest('[data-sig]');
       if (sigInp) {
         var panel = sigInp.closest('.tx-sigs'), rid = parseInt(panel.dataset.rid, 10);
@@ -2371,11 +2453,17 @@
           if (msg.signals[k].name === sigInp.dataset.sig) { sig = msg.signals[k]; break; }
         }
         if (!sig) return;
-        var val = sigInp.tagName === 'SELECT' ? Number(sigInp.value) : parseFloat(sigInp.value);
-        if (!isFinite(val)) return;
-        var data = txParseData(srow.dataText);
-        while (data.length < 8) data.push(0);
-        Parsers.encodeSignal(sig, val, data);
+        var data = txPayloadForSignal(srow, msg);
+        try {
+          if (!data) throw new Error('请先修正 Data 或检查 DBC 的 DLC');
+          Parsers.encodeSignal(sig, sigInp.value, data);
+          srow.signalError = '';
+          sigInp.setCustomValidity('');
+        } catch (err) {
+          srow.signalError = err.message;
+          sigInp.setCustomValidity(err.message);
+          return;
+        }
         srow.dataText = txBytesText(data);
         var idx = state.tx.rows.indexOf(srow);
         var raw = document.querySelector('.tx-data-in[data-idx="' + idx + '"]');
@@ -2388,6 +2476,7 @@
       var i = parseInt(inp.dataset.idx, 10), row = state.tx.rows[i];
       if (!row) return;
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
+      if (inp.dataset.field === 'dataText' || inp.dataset.field === 'idText') row.signalError = '';
       if (inp.dataset.field === 'idText') {
         var m2 = state.msgById.get(txParseId(inp.value));
         var nm = inp.closest('.tx-row').querySelector('.tx-name');
@@ -2410,6 +2499,7 @@
       }
       var btn = e.target.closest && e.target.closest('[data-del]');
       if (!btn) return;
+      txPauseForEdit();
       state.tx.rows.splice(parseInt(btn.dataset.del, 10), 1);
       renderTx();
     });

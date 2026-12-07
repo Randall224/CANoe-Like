@@ -61,11 +61,15 @@
 
   LiveLink.prototype.sendFrame = function (frame) {
     if (!this.ws || this.ws.readyState !== 1) return false;
-    this.ws.send(JSON.stringify({
-      cmd: 'tx', id: frame.id, ext: !!frame.ext,
-      data: frame.data || [], channel: frame.channel || 0
-    }));
-    return true;
+    try {
+      this.ws.send(JSON.stringify({
+        cmd: 'tx', id: frame.id, ext: !!frame.ext,
+        data: frame.data || [], channel: frame.channel || 0
+      }));
+      return true;
+    } catch (err) {
+      return false;
+    }
   };
 
   LiveLink.prototype.close = function () {

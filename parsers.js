@@ -540,64 +540,83 @@
   }
 
   /* ---------- signal decoding ---------- */
-  function decodeSignal(sig, data) {
-    if (!data || !data.length) return NaN;
-    var raw = 0, i, byteIdx, bitIdx;
-    if (sig.byteOrder === 'little') {
-      for (i = 0; i < sig.length; i++) {
-        var bit = sig.startBit + i;
-        byteIdx = bit >> 3; bitIdx = bit & 7;
-        if (byteIdx >= data.length) return NaN;
-        raw |= ((data[byteIdx] >> bitIdx) & 1) << i;
-      }
-    } else {
-      var b = sig.startBit;
-      for (i = 0; i < sig.length; i++) {
-        byteIdx = b >> 3; bitIdx = b & 7;
-        if (byteIdx >= data.length) return NaN;
-        raw = (raw << 1) | ((data[byteIdx] >> bitIdx) & 1);
-        if (bitIdx === 0) b += 15;
-        else b -= 1;
-      }
+  // Return exact raw integers independently of physical-value/plot precision.
+  function signalBits(sig, byteLength) {
+    if (!Number.isInteger(sig.startBit) || sig.startBit < 0 ||
+        !Number.isInteger(sig.length) || sig.length < 1 || sig.length > 64 ||
+        sig.startBit >= byteLength * 8) return null;
+    var bits = [], bit = sig.startBit;
+    for (var i = 0; i < sig.length; i++) {
+      if (bit >= byteLength * 8) return null;
+      bits.push(bit);
+      bit += sig.byteOrder === 'little' ? 1 : ((bit & 7) === 0 ? 15 : -1);
     }
-    if (sig.signed && sig.length > 0 && raw >= Math.pow(2, sig.length - 1)) {
-      raw -= Math.pow(2, sig.length);
-    }
-    return raw * (isFinite(sig.factor) ? sig.factor : 1) + (isFinite(sig.offset) ? sig.offset : 0);
+    return bits;
   }
 
-  /* 把信号值写回数据字节（decodeSignal 的逆运算，只改该信号占用的位） */
-  function encodeSignal(sig, value, data) {
-    var arr = Array.isArray(data) ? data : [];
-    if (!isFinite(value)) return arr;
-    var factor = isFinite(sig.factor) && sig.factor ? sig.factor : 1;
-    var offset = isFinite(sig.offset) ? sig.offset : 0;
-    var len = Math.max(1, sig.length || 1);
-    var raw = Math.round((value - offset) / factor);
-    var min = sig.signed ? -Math.pow(2, len - 1) : 0;
-    var max = sig.signed ? Math.pow(2, len - 1) - 1 : Math.pow(2, len) - 1;
-    raw = Math.max(min, Math.min(max, raw));
-    if (raw < 0) raw += Math.pow(2, len);
+  function decodeRawSignal(sig, data) {
+    var bits = data && signalBits(sig, data.length);
+    if (!bits) return null;
+    var little = sig.byteOrder === 'little', raw = 0n;
+    for (var i = bits.length - 1; i >= 0; i--) {
+      var bit = bits[little ? i : bits.length - 1 - i];
+      raw = (raw << 1n) | BigInt((data[bit >> 3] >> (bit & 7)) & 1);
+    }
+    return sig.signed ? BigInt.asIntN(sig.length, raw) : raw;
+  }
 
-    var i, bit, byteIdx, bitIdx, mask;
-    function put(idx, val) {
-      while (arr.length < (idx >> 3) + 1) arr.push(0);
-      mask = 1 << (idx & 7);
-      if (val) arr[idx >> 3] |= mask;
-      else arr[idx >> 3] &= ~mask;
-      arr[idx >> 3] &= 255;
-    }
-    if (sig.byteOrder === 'little') {
-      for (i = 0; i < len; i++) put(sig.startBit + i, (raw >> i) & 1);
-    } else {
-      var b = sig.startBit;
-      for (i = 0; i < len; i++) {
-        byteIdx = b >> 3; bitIdx = b & 7;
-        put(b, (raw >> (len - 1 - i)) & 1);
-        if (bitIdx === 0) b += 15; else b -= 1;
+  function decodeSignal(sig, data) {
+    // Keep the hot path for ordinary signals allocation-free.
+    if (data && Number.isInteger(sig.startBit) && sig.startBit >= 0 &&
+        sig.startBit < data.length * 8 &&
+        Number.isInteger(sig.length) && sig.length >= 1 && sig.length <= 32) {
+      var bit = sig.startBit, raw = 0;
+      var little = sig.byteOrder === 'little';
+      for (var i = 0; i < sig.length; i++) {
+        if (bit >= data.length * 8) return NaN;
+        var one = (data[bit >> 3] >> (bit & 7)) & 1;
+        if (little) { raw += one * Math.pow(2, i); bit++; }
+        else { raw = raw * 2 + one; bit += (bit & 7) === 0 ? 15 : -1; }
       }
+      var top = Math.pow(2, sig.length - 1);
+      if (sig.signed && raw >= top) raw -= top * 2;
+      return raw * (isFinite(sig.factor) ? sig.factor : 1) + (isFinite(sig.offset) ? sig.offset : 0);
     }
-    return arr;
+    var exact = decodeRawSignal(sig, data);
+    return exact === null ? NaN : Number(exact) * (isFinite(sig.factor) ? sig.factor : 1) +
+      (isFinite(sig.offset) ? sig.offset : 0);
+  }
+
+  // Only mutate existing payload bytes after validating the complete edit.
+  function encodeSignal(sig, value, data) {
+    if (!Array.isArray(data)) throw new TypeError('无效的报文数据');
+    var bits = signalBits(sig, data.length);
+    if (!bits) throw new RangeError('信号超出报文数据范围');
+    var factor = Number.isFinite(sig.factor) ? sig.factor : 1;
+    var offset = Number.isFinite(sig.offset) ? sig.offset : 0;
+    var raw, input = String(value).trim();
+    if (!input || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input) || factor === 0) {
+      throw new RangeError('无效的信号值或比例系数');
+    }
+    if (factor === 1 && offset === 0 && /^[+-]?\d+$/.test(input) &&
+        (typeof value !== 'number' || Number.isSafeInteger(value))) {
+      raw = BigInt(input);
+    } else {
+      var rounded = Math.round((Number(input) - offset) / factor);
+      if (!Number.isSafeInteger(rounded)) throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+      raw = BigInt(rounded);
+    }
+    var min = sig.signed ? -(1n << BigInt(sig.length - 1)) : 0n;
+    var max = (1n << BigInt(sig.signed ? sig.length - 1 : sig.length)) - 1n;
+    if (raw < min || raw > max) throw new RangeError('信号值超出可编码范围');
+    var packed = BigInt.asUintN(sig.length, raw);
+    for (var i = 0; i < bits.length; i++) {
+      var bit = bits[i], mask = 1 << (bit & 7);
+      var shift = sig.byteOrder === 'little' ? i : bits.length - 1 - i;
+      if ((packed >> BigInt(shift)) & 1n) data[bit >> 3] |= mask;
+      else data[bit >> 3] &= ~mask;
+    }
+    return data;
   }
 
   function enumText(sig, value) {
@@ -647,6 +666,7 @@
     parseTrace: parseTrace,
     parseDatabase: parseDatabase,
     decodeSignal: decodeSignal,
+    decodeRawSignal: decodeRawSignal,
     encodeSignal: encodeSignal,
     formatValue: formatValue,
     buildSeries: buildSeries,
