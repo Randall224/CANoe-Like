@@ -227,12 +227,23 @@ class BridgeProc:
                 return False
             try:
                 if proc.poll() is None:
-                    proc.terminate()
-                    try:
-                        proc.wait(timeout=3)
-                    except subprocess.TimeoutExpired:
-                        proc.kill()
-                        proc.wait(timeout=2)
+                    # 优先发送 CTRL_BREAK_EVENT 让 can_bridge.py 有机会执行 bus.shutdown() / PCAN_Uninitialize()，
+                    # 避免直接 TerminateProcess 导致内核驱动句柄尚未释放时重连报 INITIALIZE 失败
+                    sent_graceful = False
+                    if os.name == "nt" and hasattr(signal, "CTRL_BREAK_EVENT"):
+                        try:
+                            proc.send_signal(signal.CTRL_BREAK_EVENT)
+                            proc.wait(timeout=2)
+                            sent_graceful = True
+                        except Exception:
+                            pass
+                    if not sent_graceful and proc.poll() is None:
+                        proc.terminate()
+                        try:
+                            proc.wait(timeout=3)
+                        except subprocess.TimeoutExpired:
+                            proc.kill()
+                            proc.wait(timeout=2)
             except Exception:
                 pass
             self.proc = None
@@ -271,16 +282,20 @@ def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
     probed = {}
     if has_can:
         def probe(key, channel):
-            try:
-                bus = can.Bus(interface=key, channel=channel,
-                              bitrate=int(bitrate), receive_own_messages=False)
-            except Exception as exc:
-                return False, str(exc)
-            try:
-                bus.shutdown()
-            except Exception:
-                pass
-            return True, ""
+            for attempt in range(2):
+                try:
+                    bus = can.Bus(interface=key, channel=channel,
+                                  bitrate=int(bitrate), receive_own_messages=False)
+                except Exception as exc:
+                    if key == "pcan" and attempt == 0:
+                        time.sleep(0.25)
+                        continue
+                    return False, str(exc)
+                try:
+                    bus.shutdown()
+                except Exception:
+                    pass
+                return True, ""
 
         def one(key):
             try:
@@ -437,7 +452,9 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 bitrate = int(query.get("bitrate", ["500000"])[0])
             except Exception:
                 bitrate = 500000
-            self._send(200, detect_devices(bitrate=bitrate, active_bridge=mgr.status()))
+            with mgr.lock:
+                active = mgr.status()
+            self._send(200, detect_devices(bitrate=bitrate, active_bridge=active))
         elif path == "/api/bridge/status":
             self._send(200, {"ok": True, "bridge": mgr.status()})
         else:

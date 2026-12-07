@@ -43,6 +43,7 @@ import asyncio
 import json
 import math
 import os
+import signal
 import sys
 import threading
 import time
@@ -195,11 +196,20 @@ class Session:
             try:
                 self.bus = can.Bus(**kwargs)
             except Exception as exc:
-                # 把驱动原文翻成原因：被占用 / 参数不支持 / 找不到通道 ……
-                kind, text = classify_open_error(str(exc))
-                if text:
-                    raise RuntimeError("%s。原始错误：%s" % (text, exc))
-                raise
+                if iface == "pcan":
+                    time.sleep(0.25)
+                    try:
+                        self.bus = can.Bus(**kwargs)
+                    except Exception as exc2:
+                        exc = exc2
+                    else:
+                        exc = None
+                if exc is not None:
+                    # 把驱动原文翻成原因：被占用 / 参数不支持 / 找不到通道 ……
+                    kind, text = classify_open_error(str(exc))
+                    if text:
+                        raise RuntimeError("%s。原始错误：%s" % (text, exc))
+                    raise exc
             self.thread = threading.Thread(target=self._bus_loop, daemon=True)
 
         self.stop_flag.clear()
@@ -283,9 +293,14 @@ class Session:
                                                "total": self.total, "dropped": self.dropped}))
 
 
+_ACTIVE_SESSIONS = set()
+_STOP_EVENT = None
+
+
 async def handler(ws, *args):
     loop = asyncio.get_running_loop()
     sess = Session(ws, loop)
+    _ACTIVE_SESSIONS.add(sess)
     await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
                               "python_can": can is not None}))
     pump_task = asyncio.create_task(sess.pump())
@@ -328,17 +343,41 @@ async def handler(ws, *args):
     except Exception:
         pass
     finally:
+        _ACTIVE_SESSIONS.discard(sess)
         pump_task.cancel()
         await sess.stop()
 
 
 async def main_async(args):
+    global _STOP_EVENT
+    loop = asyncio.get_running_loop()
+    _STOP_EVENT = asyncio.Event()
+
+    def _request_stop(*_a):
+        try:
+            loop.call_soon_threadsafe(_STOP_EVENT.set)
+        except Exception:
+            pass
+
+    for sig_name in ("SIGINT", "SIGTERM", "SIGBREAK"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _request_stop)
+            except Exception:
+                pass
+
     async with ws_serve(handler, args.host, args.port, max_queue=64):
         print(f"[bridge] listening on ws://{args.host}:{args.port}")
         print(f"[bridge] python-can: {'可用' if can else '未安装（只有 demo 接口可用）'}")
         if args.interface:
             print(f"[bridge] 默认接口: {args.interface} {args.channel or ''} {args.bitrate or ''}")
-        await asyncio.Future()
+        await _STOP_EVENT.wait()
+        for s in list(_ACTIVE_SESSIONS):
+            try:
+                await s.stop()
+            except Exception:
+                pass
 
 
 def main():
