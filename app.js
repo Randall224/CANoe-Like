@@ -732,7 +732,10 @@
     var hint = $('managerHint');
     hint.className = 'modal-hint'; hint.textContent = '正在检测硬件…';
     var bitrate = parseInt($('liveBitrate').value, 10) || 500000;
-    return api('/api/devices?bitrate=' + bitrate, {}, 15000).then(function (res) {
+    var waitStop = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
+    return waitStop.then(function () {
+      return api('/api/devices?bitrate=' + bitrate, {}, 15000);
+    }).then(function (res) {
       if (!res.ok || !res.data.ok) throw new Error(res.data.error || '检测失败');
       liveDevices = res.data.devices || [];
       var sel = $('liveIface'), keep = sel.value, connectedId = '';
@@ -835,7 +838,7 @@
     hint.className = 'modal-hint'; hint.textContent = '连接中…';
     var url = $('liveUrl').value.trim() || 'ws://127.0.0.1:8765';
 
-    var chain = Promise.resolve();
+    var chain = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
     if (mgrOk) {
       if (cfg.interface !== 'demo') {
         chain = chain.then(function () {
@@ -905,13 +908,19 @@
     clearInterval(state.live.timer);
     state.live.timer = setInterval(liveTick, 250);
   }
+  var liveStopPromise = null;
   function disconnectLive() {
-    if (mgrOk) api('/api/bridge/stop', { method: 'POST' }, 3000).catch(function () {});
     if (state.live.link) {
       state.live.link.stop();
       state.live.link.close();
     }
     stopLiveSession();
+    if (mgrOk) {
+      var p = api('/api/bridge/stop', { method: 'POST' }, 5000).catch(function () {});
+      liveStopPromise = p.then(function () { if (liveStopPromise === p) liveStopPromise = null; });
+      return liveStopPromise;
+    }
+    return Promise.resolve();
   }
   // 断开时把这段会话存成一份"实时会话"数据：Receive / Image 都还能看，
   // 按 ID 覆盖时保留断开那一刻各 ID 的值，切到逐帧能看到整段报文
