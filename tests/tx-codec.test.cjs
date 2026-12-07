@@ -79,7 +79,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, buildFrameIndex, frameForMsg, tick, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -326,4 +326,96 @@ test('sample at an exact frame timestamp; no look-ahead or zero-span playback lo
   api.tick(50);
   assert.equal(api.state.time,0);
   assert.equal(api.state.playing,false);
+});
+
+const muxSym = [
+  'FormatVersion=6.0', '{SENDRECEIVE}',
+  '["MuxUnit"]', 'ID=200h', 'Len=2', 'Mux="Speed branch" 0,2 0h',
+  'Var=Reading unsigned 2,6', 'Var=Temp signed 8,8',
+  '[MuxUnit]', 'Len=3', 'Mux="Torque branch" 0,2 1h',
+  'Var=Reading unsigned 16,8 /f:0.5', 'Var=Temp signed 8,8',
+].join('\n');
+
+test('SYM multiplex continuations with different lengths decode only their active branch; shared signals are unique', () => {
+  const db=P.parseDatabase(muxSym,'mux.sym');
+  assert.equal(db.issues.length,0);
+  assert.equal(db.messages.length,1);
+  const m=db.messages[0];
+  assert.equal(m.mux.branches.size,2);
+  assert.equal(db.signals.filter(s=>s.name==='Reading').length,2);
+  assert.equal(db.signals.filter(s=>s.name==='Temp').length,1);
+  const a=[0b00100100,0xff], b=[1,0xfe,32];
+  assert.equal(P.muxBranch(m,a).label,'Speed branch');
+  assert.equal(P.muxBranch(m,b).label,'Torque branch');
+  assert.equal(P.activeSignals(m,b,false).find(s=>s.name==='Reading').muxValue,'1');
+  assert.equal(P.activeSignals(m,[2,0xfe,32],false).length,0);
+  assert.equal(P.activeSignals(m,[1,0xfe],false).length,0);
+  const series=P.buildSeries([{id:0x200,time:0,data:a},{id:0x200,time:1,data:b},{id:0x200,time:2,data:[1,0x00]}],db.signals);
+  assert.equal(series.find(s=>s.sig.muxValue==='0').points[0].v,9);
+  assert.equal(series.find(s=>s.sig.muxValue==='0').points.length,1);
+  assert.equal(series.find(s=>s.sig.muxValue==='1').points[0].v,16);
+  assert.equal(series.find(s=>s.sig.name==='Temp').points.length,2);
+  assert.equal(series.find(s=>s.sig.name==='Temp').points[1].v,-2);
+});
+
+test('SYM Motorola selector and hexadecimal branch value are interpreted as raw bits', () => {
+  const db=P.parseDatabase('FormatVersion=6.0\n{RECEIVE}\n[A]\nID=300h\nLen=2\nMux=Five 0,3 5h -m\nVar=Raw unsigned 8,8','motorola.sym');
+  assert.equal(db.issues.length,0);
+  const m=db.messages[0];
+  assert.equal(P.muxBranch(m,[0xa0,0x52]).value,'5');
+  assert.deepEqual(Array.from(P.selectMuxPayload(m,'5',null)),[0xa0,0]);
+});
+
+test('SYM duplicate, overlapping, ambiguous and nested mux layouts remain blocked', () => {
+  const variants = [
+    muxSym.replace('Torque branch" 0,2 1h','Torque branch" 0,2 0h'),
+    muxSym.replace('Torque branch" 0,2 1h','Torque branch" 2,2 1h'),
+    muxSym.replace('Var=Reading unsigned 2,6','Var=Reading unsigned 0,8'),
+    muxSym.replace('Len=3','Len=3 -v'),
+    muxSym.replace('Var=Reading unsigned 2,6','Mux=Other 1,2 0h\nVar=Reading unsigned 2,6'),
+    muxSym.replace('Var=Reading unsigned 2,6','Sig=Missing 2'),
+  ];
+  for(const text of variants){
+    const db=P.parseDatabase(text,'unsafe.sym');
+    assert.equal(db.messages.length,1);
+    assert.ok(db.messages[0].blocked,text);
+    assert.equal(db.signals.length,0);
+  }
+});
+
+test('mux Tx requires a branch, never allows inactive-branch edits, and switches without affecting other rows', () => {
+  const {api}=appHarness(), commands=mockCycle(api);
+  const m=P.parseDatabase(muxSym,'mux.sym').messages[0];
+  api.state.msgById.set(m.id,m);
+  const a=row('0x200','24 FF','100'), b=row('0x234','AA','75');
+  api.state.tx.rows=[a,b];
+  assert.throws(()=>api.txFrame(a),/选择 SYM 复用分支/);
+  api.txChooseMux(a,'0');
+  assert.equal(a.enabled,false);
+  assert.equal(a.dataText,'00 FF'); // shared Temp is preserved; branch bits are reset
+  api.txCommitSignal(a,'@branch:0:Reading','9');
+  assert.equal(a.dataText,'24 FF');
+  assert.throws(()=>api.txCommitSignal(a,'@branch:1:Reading','3'),/找不到该信号/);
+  api.txSetRowEnabled(a,true);
+  api.txStartCycle();
+  api.txChooseMux(a,'1');
+  assert.equal(a.enabled,false);
+  assert.equal(a.dataText,'01 FF 00');
+  assert.equal(api.state.tx.cycle.has(b),true);
+  assert.deepEqual(commands.map(c=>c.cmd),['replace','remove']);
+  api.txCommitSignal(a,'@branch:1:Reading','5.5');
+  assert.equal(a.dataText,'01 FF 0B');
+  assert.throws(()=>api.txFrame({...a,dataText:'00 FF 0B'}),/选择器或长度/);
+  api.txSetRowEnabled(a,true);
+  assert.equal(commands.at(-1).cmd,'upsert');
+  assert.deepEqual(Array.from(commands.at(-1).payload.row.frame.data),[1,255,11]);
+});
+
+test('explicitly defined FD SYM never silently transmits as classic CAN', () => {
+  const db=P.parseDatabase('FormatVersion=6.0\n{SEND}\n[FDMsg]\nID=201h\nType=FDStandard\nLen=8\nVar=Data unsigned 0,8','fd.sym');
+  assert.equal(db.messages[0].fd,true);
+  const {api}=appHarness();api.state.msgById.set(0x201,db.messages[0]);
+  assert.throws(()=>api.txFrame(row('0x201','00 00 00 00 00 00 00 00')),/CAN FD/);
+  assert.equal(P.activeSignals(db.messages[0],Array(8).fill(0),false).length,0);
+  assert.equal(P.activeSignals(db.messages[0],Array(8).fill(0),true).length,1);
 });

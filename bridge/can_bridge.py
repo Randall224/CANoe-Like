@@ -85,7 +85,7 @@ try:
 except ImportError:
     from periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
 
-BRIDGE_VERSION = "1.2"
+BRIDGE_VERSION = "1.3"
 SEND_BATCH = 300          # 一次最多合并多少帧
 SEND_INTERVAL = 0.02      # 合并窗口（秒）
 MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
@@ -142,15 +142,18 @@ class Session:
             if getattr(msg, "is_error_frame", False):
                 continue
             self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
-                       list(msg.data), msg.channel, bool(msg.is_rx))
+                       list(msg.data), msg.channel, bool(msg.is_rx),
+                       bool(msg.is_fd), bool(msg.bitrate_switch))
 
-    def _emit(self, can_id, ext, dlc, data, ch, is_rx):
+    def _emit(self, can_id, ext, dlc, data, ch, is_rx, fd=False, brs=False):
         self.total += 1
         self._push({
             "type": "frame",
             "t": round(time.monotonic() - self.t0, 6),
             "id": int(can_id),
             "ext": bool(ext),
+            "fd": bool(fd),
+            "brs": bool(brs),
             "dlc": int(dlc),
             "data": [int(b) for b in data],
             "ch": ch if isinstance(ch, int) else 0,
@@ -184,6 +187,8 @@ class Session:
     # ---------- 会话控制 ----------
     async def start(self, cfg):
         await self.stop()
+        if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
+            raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
         self.cfg = dict(cfg)
         iface = str(cfg.get("interface") or "demo").lower()
         channel = cfg.get("channel") or None
@@ -315,7 +320,8 @@ async def handler(ws, *args):
     sess = Session(ws, loop)
     _ACTIVE_SESSIONS.add(sess)
     await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
-                              "python_can": can is not None, "capabilities": [CAPABILITY]}))
+                              "python_can": can is not None, "capabilities": [CAPABILITY, "can_frame_flags_v1"],
+                              "tx_frame_formats": ["classic"]}))
     pump_task = asyncio.create_task(sess.pump())
     cycle_task = asyncio.create_task(sess.cycle.run())
     try:

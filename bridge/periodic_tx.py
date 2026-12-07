@@ -11,6 +11,10 @@ COMMANDS = {"tx_cycle_replace", "tx_cycle_upsert", "tx_cycle_remove", "tx_cycle_
 def checked_frame(payload):
     if not isinstance(payload, dict):
         raise ValueError("无效的 CAN 报文")
+    # Reserve frame-format flags without advertising or silently emulating FD.
+    fd, brs = payload.get("fd", False), payload.get("brs", False)
+    if type(fd) is not bool or type(brs) is not bool or fd or brs:
+        raise ValueError("当前只支持经典 CAN 发送，不能发送 CAN FD / BRS")
     can_id, ext, data = payload.get("id"), payload.get("ext"), payload.get("data")
     if type(ext) is not bool or type(can_id) is not int or not 0 <= can_id <= (0x1FFFFFFF if ext else 0x7FF):
         raise ValueError("CAN ID 或帧类型无效")

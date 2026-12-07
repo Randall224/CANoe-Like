@@ -68,7 +68,7 @@
       dir: dir || '',
       dlc: dlc,
       data: data,
-      bus: bus || 'CAN'
+      bus: bus || 'CAN', fd: bus === 'CAN FD', brs: false
     };
   }
 
@@ -391,6 +391,117 @@
     return sig;
   }
 
+  function parseSymMux(line) {
+    var m = /^Mux\s*=\s*(?:"([^"]+)"|(\S+))\s+(\d+)\s*[,\.]\s*(\d+)\s+(0x[0-9a-f]+|[0-9a-f]+h|\d+)(?:\s+(.*))?$/i.exec(line);
+    if (!m || (m[6] && !/^(?:-[mihbt]\s*)+$/i.test(m[6]))) return null;
+    var start = Number(m[3]), length = Number(m[4]), value = parseSymId(m[5]);
+    if (!Number.isSafeInteger(start) || start > 511 || !Number.isInteger(length) || length < 1 || length > 32 ||
+        !Number.isInteger(value) || value < 0 || value >= Math.pow(2, length)) return null;
+    var big = /(?:^|\s)-m(?:\s|$)/i.test(m[6] || '');
+    return {
+      label: m[1] || m[2], value: String(value), startBit: big ? (start ^ 7) : start,
+      length: length, byteOrder: big ? 'big' : 'little'
+    };
+  }
+  function validSymSignal(s, len) {
+    return !s.unsupported && signalBits(s, len) && Number.isFinite(s.factor) && s.factor !== 0 &&
+      !(s.float === 1 && s.length !== 32) && !(s.float === 2 && s.length !== 64);
+  }
+  function signalSignature(s) {
+    return JSON.stringify([s.name, s.startBit, s.length, s.byteOrder, s.signed,
+      s.float || 0, s.factor, s.offset, s.min, s.max, s.unit, s.enum]);
+  }
+  function buildSymMux(group) {
+    var first = group[0], mux = first.symMux;
+    var selector = { startBit: mux.startBit, length: mux.length, byteOrder: mux.byteOrder,
+      signed: false, factor: 1, offset: 0 };
+    var lengths = new Map(), branches = new Map(), labels = Object.create(null);
+    group.forEach(function (row) {
+      var spec = row.symMux;
+      if (!spec || row.blocked || row.name !== first.name || row.section !== first.section ||
+          !!row.fd !== !!first.fd || spec.startBit !== mux.startBit || spec.length !== mux.length ||
+          spec.byteOrder !== mux.byteOrder || lengths.has(spec.value) ||
+          !Number.isInteger(row.dlc) || row.dlc < 1 || row.dlc > (row.fd ? 64 : 8)) {
+        throw new Error('SYM 复用分支重复或选择器布局不一致');
+      }
+      var occupied = signalBits(selector, row.dlc);
+      if (!occupied) throw new Error('SYM 复用选择器超出 Data 范围');
+      var bits = new Set(occupied), names = new Set();
+      row.signals.forEach(function (sig) {
+        if (!validSymSignal(sig, row.dlc) || names.has(sig.name)) throw new Error('SYM 分支含无效或重复信号');
+        names.add(sig.name);
+        signalBits(sig, row.dlc).forEach(function (bit) {
+          if (bits.has(bit)) throw new Error('SYM 分支信号和选择器或其他信号的位重叠');
+          bits.add(bit);
+        });
+      });
+      lengths.set(spec.value, row.dlc);
+      labels[spec.value] = spec.label;
+      branches.set(spec.value, { value: spec.value, label: spec.label, dlc: row.dlc, originals: row.signals });
+    });
+    var shapes = { selector: selector, lengths: lengths, fd: !!first.fd };
+    var common = new Map();
+    if (group.length > 1) first.signals.forEach(function (sig) {
+      var key = signalSignature(sig);
+      if (group.every(function (row) { return row.signals.some(function (candidate) { return signalSignature(candidate) === key; }); })) {
+        common.set(key, Object.assign({}, sig, { muxShape: shapes }));
+      }
+    });
+    var all = Array.from(common.values());
+    var muxSignal = Object.assign({}, selector, { name: 'Mux', key: '@mux', label: 'Mux 选择器',
+      muxShape: shapes, muxSelector: true, enum: labels, unit: '' });
+    all.unshift(muxSignal);
+    branches.forEach(function (branch) {
+      branch.signals = branch.originals.map(function (sig) {
+        var shared = common.get(signalSignature(sig));
+        if (shared) return shared;
+        var tagged = Object.assign({}, sig, { key: '@branch:' + branch.value + ':' + sig.name,
+          label: sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']',
+          muxShape: shapes, muxValue: branch.value });
+        all.push(tagged);
+        return tagged;
+      });
+      delete branch.originals;
+    });
+    return { signals: all, mux: { selector: selector, lengths: lengths, branches: branches,
+      displaySelector: muxSignal, common: Array.from(common.values()), fd: !!first.fd } };
+  }
+  function muxValue(mux, data) {
+    var value = decodeRawSignal(mux.selector, data);
+    return value === null ? null : String(value);
+  }
+  function muxBranch(msg, data) {
+    if (!msg || !msg.mux || !data) return null;
+    var branch = msg.mux.branches.get(muxValue(msg.mux, data));
+    return branch && branch.dlc === data.length ? branch : null;
+  }
+  function selectMuxPayload(msg, key, oldData) {
+    var branch = msg && msg.mux && msg.mux.branches.get(String(key));
+    if (!branch || msg.fd || branch.dlc > 8) throw new Error('未知分支或 CAN FD 发送尚未开放');
+    var data = new Array(branch.dlc).fill(0);
+    if (muxBranch(msg, oldData)) {
+      msg.mux.common.forEach(function (sig) {
+        signalBits(sig, data.length).forEach(function (bit) {
+          data[bit >> 3] |= oldData[bit >> 3] & (1 << (bit & 7));
+        });
+      });
+    }
+    encodeSignal(msg.mux.selector, branch.value, data);
+    return data;
+  }
+  function signalActive(sig, data, fd) {
+    if (!data || (sig.messageFd != null && sig.messageFd !== !!fd)) return false;
+    if (!sig.muxShape) return sig.messageDlc == null || sig.messageDlc === data.length;
+    var key = muxValue(sig.muxShape, data);
+    return sig.muxShape.lengths.get(key) === data.length && (sig.muxValue == null || sig.muxValue === key);
+  }
+  function activeSignals(msg, data, fd) {
+    if (!msg || msg.blocked || (msg.fd != null && msg.fd !== !!fd)) return [];
+    if (!msg.mux) return msg.signals;
+    var branch = muxBranch(msg, data);
+    return branch ? [msg.mux.displaySelector].concat(branch.signals) : [];
+  }
+
   function parseSym(text) {
     var messages = [], current = null, section = '';
     var enums = new Map(), sharedSignals = new Map(), enumBuf = '';
@@ -439,7 +550,7 @@
       var blkMatch = line.match(/^\[([^\]]+)\]$/);
       if (blkMatch) {
         current = {
-          id: null, name: blkMatch[1].trim(), dlc: 8,
+          id: null, name: blkMatch[1].trim().replace(/^"|"$/g, ''), dlc: 8, section: section,
           transmitter: '', comment: comment || '', signals: []
         };
         messages.push(current);
@@ -452,7 +563,7 @@
         var legId = parseSymId(legMsg[2]);
         if (legId !== null) {
           current = {
-            id: legId, name: legMsg[1], dlc: parseInt(legMsg[3], 10),
+            id: legId, name: legMsg[1], dlc: parseInt(legMsg[3], 10), section: section, explicitLen: true,
             transmitter: '', comment: comment || '', signals: []
           };
           messages.push(current);
@@ -471,6 +582,7 @@
             byteOrder: gOpts.byteOrder,
             signed: gType === 'signed',
             float: gType === 'float' ? 1 : (gType === 'double' ? 2 : 0),
+            unsupported: gType === 'raw' || gType === 'string',
             factor: gOpts.factor,
             offset: gOpts.offset,
             min: gOpts.min,
@@ -488,20 +600,36 @@
       var idMatch = line.match(/^ID\s*=\s*(\S+)/i);
       if (idMatch) {
         var parsedId = parseSymId(idMatch[1]);
-        if (parsedId !== null) current.id = parsedId;
+        if (parsedId !== null) {
+          current.id = parsedId;
+          if (/^[0-9a-f]{8}h$/i.test(idMatch[1])) current.idExtended = true;
+        }
+        if (/^[^\s]+-[^\s]+$/.test(idMatch[1]) || /^ID\s*=\s*\S+\s+-\s*\S+/i.test(line)) current.idRange = true;
         if (comment && !current.comment) current.comment = comment;
         continue;
       }
 
+      if (/^Mux\s*=/i.test(line)) {
+        if (current.hasMux || !(current.symMux = parseSymMux(line))) current.blocked = 'SYM 复用定义超出单选择器支持范围';
+        current.hasMux = true;
+        continue;
+      }
+      var type = /^Type\s*=\s*(Standard|Extended|FDStandard|FDExtended)\b/i.exec(line);
+      if (type) {
+        current.fd = /^fd/i.test(type[1]);
+        current.extended = /Extended$/i.test(type[1]);
+        continue;
+      }
       var dlcMatch = line.match(/^(?:DLC|Len)\s*=\s*(\d+)/i);
-      if (/^Type\s*=\s*Extended\b/i.test(line)) { current.extended = true; continue; }
       if (dlcMatch) {
-        current.dlc = parseInt(dlcMatch[1], 10);
+        current.dlc = Number(dlcMatch[1]);
+        current.explicitLen = true;
+        current.dynamicLen = /(?:^|\s)-v(?:\s|$)/i.test(line);
         continue;
       }
 
       // PCAN Var=<name> [type] <startBit>[,<length>] [-m|-i] [/u:...] [/f:...] [/o:...] [/min:...] [/max:...] [/e:...]
-      var vm = line.match(/^Var\s*=\s*(?:"([^"]+)"|(\S+))\s+(?:(unsigned|signed|bit|float|double|raw|string)\s+)?(\d+)(?:\s*,\s*(\d+))?(?:\s+(.*))?$/i);
+      var vm = line.match(/^Var\s*=\s*(?:"([^"]+)"|(\S+))\s+(?:(unsigned|signed|bit|float|double|raw|string)\s+)?(\d+)(?:\s*[,\.]\s*(\d+))?(?:\s+(.*))?$/i);
       if (vm) {
         var vName = vm[1] || vm[2];
         var vType = (vm[3] || 'unsigned').toLowerCase();
@@ -514,6 +642,7 @@
           name: vName, startBit: startBit, length: vLen,
           byteOrder: opts.byteOrder, signed: vType === 'signed',
           float: vType === 'float' ? 1 : (vType === 'double' ? 2 : 0),
+          unsupported: vType === 'raw' || vType === 'string',
           factor: opts.factor, offset: opts.offset,
           min: opts.min, max: opts.max, unit: opts.unit,
           messageId: current.id, messageName: current.name,
@@ -532,15 +661,17 @@
           var sStart = tmpl.byteOrder === 'big' ? (sRawStart ^ 7) : sRawStart;
           current.signals.push(finalizeSymBounds({
             name: tmpl.name, startBit: sStart, length: tmpl.length,
-            byteOrder: tmpl.byteOrder, signed: tmpl.signed, float: tmpl.float,
+            byteOrder: tmpl.byteOrder, signed: tmpl.signed, float: tmpl.float, unsupported: tmpl.unsupported,
             factor: tmpl.factor, offset: tmpl.offset,
             min: tmpl.min, max: tmpl.max, unit: tmpl.unit,
             messageId: current.id, messageName: current.name,
             comment: comment || tmpl.comment || '', enum: tmpl.enum
           }));
-        }
+        } else current.unresolved = true;
         continue;
       }
+
+      if (/^(?:Sig|Var)\s*=/i.test(line)) { current.unresolved = true; continue; }
 
       // Legacy simple signal syntax: SigName = startBit, length
       var legSig = line.match(/^([A-Za-z_]\w*)\s*=\s*(\d+)\s*[|,\s]\s*(\d+)/);
@@ -557,25 +688,53 @@
       }
     }
 
-    var validMsgs = [], signals = [], issues = [], seen = new Map();
+    var validMsgs = [], signals = [], issues = [], seen = new Map(), anchors = new Map();
     messages.forEach(function (msg) {
+      var identity = msg.section + '\0' + msg.name;
+      if (msg.id === null) {
+        var previous = anchors.get(identity);
+        if (!previous || (!previous.hasMux && !msg.hasMux)) {
+          if (msg.hasMux) issues.push(msg.name + '：找不到复用报文的 ID');
+          return;
+        }
+        msg.id = previous.rawId;
+        if (msg.fd == null) msg.fd = previous.fd;
+        if (msg.extended == null) msg.extended = previous.extended || previous.idExtended;
+        if (!msg.explicitLen) msg.dlc = previous.dlc;
+        msg.idRange = previous.idRange;
+      } else if (Number.isInteger(msg.id)) {
+        msg.rawId = msg.id;
+        anchors.set(identity, msg);
+      }
       if (!Number.isInteger(msg.id) || msg.id < 0 || msg.id > MAX_ID) return;
-      msg.id = messageKey(msg.id, msg.extended || msg.id > 0x7FF);
-      if (seen.has(msg.id)) { msg.blocked = 'SYM 报文定义重复'; seen.get(msg.id).blocked = msg.blocked; }
-      seen.set(msg.id, msg);
+      msg.id = messageKey(msg.id, msg.extended || msg.idExtended || msg.id > 0x7FF);
+      msg.fd = !!msg.fd;
+      if (msg.hasMux && (msg.idRange || msg.dynamicLen || msg.unresolved)) {
+        msg.blocked = 'SYM 复用报文含 ID 范围、动态长度或未识别信号';
+      }
+      if (!seen.has(msg.id)) seen.set(msg.id, []);
+      seen.get(msg.id).push(msg);
     });
-    messages.forEach(function (msg) {
-      if (seen.get(msg.id) !== msg && !msg.blocked) return;
-      if (!msg.blocked && msg.signals.some(function (v) {
-        return !signalBits(v, msg.dlc) || !Number.isFinite(v.factor) || v.factor === 0 ||
-          (v.float === 1 && v.length !== 32) || (v.float === 2 && v.length !== 64);
-      })) msg.blocked = 'SYM 信号位置、长度或缩放无法安全解析';
-      if (msg.blocked) { issues.push(msg.name + '：' + msg.blocked); msg.signals = []; }
-      msg.signals.forEach(function (s) {
-        s.messageId = msg.id;
-        s.messageDlc = msg.dlc;
-        s.messageName = msg.name;
-        signals.push(s);
+    seen.forEach(function (group) {
+      var msg = group[0];
+      if (group.some(function (v) { return v.hasMux; })) {
+        try {
+          if (!msg.symMux) throw new Error('SYM 复用报文缺少有效选择器');
+          var built = buildSymMux(group);
+          msg.signals = built.signals;
+          msg.mux = built.mux;
+        } catch (e) { msg.blocked = msg.blocked || e.message; }
+      } else if (group.length !== 1) msg.blocked = 'SYM 报文定义重复';
+      if (!msg.blocked && !msg.mux && msg.signals.some(function (v) { return !validSymSignal(v, msg.dlc); })) {
+        msg.blocked = 'SYM 信号位置、长度或缩放无法安全解析';
+      }
+      if (msg.blocked) { issues.push(msg.name + '：' + msg.blocked); msg.signals = []; delete msg.mux; }
+      msg.signals.forEach(function (sig) {
+        sig.messageId = msg.id;
+        sig.messageName = msg.name;
+        sig.messageFd = !!msg.fd;
+        if (!msg.mux) sig.messageDlc = msg.dlc;
+        signals.push(sig);
       });
       validMsgs.push(msg);
     });
@@ -732,7 +891,7 @@
   function buildSeries(frames, signals) {
     if (!signals.length) return [];
     var series = signals.map(function (sig) {
-      return { sig: sig, points: [], name: sig.name };
+      return { sig: sig, points: [], name: sig.label || sig.name };
     });
     var seriesByMsg = new Map();
     series.forEach(function (sr, idx) {
@@ -743,7 +902,7 @@
       var list = seriesByMsg.get(frameKey(f));
       if (!list) return;
       list.forEach(function (sr) {
-        if (!f.data || (sr.sig.messageDlc != null && sr.sig.messageDlc !== f.data.length)) return;
+        if (!signalActive(sr.sig, f.data, f.fd || f.bus === 'CAN FD')) return;
         var v = decodeSignal(sr.sig, f.data);
         if (isFinite(v)) sr.points.push({ t: f.time, v: v });
       });
@@ -755,6 +914,10 @@
     detectFormat: detectFormat,
     messageKey: messageKey,
     frameKey: frameKey,
+    signalActive: signalActive,
+    activeSignals: activeSignals,
+    muxBranch: muxBranch,
+    selectMuxPayload: selectMuxPayload,
     idText: idText,
     enumText: enumText,
     parseTrace: parseTrace,

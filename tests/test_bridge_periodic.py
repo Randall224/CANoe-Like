@@ -20,7 +20,8 @@ class PeriodicConfigTests(unittest.TestCase):
         self.assertTrue(checked_frame(row(1, ext=True)["frame"])["ext"])
         for frame in (row(1, 0x800)["frame"], row(1,data=[256])["frame"], row(1,data=[True])["frame"],
                       {"id": 0, "data": [1]}, {"id": True, "ext": True, "data":[]},
-                      row(1, data=[0]*9)["frame"]):
+                      row(1, data=[0]*9)["frame"], dict(row(1)["frame"], fd=True),
+                      dict(row(1)["frame"], brs=True), dict(row(1)["frame"], fd="false")):
             with self.assertRaises(ValueError):
                 checked_frame(frame)
 

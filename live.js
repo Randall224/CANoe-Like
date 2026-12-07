@@ -74,7 +74,8 @@
     try {
       this.ws.send(JSON.stringify({
         cmd: 'tx', id: frame.id, ext: !!frame.ext,
-        data: frame.data || [], channel: frame.channel || 0
+        data: frame.data || [], channel: frame.channel || 0,
+        fd: frame.fd === true, brs: frame.brs === true
       }));
       return true;
     } catch (err) {

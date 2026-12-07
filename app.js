@@ -31,6 +31,8 @@
   var liveDevices = null;    // /api/devices 的硬件列表
   var hwResolve = null;      // “未检测到硬件”询问框的回调
 
+  function signalToken(sig) { return sig.key || sig.name; }
+  function signalLabel(sig) { return sig.label || sig.name; }
   function sigKey(msgId, name) { return msgId + '|' + name; }
   function toast(msg, isErr) {
     var el = $('toast'); el.textContent = msg; el.className = 'toast' + (isErr ? ' err' : '');
@@ -164,29 +166,29 @@
     if (!msgs.length) { body.innerHTML = '<div class="frame-empty">没有匹配的报文或信号</div>'; return; }
     var html = [], ctx = null, maxNameW = 0;
     msgs.forEach(function (m, i) {
-      var matched = state.signalMatches.get(m.id);
+      var matched = state.signalMatches.get(m.id), lengthLabel = m.mux ? '按分支' : m.dlc;
       var expanded = state.expandedMsgs.has(m.id) || !!matched;
       var cls = 'frame-row' + (i === state.selectedIndex ? ' viewed' : '');
-      var msgTip = hexId(m.id) + ' · ' + m.name + ' · DLC ' + m.dlc + (m.blocked ? ' · ' + m.blocked : '') +
+      var msgTip = hexId(m.id) + ' · ' + m.name + ' · DLC ' + lengthLabel + (m.blocked ? ' · ' + m.blocked : '') +
         (m.signals ? ' · ' + m.signals.length + ' 个信号' : '') + (m.comment ? '\n' + m.comment : '');
       html.push('<div class="' + cls + '" data-i="' + i + '" style="height:20px" data-tip="' + escapeHtml(msgTip) + '">' +
         '<button class="expand-btn" data-expmsg="' + m.id + '" title="展开 / 折叠该报文的信号">' + (expanded ? '▾' : '▸') + '</button>' +
         '<span class="idc">' + hexId(m.id) + '</span>' +
         '<span class="nm">' + highlight(m.name, q) + (m.blocked ? ' ⚠' : '') + '</span>' +
-        '<span>' + m.dlc + '</span>' +
+        '<span>' + lengthLabel + '</span>' +
         '<span class="sigcount">' + (m.signals ? m.signals.length : 0) + '</span></div>');
       if (expanded && m.signals) {
-        var shown = matched ? m.signals.filter(function (s) { return matched.indexOf(s.name) >= 0; }) : m.signals;
+        var shown = matched ? m.signals.filter(function (s) { return matched.indexOf(signalToken(s)) >= 0; }) : m.signals;
         shown.forEach(function (sig) {
-          var key = sigKey(m.id, sig.name), on = state.selectedSigs.has(key);
+          var key = sigKey(m.id, signalToken(sig)), on = state.selectedSigs.has(key);
           if (!ctx) {
             ctx = document.createElement('canvas').getContext('2d');
             ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
           }
-          var nw = ctx.measureText(sig.name).width;
+          var nw = ctx.measureText(signalLabel(sig)).width;
           if (nw > maxNameW) maxNameW = nw;
           // 行内 = 信号名 + 注释；字长/起始位等只在悬停提示里
-          var label = sig.name;
+          var label = signalLabel(sig);
           var tip = sig.name + '（' + sig.length + ' bit）\n' +
             '起始位 ' + sig.startBit + ' · ' +
             (sig.byteOrder === 'little' ? 'Intel' : 'Motorola') + (sig.signed ? ' 有符号' : ' 无符号') + ' · ' +
@@ -264,7 +266,7 @@
     if (state.selectedSigs.has(key)) state.selectedSigs.delete(key);
     else {
       var parts = key.split('|'), id = parseInt(parts[0], 10), name = parts.slice(1).join('|');
-      var msg = state.msgById.get(id), sig = msg && msg.signals.find(function (s) { return s.name === name; });
+      var msg = state.msgById.get(id), sig = msg && msg.signals.find(function (s) { return signalToken(s) === name; });
       if (sig) state.selectedSigs.set(key, { key: key, sig: sig, msg: msg, visible: true });
     }
     if (state.live.on) rebuildSeries();
@@ -278,7 +280,7 @@
     return state.time;
   }
   function frameValue(sig, f) {
-    if (!f || !f.data || (sig.messageDlc != null && f.data.length !== sig.messageDlc)) return NaN;
+    if (!f || !Parsers.signalActive(sig, f.data, f.fd || f.bus === 'CAN FD')) return NaN;
     return Parsers.decodeSignal(sig, f.data);
   }
   function renderSelected() {
@@ -297,7 +299,7 @@
       var stats = seriesStats(item);
       var color = PALETTE[idx++ % PALETTE.length];
       html.push('<div class="sel-sig-card' + (item.visible ? '' : ' off') + '" data-key="' + escapeHtml(item.key) + '">' +
-        '<div class="sel-sig-top"><span class="nm"><i style="background:' + color + '"></i>' + escapeHtml(item.sig.name) + '</span>' +
+        '<div class="sel-sig-top"><span class="nm"><i style="background:' + color + '"></i>' + escapeHtml(signalLabel(item.sig)) + '</span>' +
         '<button class="eye-btn" data-eye="' + escapeHtml(item.key) + '">' + (item.visible ? '显示' : '隐藏') + '</button></div>' +
         '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + escapeHtml(item.msg.name) + '</div>' +
         '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(f ? Parsers.formatValue(item.sig, v) : '--') + '</b></span>' +
@@ -307,7 +309,7 @@
     updateFoot();
   }
   function seriesStats(item) {
-    var sr = state.allSeries.find(function (s) { return s.sig.messageId === item.msg.id && s.name === item.sig.name; });
+    var sr = state.allSeries.find(function (s) { return s.sig === item.sig; });
     if (!sr || !sr.points.length) return { min: '--', max: '--' };
     var min = Infinity, max = -Infinity;
     sr.points.forEach(function (p) { if (p.v < min) min = p.v; if (p.v > max) max = p.v; });
@@ -341,7 +343,7 @@
   }
   function updatePlot(keepView) {
     state.activeSeries = state.allSeries.filter(function (sr) {
-      var item = state.selectedSigs.get(sigKey(sr.sig.messageId, sr.name));
+      var item = state.selectedSigs.get(sigKey(sr.sig.messageId, signalToken(sr.sig)));
       return !!item && item.visible;
     }).map(function (sr) { return { name: sr.name, sig: sr.sig, points: sr.points }; });
     view.hasData = state.frames.length > 0;
@@ -395,6 +397,7 @@
       txCancelCycle();
       state.tx.rows.forEach(function (row) { row.enabled = false; });
     }
+    state.tx.rows.forEach(function (row) { row.muxSelection = null; });
     var cur = state.dbs[state.dbIndex] || null;
     state.db = cur ? cur.db : null;
     state.selectedSigs.clear(); state.expandedMsgs.clear();
@@ -597,7 +600,7 @@
       state.filteredMsgs = all.filter(function (m) {
         var sigHits = [];
         (m.signals || []).forEach(function (s) {
-          if (s.name.toLowerCase().indexOf(q) >= 0) sigHits.push(s.name);
+          if (signalLabel(s).toLowerCase().indexOf(q) >= 0) sigHits.push(signalToken(s));
         });
         if (sigHits.length) state.signalMatches.set(m.id, sigHits);
         return (wantId != null && m.id % 0x80000000 === wantId) ||
@@ -1019,7 +1022,7 @@
       var f = items[i];
       var fr = {
         time: f.t, channel: (f.ch || 0) + 1, id: f.id, extended: !!f.ext,
-        dir: f.dir || 'Rx', dlc: f.dlc, bus: 'CAN', data: f.data
+        dir: f.dir || 'Rx', dlc: f.dlc, bus: f.fd ? 'CAN FD' : 'CAN', fd: !!f.fd, brs: !!f.brs, data: f.data
       };
       arr.push(fr);
       ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
@@ -1870,15 +1873,24 @@
     }).join('') +
       '<div class="sig-split" data-sig-split="rx" title="拖动调整信号名列宽（双击恢复自适应）"></div>';
   }
+  function rxFrameName(msg, f) {
+    if (!msg) return f.fd ? 'CAN FD' : '';
+    if (msg.blocked) return msg.name + ' ⚠';
+    if (msg.fd != null && msg.fd !== !!(f.fd || f.bus === 'CAN FD')) return msg.name + ' · 帧格式不匹配';
+    if (!msg.mux) return msg.name;
+    var b = Parsers.muxBranch(msg, f.data);
+    if ((msg.fd || false) !== !!(f.fd || f.bus === 'CAN FD')) b = null;
+    return msg.name + (b ? ' · ' + b.label + ' [Mux ' + b.value + ']' : ' · 复用值或长度未知');
+  }
   function rxRowHtml(f) {
-    var msg = state.msgById.get(Parsers.frameKey(f)), sigs = msg ? msg.signals : [];
+    var msg = state.msgById.get(Parsers.frameKey(f)), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
     var html = '<div class="rx-row" data-rid="' + rid + '">' +
       '<div class="rx-main"><span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
       (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-time">' + f.time.toFixed(3) + '</span>' +
       '<span class="rx-id">' + hexId(Parsers.frameKey(f)) + '</span>' +
-      '<span class="rx-name">' + escapeHtml(msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '') + '</span>' +
+      '<span class="rx-name">' + escapeHtml(rxFrameName(msg, f)) + '</span>' +
       '<span class="rx-data">' + txBytesText(f.data || []) + '</span></div>';
     if (open) html += '<div class="rx-sigs">' + rxSigsHtml(f, sigs) + '</div>';
     return html + '</div>';
@@ -1973,7 +1985,7 @@
     var empty = list.querySelector('.rx-empty');
     if (empty) empty.remove();
     rxOrder.forEach(function (id) {
-      var f = rxLatest.get(id), msg = state.msgById.get(id), sigs = msg ? msg.signals : [];
+      var f = rxLatest.get(id), msg = state.msgById.get(id), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
       var row = list.querySelector('.rx-row[data-rx-id="' + id + '"]');
       if (!row) {
         row = document.createElement('div');
@@ -1988,20 +2000,23 @@
       parts[0].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
       parts[0].textContent = sigs.length ? (open ? '−' : '+') : '';
       parts[1].textContent = f.time.toFixed(3);
-      parts[3].textContent = msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '';
+      parts[3].textContent = rxFrameName(msg, f);
       parts[4].textContent = txBytesText(f.data || []);
       var panel = row.querySelector('.rx-sigs');
-      if (open && !panel) {
-        panel = document.createElement('div');
-        panel.className = 'rx-sigs';
-        panel.innerHTML = sigs.map(function (sig) {
-          return '<div class="rx-sig"><span class="rx-sig-name">' + escapeHtml(sig.name) +
-            '</span><span class="rx-sig-val"></span></div>';
-        }).join('') +
-          '<div class="sig-split" data-sig-split="rx" title="拖动调整信号名列宽（双击恢复自适应）"></div>';
-        row.appendChild(panel);
-      } else if (!open && panel) {
+      if (open) {
+        if (!panel) {
+          panel = document.createElement('div');
+          panel.className = 'rx-sigs';
+          row.appendChild(panel);
+        }
+        var layout = JSON.stringify(sigs.map(signalToken));
+        if (layout !== panel.dataset.layout) {
+          panel.dataset.layout = layout;
+          panel.innerHTML = rxSigsHtml(f, sigs);
+        }
+      } else if (panel) {
         panel.remove();
+        panel = null;
       }
       if (panel) {
         var vals = panel.querySelectorAll('.rx-sig-val');
@@ -2038,17 +2053,37 @@
     if (!data) throw new Error('Data 无效，请填写最多 8 个十六进制字节');
     var msg = state.msgById.get(id);
     if (msg && msg.blocked) throw new Error(msg.blocked + '，不能发送此报文');
+    if (msg && msg.fd) throw new Error('这是 CAN FD 报文；当前只发送经典 CAN');
     // When the database only has a low-ID extended definition, refuse to guess standard.
     if (!msg && id <= 0x7FF && state.msgById.has(Parsers.messageKey(id, true))) {
       throw new Error('DBC 中是扩展帧，请在 ID 后加 x，例如 0x123x');
     }
-    if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
+    if (msg && msg.mux) {
+      if (row.muxSelection == null) throw new Error('请先展开报文并选择 SYM 复用分支');
+      var branch = Parsers.muxBranch(msg, data);
+      if (!branch || branch.value !== row.muxSelection) throw new Error('Data 的复用选择器或长度与所选分支不一致');
+    } else if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
       throw new Error('Data 长度与 DBC 定义的 DLC（' + msg.dlc + '）不一致');
     }
-    return { id: id % 0x80000000, ext: id >= 0x80000000, data: data, channel: 0 };
+    return { id: id % 0x80000000, ext: id >= 0x80000000, data: data, channel: 0, fd: false, brs: false };
+  }
+  function txMuxBranch(row, msg) {
+    var branch = Parsers.muxBranch(msg, txParseData(row.dataText));
+    return branch && branch.value === row.muxSelection ? branch : null;
+  }
+  function txChooseMux(row, key) {
+    var msg = state.msgById.get(txParseId(row.idText));
+    if (!msg || !msg.mux || !msg.mux.branches.has(key) || msg.fd) throw new Error('无效的 SYM 复用分支');
+    if (row.muxSelection === key && txMuxBranch(row, msg)) return;
+    var data = Parsers.selectMuxPayload(msg, key, txParseData(row.dataText));
+    txSetRowEnabled(row, false); // Changing the layout must not auto-send a partially configured branch.
+    row.muxSelection = key;
+    row.dataText = txBytesText(data);
   }
   function txPayloadForSignal(row, msg) {
     var data = txParseData(row.dataText);
+    if (msg.fd) return null;
+    if (msg.mux) return txMuxBranch(row, msg) ? data : null;
     if (!data || !Number.isInteger(msg.dlc) || msg.dlc < data.length || msg.dlc > 8) return null;
     while (data.length < msg.dlc) data.push(0);
     return data;
@@ -2056,13 +2091,15 @@
   // Commit a complete payload at once. Keep the existing cycle deadline.
   function txCommitSignal(row, name, value) {
     var msg = state.msgById.get(txParseId(row.idText));
-    var sig = msg && msg.signals.find(function (s) { return s.name === name; });
-    if (!sig) throw new Error('DBC 中找不到该信号');
+    var branch = msg && msg.mux ? txMuxBranch(row, msg) : null;
+    var options = msg && msg.mux ? (branch ? branch.signals : []) : (msg ? msg.signals : []);
+    var sig = options.find(function (s) { return signalToken(s) === name; });
+    if (!sig) throw new Error('当前报文或所选复用分支中找不到该信号');
     var data = txPayloadForSignal(row, msg);
     if (!data) throw new Error('请先修正 Data 或检查 DBC 的 DLC');
     Parsers.encodeSignal(sig, value, data, !!sig.enum);
     var dataText = txBytesText(data);
-    var next = txFrame({ idText: row.idText, dataText: dataText });
+    var next = txFrame(Object.assign({}, row, { dataText: dataText }));
     var running = state.tx.cycle && state.tx.cycle.get(row);
     if (running) {
       var updated = Object.assign({}, running, { frame: next });
@@ -2105,7 +2142,7 @@
     return data.map(function (b) { return ('0' + (b & 255).toString(16).toUpperCase()).slice(-2); }).join(' ');
   }
   function txSigInputHtml(sig, value) {
-    var name = escapeHtml(sig.name);
+    var name = escapeHtml(signalToken(sig));
     if (sig.enum) {
       var keys = Object.keys(sig.enum), sel = value;
       return '<select class="tx-sig-input" data-sig="' + name + '" title="按信号名赋值">' +
@@ -2129,10 +2166,13 @@
     }
     list.innerHTML = rows.map(function (row, i) {
       var rid = txEnsureRid(row), msg = state.msgById.get(txParseId(row.idText));
-      var sigs = msg ? msg.signals : [], open = txExpanded.has(rid) && sigs.length > 0;
+      var branch = msg && msg.mux ? txMuxBranch(row, msg) : null;
+      var sigs = !msg || msg.fd ? [] : (msg.mux ? (branch ? branch.signals : []) : msg.signals);
+      var expandable = !!(msg && !msg.fd && (msg.mux || sigs.length));
+      var open = txExpanded.has(rid) && expandable;
       var data = msg ? txPayloadForSignal(row, msg) : null;
       var html = '<div class="tx-row' + (state.tx.cycle && state.tx.cycle.has(row) ? ' tx-cycle-on' : '') + '">' +
-        (sigs.length
+        (expandable
           ? '<button class="tx-toggle" data-tx-toggle="' + rid + '" title="展开 / 收起信号赋值">' + (open ? '−' : '+') + '</button>'
           : '<span class="tx-toggle-space"></span>') +
         '<input type="checkbox" data-field="enabled" data-idx="' + i + '"' + (row.enabled ? ' checked' : '') + ' title="启用此报文">' +
@@ -2142,7 +2182,17 @@
         '<input type="text" class="tx-period-in" data-field="period" data-idx="' + i + '" value="' + escapeHtml(row.period) + '" title="发送周期（ms），0 = 不周期发送">' +
         '<button class="view-btn" data-del="' + i + '" title="删除此行">×</button></div>';
       if (open) {
-        html += '<div class="tx-sigs" data-rid="' + rid + '">' + sigs.map(function (sig) {
+        var muxHtml = '';
+        if (msg.mux) {
+          muxHtml = '<div class="tx-sig-row"><span class="tx-sig-name">SYM 复用分支</span>' +
+            '<select class="tx-sig-input tx-mux-select" data-tx-mux title="切换分支会停本条，核对 Data 后重新勾选">' +
+            '<option value="" disabled' + (row.muxSelection == null ? ' selected' : '') + '>请选择分支</option>' +
+            Array.from(msg.mux.branches.values(), function (b) {
+              return '<option value="' + escapeHtml(b.value) + '"' + (b.value === row.muxSelection ? ' selected' : '') +
+                '>' + escapeHtml(b.label + ' [Mux ' + b.value + ' · ' + b.dlc + ' B]') + '</option>';
+            }).join('') + '</select></div>';
+        }
+        html += '<div class="tx-sigs" data-rid="' + rid + '">' + muxHtml + sigs.map(function (sig) {
           var v = txSignalText(sig, data);
           return '<div class="tx-sig-row"><span class="tx-sig-name" title="' + escapeHtml(sig.name) +
             (sig.unit ? ' / ' + escapeHtml(sig.unit) : '') + '">' + escapeHtml(sig.name) +
@@ -2165,7 +2215,7 @@
       if (inp === document.activeElement) return;
       var sig = null;
       for (var i = 0; i < msg.signals.length; i++) {
-        if (msg.signals[i].name === inp.dataset.sig) { sig = msg.signals[i]; break; }
+        if (signalToken(msg.signals[i]) === inp.dataset.sig) { sig = msg.signals[i]; break; }
       }
       if (!sig) return;
       var v = txSignalText(sig, data);
@@ -2528,7 +2578,8 @@
       var rid = parseInt(row.dataset.rid, 10);
       var frame = rxFrameById.get(rid);
       var m = frame && state.msgById.get(Parsers.frameKey(frame));
-      if (!frame || !m || !m.signals.length) return;
+      var sigs = frame && Parsers.activeSignals(m, frame.data, frame.fd || frame.bus === 'CAN FD');
+      if (!sigs || !sigs.length) return;
       // 逐帧模式下原地展开/收起，不整表重建：否则播放中当前行会被新帧顶掉
       var panel = row.querySelector('.rx-sigs');
       var open;
@@ -2537,7 +2588,7 @@
       if (open && !panel) {
         panel = document.createElement('div');
         panel.className = 'rx-sigs';
-        panel.innerHTML = rxSigsHtml(frame, m.signals);
+        panel.innerHTML = rxSigsHtml(frame, sigs);
         row.appendChild(panel);
       } else if (!open && panel) {
         panel.remove();
@@ -2596,7 +2647,7 @@
       }
       // Typing in a signal editor does not touch the scheduled payload.
       var sigInp = e.target.closest && e.target.closest('[data-sig]');
-      if (sigInp) return;
+      if (sigInp || (e.target.closest && e.target.closest('[data-tx-mux]'))) return;
       txPauseForEdit();
       var inp = e.target.closest && e.target.closest('input[data-field]');
       if (!inp) return;
@@ -2604,6 +2655,7 @@
       if (!row) return;
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
       if (inp.dataset.field === 'idText') {
+        row.muxSelection = null;
         var m2 = state.msgById.get(txParseId(inp.value));
         var nm = inp.closest('.tx-row').querySelector('.tx-name');
         if (nm) nm.textContent = m2 ? m2.name : '';
@@ -2619,6 +2671,17 @@
       }
     });
     $('txList').addEventListener('change', function (e) {
+      var muxInp = e.target.closest && e.target.closest('[data-tx-mux]');
+      if (muxInp) {
+        var muxRow = txRowByRid(Number(muxInp.closest('.tx-sigs').dataset.rid));
+        if (!muxRow) return;
+        try {
+          txChooseMux(muxRow, muxInp.value);
+          toast('已选择复用分支，请核对 Data 后重新勾选');
+        } catch (err) { toast(err.message, true); }
+        renderTx();
+        return;
+      }
       var sigInp = e.target.closest && e.target.closest('[data-sig]');
       if (sigInp) {
         var panel = sigInp.closest('.tx-sigs'), rid = parseInt(panel.dataset.rid, 10);
@@ -2632,7 +2695,7 @@
           refreshTxSigInputs(rid, row);
         } catch (err) {
           var msg = state.msgById.get(txParseId(row.idText));
-          var sig = msg && msg.signals.find(function (s) { return s.name === sigInp.dataset.sig; });
+          var sig = msg && msg.signals.find(function (s) { return signalToken(s) === sigInp.dataset.sig; });
           var oldText = sig ? txSignalText(sig, txPayloadForSignal(row, msg)) : '';
           sigInp.value = oldText;
           toast(err.message + '，保留原 Data', true);
@@ -2640,7 +2703,11 @@
         return;
       }
       var inp = e.target.closest && e.target.closest('[data-field="idText"]');
-      if (inp) setTimeout(function () { renderTx(); }, 0);   // ID 变化会改变是否有 DBC 信号，重建 +/- 按钮（避开 blur 期间改 DOM）
+      if (inp) setTimeout(function () { renderTx(); }, 0);
+      var rawInp = e.target.closest && e.target.closest('[data-field="dataText"]');
+      var rawRow = rawInp && state.tx.rows[Number(rawInp.dataset.idx)];
+      var rawMsg = rawRow && state.msgById.get(txParseId(rawRow.idText));
+      if (rawMsg && rawMsg.mux) setTimeout(renderTx, 0);   // ID 变化会改变是否有 DBC 信号，重建 +/- 按钮（避开 blur 期间改 DOM）
     });
     $('txList').addEventListener('click', function (e) {
       var tog = e.target.closest && e.target.closest('[data-tx-toggle]');
