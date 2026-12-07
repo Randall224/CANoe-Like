@@ -27,7 +27,7 @@ jobs:
           python-version: "3.12"
           architecture: x64
       - name: Test launcher diagnostics and packaging
-        run: python -m unittest discover -s tests -p test_bridge_launcher.py
+        run: python -m unittest discover -s tests -p "test_bridge*.py"
       - name: Generate and validate the Windows package
         run: |
           python tools/package_bridge.py

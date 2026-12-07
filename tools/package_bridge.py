@@ -10,6 +10,7 @@ FILES = (
     "bridge/driver_errors.py",
     "bridge/launcher_check.py",
     "bridge/manager.py",
+    "bridge/periodic_tx.py",
     "bridge/requirements.txt",
     "start_realtime.bat",
 )

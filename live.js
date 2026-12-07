@@ -7,6 +7,8 @@
     this.ws = null;
     this.cfg = null;
     this.state = 'idle';
+    this.supportsCycle = false;
+    this.cycleRequestId = 0;
   }
 
   LiveLink.prototype.open = function (url) {
@@ -33,13 +35,19 @@
       else if (msg.type === 'status' && self.h.onStatus) self.h.onStatus(msg);
       else if (msg.type === 'stats' && self.h.onStats) self.h.onStats(msg);
       else if (msg.type === 'tx' && self.h.onTx) self.h.onTx(msg);
-      else if (msg.type === 'hello' && self.h.onHello) self.h.onHello(msg);
+      else if (msg.type === 'tx_cycle' && self.h.onCycleAck) self.h.onCycleAck(msg);
+      else if (msg.type === 'tx_cycle_error' && self.h.onCycleError) self.h.onCycleError(msg);
+      else if (msg.type === 'hello') {
+        self.supportsCycle = Array.isArray(msg.capabilities) && msg.capabilities.includes('tx_cycle_v1');
+        if (self.h.onHello) self.h.onHello(msg);
+      }
     };
     ws.onerror = function () {
       if (self.h.onError) self.h.onError('连不上桥接服务：' + url + '（先运行 bridge/can_bridge.py）');
     };
     ws.onclose = function () {
       self.ws = null;
+      self.supportsCycle = false;
       self.state = 'closed';
       if (self.h.onClose) self.h.onClose();
     };
@@ -56,7 +64,9 @@
   };
 
   LiveLink.prototype.stop = function () {
-    if (this.ws && this.ws.readyState === 1) this.ws.send(JSON.stringify({ cmd: 'stop' }));
+    if (this.ws && this.ws.readyState === 1) {
+      try { this.ws.send(JSON.stringify({ cmd: 'stop' })); } catch (err) { /* close still stops the session */ }
+    }
   };
 
   LiveLink.prototype.sendFrame = function (frame) {
@@ -72,11 +82,25 @@
     }
   };
 
+  LiveLink.prototype.sendCycle = function (command, payload) {
+    if (!this.supportsCycle || !this.ws || this.ws.readyState !== 1) return false;
+    try {
+      this.ws.send(JSON.stringify(Object.assign({}, payload, {
+        cmd: 'tx_cycle_' + command,
+        request_id: ++this.cycleRequestId
+      })));
+      return true;
+    } catch (err) {
+      return false;
+    }
+  };
+
   LiveLink.prototype.close = function () {
     if (this.ws) {
-      try { this.ws.onclose = null; this.ws.close(); } catch (e) { /* ignore */ }
+      try { this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null; this.ws.close(); } catch (e) { /* ignore */ }
       this.ws = null;
     }
+    this.supportsCycle = false;
     this.state = 'closed';
   };
 

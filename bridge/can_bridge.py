@@ -80,7 +80,12 @@ except Exception:
     def classify_open_error(detail):
         return "unknown", ""
 
-BRIDGE_VERSION = "1.1"
+try:
+    from .periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
+except ImportError:
+    from periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
+
+BRIDGE_VERSION = "1.2"
 SEND_BATCH = 300          # 一次最多合并多少帧
 SEND_INTERVAL = 0.02      # 合并窗口（秒）
 MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
@@ -104,6 +109,10 @@ class Session:
         self.t0 = time.monotonic()
         self.total = 0
         self.dropped = 0
+        self.cycle = PeriodicTx(self.tx, self._cycle_error)
+
+    async def _cycle_error(self, detail):
+        await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail}))
 
     # ---------- 线程 → 事件循环 ----------
     def _push(self, item):
@@ -124,6 +133,8 @@ class Session:
             try:
                 msg = self.bus.recv(timeout=0.1)
             except Exception as exc:  # 设备被拔掉等
+                self.stop_flag.set()
+                self.loop.call_soon_threadsafe(self.cycle.clear)
                 self._push({"type": "status", "state": "error", "message": str(exc)})
                 return
             if msg is None:
@@ -213,10 +224,11 @@ class Session:
             self.thread = threading.Thread(target=self._bus_loop, daemon=True)
 
         self.stop_flag.clear()
-        self.thread.start()
         self.state = "open"
+        self.thread.start()
 
     async def stop(self):
+        self.cycle.clear()
         self.stop_flag.set()
         if self.thread and self.thread.is_alive():
             await self.loop.run_in_executor(None, self.thread.join, 1.5)
@@ -233,30 +245,31 @@ class Session:
         self.state = "closed"
 
     # ---------- 发送 ----------
-    async def tx(self, msg):
-        if self.state != "open":
+    async def tx(self, msg, current=None):
+        if self.state != "open" or self.stop_flag.is_set():
             raise RuntimeError("请先连接总线再发送")
-        can_id = int(msg.get("id") or 0)
-        data = [int(b) & 255 for b in (msg.get("data") or [])][:8]
-        ext = bool(msg.get("ext")) or can_id > 0x7FF
+        frame = checked_frame(msg)
+        can_id, ext, data = frame["id"], frame["ext"], frame["data"]
         if self.cfg.get("interface") == "demo":
-            self._emit(can_id, ext, len(data), data, 0, False)   # demo 回显成 Tx 帧
+            if current is not None and not current():
+                return "cancelled"
+            self._emit(can_id, ext, len(data), data, 0, False)
             return "demo"
         if can is None:
             raise RuntimeError("未安装 python-can，无法发送真实报文")
-        if self.bus is None:
-            raise RuntimeError("总线未打开，无法发送")
 
         def do_send():
             with self.tx_lock:
-                if self.bus is None:
+                if current is not None and not current():
+                    return "cancelled"
+                if self.bus is None or self.stop_flag.is_set():
                     raise RuntimeError("总线未打开，无法发送")
                 message = can.Message(arbitration_id=can_id, is_extended_id=ext,
-                                      dlc=len(data), data=bytes(data))
-                self.bus.send(message)
+                                      dlc=len(data), data=bytes(data), check=True)
+                self.bus.send(message, timeout=0.05)
+                return "bus"
 
-        await self.loop.run_in_executor(None, do_send)
-        return "bus"
+        return await self.loop.run_in_executor(None, do_send)
 
     # ---------- 推送循环 ----------
     async def pump(self):
@@ -302,13 +315,16 @@ async def handler(ws, *args):
     sess = Session(ws, loop)
     _ACTIVE_SESSIONS.add(sess)
     await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
-                              "python_can": can is not None}))
+                              "python_can": can is not None, "capabilities": [CAPABILITY]}))
     pump_task = asyncio.create_task(sess.pump())
+    cycle_task = asyncio.create_task(sess.cycle.run())
     try:
         async for raw in ws:
             try:
                 msg = json.loads(raw)
             except Exception:
+                continue
+            if not isinstance(msg, dict):
                 continue
             cmd = msg.get("cmd")
             if cmd == "start":
@@ -332,6 +348,16 @@ async def handler(ws, *args):
                 print("[bridge] closed")
             elif cmd == "ping":
                 await ws.send(json.dumps({"type": "pong"}))
+            elif isinstance(cmd, str) and cmd in COMMANDS:
+                reply = {"type": "tx_cycle", "cmd": cmd, "request_id": msg.get("request_id")}
+                try:
+                    if cmd != "tx_cycle_stop" and (sess.state != "open" or sess.stop_flag.is_set()):
+                        raise RuntimeError("请先连接总线再发送")
+                    reply.update(ok=True, active=sess.cycle.command(cmd, msg))
+                except (ValueError, RuntimeError) as exc:
+                    sess.cycle.clear()
+                    reply.update(ok=False, message=str(exc))
+                await ws.send(json.dumps(reply))
             elif cmd == "tx":
                 try:
                     target = await sess.tx(msg)
@@ -344,7 +370,10 @@ async def handler(ws, *args):
         pass
     finally:
         _ACTIVE_SESSIONS.discard(sess)
+        sess.cycle.clear()
         pump_task.cancel()
+        cycle_task.cancel()
+        await asyncio.gather(pump_task, cycle_task, return_exceptions=True)
         await sess.stop()
 
 
@@ -367,7 +396,7 @@ async def main_async(args):
             except Exception:
                 pass
 
-    async with ws_serve(handler, args.host, args.port, max_queue=64):
+    async with ws_serve(handler, args.host, args.port, max_queue=64, ping_interval=5, ping_timeout=5):
         print(f"[bridge] listening on ws://{args.host}:{args.port}")
         print(f"[bridge] python-can: {'可用' if can else '未安装（只有 demo 接口可用）'}")
         if args.interface:

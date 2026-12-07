@@ -22,7 +22,7 @@
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxSigNameW: null, txSigNameW: null,   // 展开区信号名列宽（手动拖过则固定）
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
-    tx: { rows: [], timer: 0, cycle: null }
+    tx: { rows: [], cycle: null }
   };
   var view = null;
   var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
@@ -830,8 +830,18 @@
         onFrames: liveOnFrames,
         onTx: function (ack) {
           if (ack.ok) return;
-          if (state.tx.timer) { txCancelCycle(); renderTx(); }
+          if (state.tx.cycle) { txCancelCycle(); renderTx(); }
           toast('桥接端发送失败：' + (ack.message || '未知错误'), true);
+        },
+        onCycleAck: function (ack) {
+          if (!ack.ok) { txCycleConnectionLost('桥接拒绝周期配置：' + (ack.message || '未知错误')); return; }
+          if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) toast('桥接已启动周期发送');
+          if (ack.cmd === 'tx_cycle_stop' && !state.tx.cycle) toast('桥接已确认停止周期发送');
+        },
+        onCycleError: function (event) {
+          txCancelCycle(false);
+          renderTx();
+          toast('桥接已停止周期发送：' + (event.message || '发送失败'), true);
         },
         onStats: function (s) {
           state.live.rate = s.fps || 0;
@@ -2054,8 +2064,15 @@
     var dataText = txBytesText(data);
     var next = txFrame({ idText: row.idText, dataText: dataText });
     var running = state.tx.cycle && state.tx.cycle.get(row);
+    if (running) {
+      var updated = Object.assign({}, running, { frame: next });
+      if (!txBridgeCycle('upsert', { row: txCycleRow(updated) })) {
+        txCycleConnectionLost('无法把新值提交给桥接，连接已断开');
+        throw new Error('无法更新周期报文');
+      }
+      state.tx.cycle.set(row, updated);
+    }
     row.dataText = dataText;
-    if (running) running.frame = next;
     return sig;
   }
   function txSignalText(sig, data) {
@@ -2074,7 +2091,7 @@
     $('txHint').textContent = on ? '已连接 Real Bus：可发送到总线' : '未连接 Real Bus：发送已禁用';
     $('txHint').style.color = on ? 'var(--green)' : '#999';
     ['txSendOnce', 'txCycle'].forEach(function (id) { $(id).disabled = !on; });
-    if (!on && state.tx.timer) txCancelCycle();
+    if (!on && state.tx.cycle) txCancelCycle(false);
   }
   var txNextRid = 1, txExpanded = new Set();
   function txEnsureRid(row) { if (!row.rid) row.rid = txNextRid++; return row.rid; }
@@ -2198,46 +2215,37 @@
     toast(n === rows.length ? '已提交 ' + n + ' 帧，尚未确认总线发送' :
       '连接不可用，已提交 ' + n + ' / ' + rows.length + ' 帧', n !== rows.length);
   }
+  function txCycleRow(entry) {
+    return { key: txEnsureRid(entry.row), period_ms: entry.period, frame: entry.frame };
+  }
+  function txBridgeCycle(command, payload) {
+    var link = state.live.link;
+    return !!(link && typeof link.sendCycle === 'function' && link.sendCycle(command, payload));
+  }
+  function txCycleConnectionLost(reason) {
+    txCancelCycle(false);
+    if (state.live.on) disconnectLive();
+    renderTx();
+    toast(reason, true);
+  }
   function txStartCycle() {
     if (state.tx.cycle || !state.live.on) return;
+    if (!state.live.link || !state.live.link.supportsCycle) {
+      toast('当前桥接不支持本机周期发送，请重新下载 bridge.zip 并重启', true);
+      return;
+    }
     var rows;
     try { rows = txPreparedRows(true); }
     catch (e) { toast(e.message, true); return; }
     if (!rows.length) { toast('没有启用周期发送的报文（周期 0 不发送）', true); return; }
-    var start = performance.now();
-    state.tx.cycle = new Map();
-    rows.forEach(function (r) {
-      r.due = start + r.period;
-      state.tx.cycle.set(r.row, r);
-    });
-    txScheduleCycle();
-    renderTx();
-    toast('周期发送已启动');
-  }
-  function txScheduleCycle() {
-    if (state.tx.timer) clearTimeout(state.tx.timer);
-    state.tx.timer = 0;
-    var cycle = state.tx.cycle;
-    if (!cycle || !cycle.size) { state.tx.cycle = null; return; }
-    var next = Infinity;
-    cycle.forEach(function (r) { next = Math.min(next, r.due); });
-    state.tx.timer = setTimeout(txTickCycle, Math.max(1, Math.ceil(next - performance.now())));
-  }
-  function txTickCycle() {
-    state.tx.timer = 0;
-    var cycle = state.tx.cycle;
-    if (!cycle) return;
-    var now = performance.now();
-    for (var r of cycle.values()) {
-      if (r.due > now) continue;
-      if (!txSendFrame(r.frame)) {
-        txCancelCycle(); renderTx(); toast('连接不可用，周期发送已停止', true);
-        return;
-      }
-      // Skip missed deadlines on tab stalls rather than emitting a catch-up burst.
-      r.due = now + r.period;
+    if (rows.length > 256) { toast('周期发送最多支持 256 条报文', true); return; }
+    if (!txBridgeCycle('replace', { rows: rows.map(txCycleRow) })) {
+      txCycleConnectionLost('周期发送请求未能交给桥接，连接已断开');
+      return;
     }
-    txScheduleCycle();
+    state.tx.cycle = new Map(rows.map(function (r) { return [r.row, r]; }));
+    renderTx();
+    toast('已提交周期配置，等待桥接确认');
   }
   function txSetRowEnabled(row, enabled) {
     var cycle = state.tx.cycle;
@@ -2248,31 +2256,40 @@
       try { entry = txPrepareRow(row, true); }
       catch (e) { toast(e.message, true); return false; }
       if (entry) {
-        entry.due = performance.now() + entry.period;
+        if (!txBridgeCycle('upsert', { row: txCycleRow(entry) })) {
+          txCycleConnectionLost('无法更新周期报文，连接已断开');
+          return false;
+        }
         cycle.set(row, entry);
       }
-    } else {
+    } else if (cycle.has(row)) {
+      if (!txBridgeCycle('remove', { key: txEnsureRid(row) })) {
+        txCycleConnectionLost('无法确认单条停发，连接已断开');
+      }
       cycle.delete(row);
     }
     row.enabled = enabled;
-    // Only re-arm the shared timer. Other rows keep their original deadlines.
-    txScheduleCycle();
+    if (!cycle.size) state.tx.cycle = null;
     return enabled;
   }
-  function txCancelCycle() {
-    if (state.tx.timer) clearTimeout(state.tx.timer);
-    state.tx.timer = 0;
+  function txCancelCycle(notifyBridge) {
+    var running = state.tx.cycle;
     state.tx.cycle = null;
+    if (!running || notifyBridge === false || !state.live.on) return true;
+    if (txBridgeCycle('stop', {})) return true;
+    txCycleConnectionLost('无法确认周期停发，连接已断开');
+    return false;
   }
   function txPauseForEdit() {
-    if (!state.tx.timer) return;
-    txCancelCycle();
+    if (!state.tx.cycle) return;
+    if (!txCancelCycle()) return;
     $('txList').querySelectorAll('.tx-cycle-on').forEach(function (el) { el.classList.remove('tx-cycle-on'); });
-    toast('发送列表已更改，周期发送已停止，请核对后重启');
+    toast('发送列表已更改，已请求桥接停止周期发送');
   }
   function txStopCycle() {
-    txCancelCycle();
-    renderTx(); toast('周期发送已停止');
+    var accepted = txCancelCycle();
+    renderTx();
+    if (accepted) toast('已请求桥接停止周期发送');
   }
   function viewFontPx(kind) {
     var body = $(kind === 'rx' ? 'rxBody' : 'txBody');

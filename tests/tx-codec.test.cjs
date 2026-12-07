@@ -117,19 +117,29 @@ test('single sends validate the full batch and report only submitted frames', ()
   assert.match(notices.at(-1), /已提交 0 \/ 1 帧/);
 });
 
-test('period zero never cycles; 75 ms deadlines work; stalls and edits do not produce bursts', () => {
-  const { api, step } = appHarness(), sent = [];
+function mockCycle(api) {
+  const commands = [];
   api.state.live.on = true;
-  api.state.live.link = { sendFrame: f => (sent.push(f.id), true) };
-  api.state.tx.rows = [row('1', 'AA', '0'), row('2', 'BB', '75')];
+  api.state.live.link = {
+    supportsCycle: true,
+    sendCycle(cmd, payload) { commands.push({cmd,payload}); return true; },
+    sendFrame() { throw new Error('browser must not emit an individual periodic frame'); },
+  };
+  return commands;
+}
+
+test('browser submits one validated periodic list, never browser-driven frames; period 0 is excluded', () => {
+  const { api, step } = appHarness(), commands = mockCycle(api);
+  api.state.tx.rows = [row('0x123', 'AA', '0'), row('0x234', 'BB', '75')];
   api.txStartCycle();
-  step(74);
-  assert.deepEqual(sent, []);
   step(75); step(150); step(1000);
-  assert.deepEqual(sent, [2, 2, 2]);
+  assert.equal(commands.length,1);
+  assert.equal(commands[0].cmd,'replace');
+  assert.equal(commands[0].payload.rows.length,1);
+  assert.equal(commands[0].payload.rows[0].period_ms,75);
+  assert.equal(commands[0].payload.rows[0].frame.id,0x234);
   api.txPauseForEdit();
-  step(2000);
-  assert.deepEqual(sent, [2, 2, 2]);
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','stop']);
 });
 
 test('closed or failed WebSocket does not accept a send', () => {
@@ -139,100 +149,77 @@ test('closed or failed WebSocket does not accept a send', () => {
   assert.equal(link.sendFrame({}), false);
   link.ws = { readyState: 1, send() { throw Error('closed'); } };
   assert.equal(link.sendFrame({}), false);
+  assert.equal(link.sendCycle('stop',{}),false);
 });
 
+test('older bridge receives no browser fallback for periodic sending', () => {
+  const { api, notices } = appHarness(), commands = mockCycle(api);
+  api.state.live.link.supportsCycle = false;
+  api.state.tx.rows = [row('0x123','AA','100')];
+  api.txStartCycle();
+  assert.equal(commands.length,0);
+  assert.match(notices.at(-1),/重新下载 bridge.zip/);
+});
 
-test('unchecking 0x123 does not delay or stop 0x234; rechecking restarts only 0x123', () => {
-  const { api, step } = appHarness(), sent = [];
-  api.state.live.on = true;
-  api.state.live.link = { sendFrame: f => (sent.push(f.id), true) };
+test('unchecking and rechecking only changes the selected row at the bridge', () => {
+  const { api } = appHarness(), commands = mockCycle(api);
   const a = row('0x123', 'AA', '100');
   const b = row('0x234', 'BB', '75');
-  api.state.tx.rows = [a, b];
+  api.state.tx.rows = [a,b];
   api.txStartCycle();
-  step(75); step(100);
-  assert.deepEqual(sent, [0x234, 0x123]);
-  step(101);
-  assert.equal(api.txSetRowEnabled(a, false), false);
-  step(149);
-  assert.deepEqual(sent, [0x234, 0x123]);
-  step(150); step(200); step(225);
-  assert.deepEqual(sent, [0x234, 0x123, 0x234, 0x234]);
-  step(240);
-  assert.equal(api.txSetRowEnabled(a, true), true);
-  step(300); step(339);
-  assert.deepEqual(sent, [0x234, 0x123, 0x234, 0x234, 0x234]);
-  step(340); step(375);
-  assert.deepEqual(sent, [0x234, 0x123, 0x234, 0x234, 0x234, 0x123, 0x234]);
+  assert.equal(api.txSetRowEnabled(a,false), false);
+  assert.equal(api.state.tx.cycle.has(b), true);
+  assert.equal(api.txSetRowEnabled(a,true), true);
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','remove','upsert']);
+  assert.equal(commands[1].payload.key,a.rid);
+  assert.equal(commands[2].payload.row.key,a.rid);
 });
 
-test('invalid re-enable leaves other rows running; disabling the last row clears the timer', () => {
-  const { api, step, notices } = appHarness(), sent = [];
-  api.state.live.on = true;
-  api.state.live.link = { sendFrame: f => (sent.push(f.id), true) };
-  const good = row('0x234', 'AA', '75');
-  const bad = { ...row('0x123', 'ZZ'), enabled: false };
-  const zero = { ...row('0x345', 'AA', '0'), enabled: false };
-  api.state.tx.rows = [good, bad, zero];
+test('invalid re-enable cannot affect a running row; disabling the last active row clears state', () => {
+  const { api, notices } = appHarness(), commands = mockCycle(api);
+  const good = row('0x234','AA','75');
+  const bad = { ...row('0x123','ZZ'), enabled:false };
+  const zero = { ...row('0x345','AA','0'), enabled:false };
+  api.state.tx.rows = [good,bad,zero];
   api.txStartCycle();
-  assert.equal(api.txSetRowEnabled(bad, true), false);
-  assert.match(notices.at(-1), /Data 无效/);
-  assert.equal(api.txSetRowEnabled(zero, true), true);
-  step(75); step(150);
-  assert.deepEqual(sent, [0x234, 0x234]);
-  api.txSetRowEnabled(good, false);
-  assert.equal(api.state.tx.timer, 0);
-  step(225);
-  assert.deepEqual(sent, [0x234, 0x234]);
+  assert.equal(api.txSetRowEnabled(bad,true),false);
+  assert.match(notices.at(-1),/Data 无效/);
+  assert.equal(api.txSetRowEnabled(zero,true),true);
+  api.txSetRowEnabled(good,false);
+  assert.equal(api.state.tx.cycle,null);
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','remove']);
 });
 
-
-test('committed signals take effect at the next existing deadline, without an extra send', () => {
-  const { api, step } = appHarness(), sent = [];
-  api.state.live.on = true;
-  api.state.live.link = { sendFrame: f => (sent.push([f.id, ...f.data]), true) };
-  api.state.msgById.set(0x123, { dlc: 2, signals: [{ ...signal(4, { startBit: 4 }), name: 'mode' }] });
-  const target = row('0x123', 'A6 CC', '100');
-  const other = row('0x234', '11', '75');
-  api.state.tx.rows = [target, other];
+test('committed signal sends one update for that row, retaining its configured period', () => {
+  const { api } = appHarness(), commands = mockCycle(api);
+  api.state.msgById.set(0x123, { dlc:2, signals:[{...signal(4,{startBit:4}),name:'mode'}] });
+  const a = row('0x123','A6 CC','100');
+  api.state.tx.rows = [a,row('0x234','11','75')];
   api.txStartCycle();
-  step(75); step(100);
-  assert.deepEqual(sent, [[0x234, 0x11], [0x123, 0xa6, 0xcc]]);
-  step(125);
-  api.txCommitSignal(target, 'mode', '3');
-  assert.equal(target.dataText, '36 CC');
-  assert.equal(sent.length, 2);
-  step(150); step(199);
-  assert.deepEqual(sent.at(-1), [0x234, 0x11]);
-  step(200); step(225);
-  assert.deepEqual(sent.slice(2), [[0x234, 0x11], [0x123, 0x36, 0xcc], [0x234, 0x11]]);
+  api.txCommitSignal(a,'mode','3');
+  assert.equal(a.dataText,'36 CC');
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','upsert']);
+  const {key,period_ms,frame}=commands[1].payload.row;
+  assert.equal(key,a.rid);
+  assert.equal(period_ms,100);
+  assert.deepEqual(Array.from(frame.data),[0x36,0xcc]);
 });
 
-test('invalid edits preserve the existing payload; committing an inactive row does not start it', () => {
-  const { api, step } = appHarness(), sent = [];
-  api.state.live.on = true;
-  api.state.live.link = { sendFrame: f => (sent.push([f.id, ...f.data]), true) };
-  const cfg = { dlc: 1, signals: [{ ...signal(8), name: 'value' }] };
-  api.state.msgById.set(0x123, cfg);
-  api.state.msgById.set(0x234, cfg);
-  api.state.msgById.set(0x345, cfg);
-  const a = row('0x123', '11', '100');
-  const b = { ...row('0x234', '22', '75'), enabled: false };
-  const zero = row('0x345', '33', '0');
-  api.state.tx.rows = [a, b, zero];
+test('invalid and inactive signal edits create no unintended bridge commands', () => {
+  const {api}=appHarness(), commands=mockCycle(api);
+  const config={ dlc:1, signals:[{...signal(8),name:'value'}] };
+  api.state.msgById.set(0x123,config); api.state.msgById.set(0x234,config); api.state.msgById.set(0x345,config);
+  const a=row('0x123','11','100'), b={...row('0x234','22','75'),enabled:false}, zero=row('0x345','33','0');
+  api.state.tx.rows=[a,b,zero];
   api.txStartCycle();
-  step(50);
-  assert.throws(() => api.txCommitSignal(a, 'value', '256'), /超出可编码/);
-  assert.equal(a.dataText, '11');
-  api.txCommitSignal(b, 'value', '6');
-  api.txCommitSignal(zero, 'value', '7');
-  assert.deepEqual([b.dataText, zero.dataText], ['06', '07']);
-  step(75); step(100); step(150);
-  assert.deepEqual(sent, [[0x123, 0x11]]);
+  assert.throws(()=>api.txCommitSignal(a,'value','256'),/超出可编码/);
+  assert.equal(a.dataText,'11');
+  api.txCommitSignal(b,'value','6'); api.txCommitSignal(zero,'value','7');
+  assert.deepEqual([b.dataText,zero.dataText],['06','07']);
+  assert.deepEqual(commands.map(x=>x.cmd),['replace']);
   api.txCancelCycle();
-  api.txCommitSignal(a, 'value', '8');
-  step(250);
-  assert.deepEqual(sent, [[0x123, 0x11]]);
+  api.txCommitSignal(a,'value','8');
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','stop']);
 });
 
 test('classical standard and extended frames sharing an ID never cross-decode or use the wrong TX format', () => {
