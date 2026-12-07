@@ -49,8 +49,13 @@ jobs:
           if ($code -ne 0 -or ($report -join "`n") -notmatch 'Python executable: .*\\venv\\Scripts\\python\.exe') {
             throw 'Launcher did not select the compatible venv'
           }
-          & './start_realtime.bat' --local --check
-          if ($LASTEXITCODE -ne 1) { throw 'Downloaded package must reject local-page mode without index.html' }
+          $localReport = & './start_realtime.bat' --local --check
+          $localCode = $LASTEXITCODE
+          $localReport | Write-Output
+          if ($localCode -ne 1 -or ($localReport -join "`n") -notmatch '--local requires index\.html') {
+            throw 'Downloaded package must reject local-page mode without index.html'
+          }
+          exit 0
 
   package:
     needs: windows-smoke
