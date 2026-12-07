@@ -995,6 +995,7 @@
       arr.splice(0, drop);
       rxScanIndex = Math.max(0, rxScanIndex - drop);
       rxChronEnd = Math.max(0, rxChronEnd - drop);
+      rxFloor = Math.max(0, rxFloor - drop);
     }
 
     state.time = last;
@@ -1592,6 +1593,7 @@
   var rxOverwrite = true, rxIdExpanded = new Set();
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
   var rxChronEnd = 0, rxChronSource = null;
+  var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
   function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function rightCell(id) {
     return id === 'image' ? $('viewImage') : id === 'receive' ? $('viewReceive') : $('viewTransmit');
@@ -1823,7 +1825,8 @@
       list.innerHTML = '';
       list.dataset.mode = 'frame';
       rxChronSource = all;
-      var start = Math.max(0, end - state.rxLimit);
+      if (all !== rxFloorSource) rxFloor = 0;
+      var start = Math.max(rxFloor, end - state.rxLimit);
       var html = [];
       for (var i = start; i < end; i++) html.push(rxRowHtml(all[i]));
       if (html.length) list.innerHTML = html.join('');
@@ -1833,7 +1836,7 @@
       var frag = document.createDocumentFragment();
       var tmp = document.createElement('div');
       // 增量分支同样不超过容量上限：只补最后 rxLimit 帧
-      var from = Math.max(rxChronEnd, end - state.rxLimit);
+      var from = Math.max(rxChronEnd, rxFloor, end - state.rxLimit);
       for (var k = from; k < end; k++) {
         tmp.innerHTML = rxRowHtml(all[k]);
         while (tmp.firstChild) frag.appendChild(tmp.firstChild);
@@ -1854,7 +1857,9 @@
   function renderReceiveOverwrite(list, all, end) {
     if (list.dataset.mode !== 'id') { list.innerHTML = ''; list.dataset.mode = 'id'; }
     if (all !== rxSource || end < rxScanIndex) {
-      rxSource = all; rxLatest.clear(); rxOrder = []; rxScanIndex = 0;
+      rxSource = all; rxLatest.clear(); rxOrder = [];
+      // Clear 过的列表不因切模式/重扫而复活：从分界下标之后开始扫
+      rxScanIndex = (all === rxFloorSource) ? rxFloor : 0;
       list.innerHTML = '';
     }
     // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
@@ -2310,6 +2315,17 @@
     $('rxOverwrite').onchange = function () {
       rxOverwrite = this.checked;
       rxSource = null;
+      $('rxList').innerHTML = '';
+      renderReceive(true);
+    };
+    $('rxClear').onclick = function () {
+      // 全部清空：记下当前帧下标为分界，之前的帧不再进入列表；
+      // 还在收发的 ID 随新帧重新出现，停发的僵尸行就此消失。
+      var end = rxFrameEnd();
+      rxFloor = end; rxFloorSource = state.frames || [];
+      rxLatest.clear(); rxOrder = []; rxIdExpanded.clear();
+      rxSource = rxFloorSource; rxScanIndex = end;
+      rxChronSource = rxFloorSource; rxChronEnd = end;
       $('rxList').innerHTML = '';
       renderReceive(true);
     };

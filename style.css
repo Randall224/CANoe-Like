@@ -410,6 +410,7 @@ body.drawer-signals #selectedPanel {
   border: 1px solid #d0d0d0; border-radius: 2px; background: #fff; color: #666; font-size: 11px; cursor: pointer;
 }
 .view-btn:hover { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent); }
+.view-btn.rx-clear { width: auto; padding: 0 6px; }
 .view-body { flex: 1; min-height: 0; min-width: 0; overflow: auto; }
 .image-body { display: flex; flex-direction: column; }
 .right-split { flex: 0 0 5px; background: #e6e6e6; }
