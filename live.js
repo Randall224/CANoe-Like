@@ -9,6 +9,7 @@
     this.state = 'idle';
     this.supportsCycle = false;
     this.cycleRequestId = 0;
+    this.helloTimer = null;
   }
 
   LiveLink.prototype.open = function (url) {
@@ -26,8 +27,10 @@
     ws.onopen = function () {
       self.state = 'open';
       if (self.h.onOpen) self.h.onOpen();
-      if (self.cfg) self.start(self.cfg);   // 连上就按上次配置启动
     };
+    this.helloTimer = setTimeout(function () {
+      if (self.ws === ws && self.h.onError) self.h.onError('桥接未响应，请确认桥接程序已启动');
+    }, 10000);
     ws.onmessage = function (ev) {
       var msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
@@ -38,14 +41,23 @@
       else if (msg.type === 'tx_cycle' && self.h.onCycleAck) self.h.onCycleAck(msg);
       else if (msg.type === 'tx_cycle_error' && self.h.onCycleError) self.h.onCycleError(msg);
       else if (msg.type === 'hello') {
-        self.supportsCycle = Array.isArray(msg.capabilities) && msg.capabilities.includes('tx_cycle_v1');
+        clearTimeout(self.helloTimer);
+        self.helloTimer = null;
+        if (!Array.isArray(msg.capabilities) || !msg.capabilities.includes('session_owner_v1')) {
+          if (self.h.onError) self.h.onError('桥接版本过旧，请重新下载 bridge.zip 并重启');
+          return;
+        }
+        self.supportsCycle = msg.capabilities.includes('tx_cycle_v1');
         if (self.h.onHello) self.h.onHello(msg);
+        if (self.cfg) self.start(self.cfg);
       }
     };
     ws.onerror = function () {
       if (self.h.onError) self.h.onError('连不上桥接服务：' + url + '（先运行 bridge/can_bridge.py）');
     };
     ws.onclose = function () {
+      clearTimeout(self.helloTimer);
+      self.helloTimer = null;
       self.ws = null;
       self.supportsCycle = false;
       self.state = 'closed';
@@ -59,6 +71,7 @@
     if (this.ws && this.ws.readyState === 1) {
       var msg = { cmd: 'start', interface: cfg.interface, channel: cfg.channel, bitrate: cfg.bitrate };
       if (cfg.demoRate) msg.demo_rate = cfg.demoRate;
+      if (cfg.ticket) msg.ticket = cfg.ticket;
       this.ws.send(JSON.stringify(msg));
     }
   };
@@ -97,6 +110,8 @@
   };
 
   LiveLink.prototype.close = function () {
+    clearTimeout(this.helloTimer);
+    this.helloTimer = null;
     if (this.ws) {
       try { this.ws.onopen = this.ws.onmessage = this.ws.onerror = this.ws.onclose = null; this.ws.close(); } catch (e) { /* ignore */ }
       this.ws = null;

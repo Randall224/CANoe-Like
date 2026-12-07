@@ -15,19 +15,21 @@
   GET  /api/ping
   GET  /api/devices
   POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
-  POST /api/bridge/stop
+  POST /api/bridge/stop    {"ticket":"<connect ticket returned by start>"}
   GET  /api/bridge/status
 """
 
 import argparse
 import atexit
 import collections
+import hmac
 import ctypes
 import ctypes.wintypes
 import importlib.util
 import json
 import mimetypes
 import os
+import secrets
 import signal
 import socket
 import subprocess
@@ -43,7 +45,8 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
-VERSION = "1.0"
+VERSION = "1.1"
+OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 
 # 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）
 if str(HERE) not in sys.path:
@@ -138,8 +141,10 @@ def _create_win_job():
 class BridgeProc:
     """管理一个 can_bridge.py 子进程。"""
 
-    def __init__(self, ws_port=8765):
+    def __init__(self, ws_port=8765, origins=()):
         self.ws_port = ws_port
+        self.origins = tuple(origins)
+        self.ticket = None
         self.lock = threading.RLock()
         self.proc = None
         self.info = {}
@@ -161,6 +166,8 @@ class BridgeProc:
 
     def start(self, interface, channel, bitrate):
         with self.lock:
+            if self.status()["running"]:
+                return False, "另一个页面已占用桥接，请在原页面断开后重试", {}
             self.stop()
             if _port_open("127.0.0.1", self.ws_port):
                 return False, "端口 %d 已被占用（可能有残留的 can_bridge 进程），请先关闭残留进程后重试" % self.ws_port, {}
@@ -172,7 +179,9 @@ class BridgeProc:
             ]
             if channel:
                 cmd += ["--channel", str(channel)]
-            kwargs = {}
+            ticket = secrets.token_urlsafe(32)
+            env = dict(os.environ, CANOE_BRIDGE_TICKET=ticket, CANOE_BRIDGE_ORIGINS=json.dumps(self.origins))
+            kwargs = {"env": env}
             if os.name == "nt":
                 kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             try:
@@ -211,7 +220,8 @@ class BridgeProc:
                         "bitrate": int(bitrate), "pid": self.proc.pid,
                         "url": "ws://127.0.0.1:%d" % self.ws_port,
                     }
-                    return True, "", dict(self.info)
+                    self.ticket = ticket
+                    return True, "", dict(self.info, ticket=ticket)
                 time.sleep(0.1)
 
             detail = " | ".join(list(self.tail)[-6:])
@@ -220,8 +230,17 @@ class BridgeProc:
                 "：" + detail if detail else ""
             ), {}
 
+    def stop_client(self, ticket):
+        with self.lock:
+            if not self.status()["running"]:
+                return False
+            if not self.ticket or not isinstance(ticket, str) or not hmac.compare_digest(ticket.encode(), self.ticket.encode()):
+                return None
+            return self.stop()
+
     def stop(self):
         with self.lock:
+            self.ticket = None
             proc = self.proc
             if proc is None:
                 return False
@@ -407,10 +426,19 @@ class ManagerHandler(BaseHTTPRequestHandler):
         if getattr(self.server, "verbose", False):
             super().log_message(fmt, *args)
 
+    def _allowed_request(self, require_origin=False):
+        if self.headers.get("Host") not in self.server.local_hosts:
+            return False
+        origins = self.headers.get_all("Origin", [])
+        return (not origins and not require_origin) or (len(origins) == 1 and origins[0] in self.server.origins)
+
     def _cors(self):
-        self.send_header("Access-Control-Allow-Origin", "*")
-        self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
-        self.send_header("Access-Control-Allow-Headers", "Content-Type")
+        origin = self.headers.get("Origin")
+        self.send_header("Vary", "Origin")
+        if origin in self.server.origins:
+            self.send_header("Access-Control-Allow-Origin", origin)
+            self.send_header("Access-Control-Allow-Methods", "GET, POST, OPTIONS")
+            self.send_header("Access-Control-Allow-Headers", "Content-Type")
 
     def _send(self, code, obj, content_type="application/json; charset=utf-8"):
         if isinstance(obj, (dict, list)):
@@ -421,6 +449,8 @@ class ManagerHandler(BaseHTTPRequestHandler):
             body = obj
         self.send_response(code)
         self.send_header("Content-Type", content_type)
+        if self.path.startswith("/api/"):
+            self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
         self._cors()
         self.end_headers()
@@ -428,6 +458,9 @@ class ManagerHandler(BaseHTTPRequestHandler):
             self.wfile.write(body)
 
     def do_OPTIONS(self):
+        if not self._allowed_request(require_origin=True):
+            self._send(403, {"ok": False, "error": "页面来源不受信任"})
+            return
         self.send_response(204)
         self._cors()
         self.end_headers()
@@ -435,16 +468,22 @@ class ManagerHandler(BaseHTTPRequestHandler):
     def _body(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            return json.loads(self.rfile.read(length).decode("utf-8") or "{}")
-        except Exception:
-            return {}
+            if not 0 <= length <= 4096:
+                return None
+            body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
+            return body if isinstance(body, dict) else None
+        except (ValueError, OSError):
+            return None
 
     def do_GET(self):
         parsed = urlparse(self.path)
         path = parsed.path
+        if not self._allowed_request():
+            self._send(403, {"ok": False, "error": "页面来源不受信任"})
+            return
         mgr = self.server.mgr
         if path == "/api/ping":
-            self._send(200, {"ok": True, "version": VERSION,
+            self._send(200, {"ok": True, "version": VERSION, "session_ticket": True,
                              "bridge": mgr.status()})
         elif path == "/api/devices":
             query = parse_qs(parsed.query)
@@ -462,9 +501,17 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
     def do_POST(self):
         path = urlparse(self.path).path
+        if not self._allowed_request(require_origin=True):
+            self.close_connection = True
+            self._send(403, {"ok": False, "error": "页面来源不受信任"})
+            return
         mgr = self.server.mgr
+        data = self._body()
+        if data is None:
+            self.close_connection = True
+            self._send(400, {"ok": False, "error": "无效的请求"})
+            return
         if path == "/api/bridge/start":
-            data = self._body()
             iface = str(data.get("interface") or "")
             allowed = [key for key, _ in INTERFACES] + ["demo"]
             if iface not in allowed:
@@ -474,12 +521,18 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 bitrate = int(data.get("bitrate") or 500000)
             except Exception:
                 bitrate = 500000
-            ok, err, info = mgr.start(iface, str(data.get("channel") or ""), bitrate)
-            self._send(200 if ok else 500,
-                       {"ok": ok, "error": err, "bridge": info})
+            with mgr.lock:
+                if mgr.status()["running"]:
+                    self._send(409, {"ok": False, "error": "另一个页面已占用桥接，请在原页面断开后重试"})
+                    return
+                ok, err, info = mgr.start(iface, str(data.get("channel") or ""), bitrate)
+            self._send(200 if ok else 500, {"ok": ok, "error": err, "bridge": info})
         elif path == "/api/bridge/stop":
-            stopped = mgr.stop()
-            self._send(200, {"ok": True, "stopped": stopped})
+            stopped = mgr.stop_client(data.get("ticket"))
+            if stopped is None:
+                self._send(403, {"ok": False, "error": "只有持有连接的页面才能停止桥接"})
+            else:
+                self._send(200, {"ok": True, "stopped": stopped})
         else:
             self._send(404, {"ok": False, "error": "not found"})
 
@@ -515,7 +568,17 @@ def main():
     except OSError as exc:
         print("[ERR] 无法监听 {}:{}：{}".format(args.host, args.port, exc), file=sys.stderr)
         raise SystemExit(1)
-    httpd.mgr = BridgeProc(args.ws_port)
+    port = httpd.server_port
+    local_hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
+    if port == 80:
+        local_hosts.update({"127.0.0.1", "localhost"})
+    httpd.local_hosts = local_hosts
+    httpd.origins = {"http://" + h for h in local_hosts} | {OFFICIAL_ORIGIN}
+    if args.page_url:
+        page = urlparse(args.page_url)
+        if page.scheme in ("http", "https") and page.hostname and not page.username:
+            httpd.origins.add("%s://%s" % (page.scheme, page.netloc))
+    httpd.mgr = BridgeProc(args.ws_port, httpd.origins)
     httpd.verbose = args.verbose
     atexit.register(httpd.mgr.stop)
     for sig_name in ("SIGTERM", "SIGBREAK"):

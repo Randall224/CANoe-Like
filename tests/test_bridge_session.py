@@ -1,0 +1,123 @@
+"""No-hardware regressions for ownership of the managed demo session."""
+import http.client
+import json
+from pathlib import Path
+import socket
+import subprocess
+import sys
+import time
+import unittest
+
+try:
+    from websockets.sync.client import connect
+except ImportError:
+    connect = None
+
+ROOT = Path(__file__).resolve().parents[1]
+
+
+def free_port():
+    with socket.socket() as sock:
+        sock.bind(("127.0.0.1", 0))
+        return sock.getsockname()[1]
+
+
+@unittest.skipIf(connect is None, "install websockets>=12 for the managed demo integration")
+class ManagedDemoTests(unittest.TestCase):
+    def setUp(self):
+        self.port = free_port()
+        ws_port = free_port()
+        while ws_port == self.port:
+            ws_port = free_port()
+        self.origin = f"http://127.0.0.1:{self.port}"
+        manager = subprocess.Popen(
+            [sys.executable, "-B", str(ROOT / "bridge/manager.py"), "--port", str(self.port), "--ws-port", str(ws_port)],
+            stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+        )
+        self.addCleanup(self.shutdown_manager, manager)
+        self.wait_for(lambda: self.poll_ping() is not None)
+
+    @staticmethod
+    def shutdown_manager(manager):
+        if manager.poll() is None:
+            manager.terminate()
+            manager.wait(timeout=10)
+
+    def request(self, path, body=None, origin=None):
+        headers = {"Origin": origin or self.origin}
+        if body is not None:
+            headers["Content-Type"] = "application/json"
+        conn = http.client.HTTPConnection("127.0.0.1", self.port, timeout=8)
+        try:
+            conn.request("POST" if body is not None else "GET", path,
+                         json.dumps(body) if body is not None else None, headers)
+            response = conn.getresponse()
+            return response.status, json.loads(response.read()), response.getheaders()
+        finally:
+            conn.close()
+
+    def poll_ping(self):
+        try:
+            return self.request("/api/ping")[1]
+        except OSError:
+            return None
+
+    def wait_for(self, predicate):
+        end = time.monotonic() + 10
+        while time.monotonic() < end:
+            if predicate():
+                return
+            time.sleep(0.05)
+        self.fail("Timed out waiting for bridge state")
+
+    def start(self):
+        status, reply, _ = self.request("/api/bridge/start", {"interface": "demo"})
+        self.assertEqual(status, 200, reply)
+        return reply["bridge"]
+
+    @staticmethod
+    def read_type(ws, kind):
+        end = time.monotonic() + 4
+        while time.monotonic() < end:
+            event = json.loads(ws.recv(timeout=4))
+            if event["type"] == kind:
+                return event
+        raise AssertionError(f"No {kind} event")
+
+    def test_only_owner_controls_running_demo_and_reconnect_does_not_resume(self):
+        bridge = self.start()
+        self.addCleanup(lambda: self.request("/api/bridge/stop", {"ticket": bridge["ticket"]}))
+        with connect(bridge["url"], origin=self.origin) as ws:
+            self.assertIn("session_owner_v1", self.read_type(ws, "hello")["capabilities"])
+            ws.send(json.dumps({"cmd": "start", "interface": "demo", "ticket": bridge["ticket"]}))
+            self.assertEqual(self.read_type(ws, "status")["state"], "open")
+            self.assertNotIn("ticket", self.request("/api/bridge/status")[1]["bridge"])
+            self.assertEqual(self.request("/api/bridge/start", {"interface": "demo"})[0], 409)
+            self.assertEqual(self.request("/api/bridge/stop", {})[0], 403)
+            ws.send(json.dumps({"cmd": "tx_cycle_replace", "rows": [
+                {"key": 1, "period_ms": 50, "frame": {"id": 0x234, "ext": False, "data": [0xAB]}}
+            ]}))
+            self.assertTrue(self.read_type(ws, "tx_cycle")["ok"])
+            end = time.monotonic() + 4
+            while time.monotonic() < end:
+                batch = self.read_type(ws, "frames")["items"]
+                if any(f["id"] == 0x234 and f["data"] == [0xAB] and f["dir"] == "Tx" for f in batch):
+                    break
+            else:
+                self.fail("Owner's periodic send stopped")
+        self.wait_for(lambda: not self.poll_ping()["bridge"]["running"])
+        bridge = self.start()
+        with connect(bridge["url"], origin=self.origin) as ws:
+            self.read_type(ws, "hello")
+            ws.send(json.dumps({"cmd": "start", "ticket": bridge["ticket"]}))
+            self.assertEqual(self.read_type(ws, "status")["state"], "open")
+            for _ in range(10):
+                self.assertTrue(all(f["dir"] == "Rx" for f in self.read_type(ws, "frames")["items"]))
+        self.wait_for(lambda: not self.poll_ping()["bridge"]["running"])
+
+    def test_manager_denies_an_unrecognized_origin(self):
+        status, _, headers = self.request("/api/bridge/start", {"interface": "demo"},
+                                           origin="https://unrecognized.example")
+        self.assertEqual(status, 403)
+        self.assertNotIn("Access-Control-Allow-Origin", dict(headers))
+        self.assertFalse(self.poll_ping()["bridge"]["running"])

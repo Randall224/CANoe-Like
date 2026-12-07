@@ -40,6 +40,7 @@
 
 import argparse
 import asyncio
+import hmac
 import json
 import math
 import os
@@ -85,7 +86,7 @@ try:
 except ImportError:
     from periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
 
-BRIDGE_VERSION = "1.3"
+BRIDGE_VERSION = "1.4"
 SEND_BATCH = 300          # 一次最多合并多少帧
 SEND_INTERVAL = 0.02      # 合并窗口（秒）
 MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
@@ -98,9 +99,7 @@ class Session:
         self.ws = ws
         self.loop = loop
         self.bus = None
-        self.tx_bus = None
         self.tx_lock = threading.Lock()
-        self.bus_kwargs = {}
         self.cfg = {}
         self.thread = None
         self.stop_flag = threading.Event()
@@ -208,7 +207,6 @@ class Session:
                 kwargs["channel"] = int(channel) if str(channel).isdigit() else channel
             if bitrate:
                 kwargs["bitrate"] = int(bitrate)
-            self.bus_kwargs = dict(kwargs)
             try:
                 self.bus = can.Bus(**kwargs)
             except Exception as exc:
@@ -239,14 +237,12 @@ class Session:
             await self.loop.run_in_executor(None, self.thread.join, 1.5)
         self.thread = None
         with self.tx_lock:
-            for attr in ("bus", "tx_bus"):
-                bus = getattr(self, attr)
-                if bus is not None:
-                    try:
-                        bus.shutdown()
-                    except Exception:
-                        pass
-                    setattr(self, attr, None)
+            if self.bus is not None:
+                try:
+                    self.bus.shutdown()
+                except Exception:
+                    pass
+                self.bus = None
         self.state = "closed"
 
     # ---------- 发送 ----------
@@ -311,20 +307,22 @@ class Session:
                                                "total": self.total, "dropped": self.dropped}))
 
 
-_ACTIVE_SESSIONS = set()
 _STOP_EVENT = None
+_OWNER = None
+_MANAGED_TICKET = os.environ.get("CANOE_BRIDGE_TICKET")
+_MANAGED_CONFIG = None
 
 
 async def handler(ws, *args):
+    global _OWNER
     loop = asyncio.get_running_loop()
     sess = Session(ws, loop)
-    _ACTIVE_SESSIONS.add(sess)
-    await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
-                              "python_can": can is not None, "capabilities": [CAPABILITY, "can_frame_flags_v1"],
-                              "tx_frame_formats": ["classic"]}))
-    pump_task = asyncio.create_task(sess.pump())
-    cycle_task = asyncio.create_task(sess.cycle.run())
+    tasks = []
     try:
+        await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
+                                  "python_can": can is not None,
+                                  "capabilities": [CAPABILITY, "can_frame_flags_v1", "session_owner_v1"],
+                                  "tx_frame_formats": ["classic"]}))
         async for raw in ws:
             try:
                 msg = json.loads(raw)
@@ -335,7 +333,17 @@ async def handler(ws, *args):
             cmd = msg.get("cmd")
             if cmd == "start":
                 try:
+                    if _OWNER is not None:
+                        raise RuntimeError("总线已被一个会话占用，请先断开")
+                    ticket = msg.get("ticket")
+                    if _MANAGED_TICKET and (not isinstance(ticket, str) or not
+                                           hmac.compare_digest(ticket.encode(), _MANAGED_TICKET.encode())):
+                        raise RuntimeError("连接凭据无效，请从 Real Bus 重新连接")
+                    _OWNER = sess
+                    if _MANAGED_CONFIG:
+                        msg.update(_MANAGED_CONFIG)
                     await sess.start(msg)
+                    tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
                         "type": "status", "state": "open",
                         "interface": msg.get("interface") or "demo",
@@ -348,12 +356,20 @@ async def handler(ws, *args):
                     await ws.send(json.dumps({"type": "status", "state": "error",
                                               "message": str(exc)}))
                     print(f"[bridge] open failed: {exc}")
-            elif cmd == "stop":
-                await sess.stop()
+                    if _OWNER is sess and not tasks:
+                        break
+                continue
+            if cmd == "ping":
+                await ws.send(json.dumps({"type": "pong"}))
+                continue
+            if _OWNER is not sess:
+                continue
+            if cmd == "stop":
+                sess.cycle.clear()
+                sess.stop_flag.set()
                 await ws.send(json.dumps({"type": "status", "state": "closed"}))
                 print("[bridge] closed")
-            elif cmd == "ping":
-                await ws.send(json.dumps({"type": "pong"}))
+                break
             elif isinstance(cmd, str) and cmd in COMMANDS:
                 reply = {"type": "tx_cycle", "cmd": cmd, "request_id": msg.get("request_id")}
                 try:
@@ -375,16 +391,21 @@ async def handler(ws, *args):
     except Exception:
         pass
     finally:
-        _ACTIVE_SESSIONS.discard(sess)
         sess.cycle.clear()
-        pump_task.cancel()
-        cycle_task.cancel()
-        await asyncio.gather(pump_task, cycle_task, return_exceptions=True)
-        await sess.stop()
+        for task in tasks:
+            task.cancel()
+        await asyncio.gather(*tasks, return_exceptions=True)
+        if _OWNER is sess:
+            try:
+                await sess.stop()
+            finally:
+                _OWNER = None
+                if _MANAGED_TICKET:
+                    _STOP_EVENT.set()
 
 
 async def main_async(args):
-    global _STOP_EVENT
+    global _STOP_EVENT, _MANAGED_CONFIG
     loop = asyncio.get_running_loop()
     _STOP_EVENT = asyncio.Event()
 
@@ -402,23 +423,29 @@ async def main_async(args):
             except Exception:
                 pass
 
-    async with ws_serve(handler, args.host, args.port, max_queue=64, ping_interval=5, ping_timeout=5):
+    if _MANAGED_TICKET:
+        origins = json.loads(os.environ["CANOE_BRIDGE_ORIGINS"])
+        _MANAGED_CONFIG = {"interface": args.interface, "channel": args.channel, "bitrate": int(args.bitrate)}
+        def expire_unclaimed():
+            if _OWNER is None:
+                _STOP_EVENT.set()
+        loop.call_later(20, expire_unclaimed)
+    else:
+        origins = [None, "https://canoe-like.pages.dev", "http://127.0.0.1:8766", "http://localhost:8766", *args.allow_origin]
+    async with ws_serve(handler, args.host, args.port, origins=origins, max_queue=64, ping_interval=5, ping_timeout=5):
         print(f"[bridge] listening on ws://{args.host}:{args.port}")
         print(f"[bridge] python-can: {'可用' if can else '未安装（只有 demo 接口可用）'}")
         if args.interface:
             print(f"[bridge] 默认接口: {args.interface} {args.channel or ''} {args.bitrate or ''}")
         await _STOP_EVENT.wait()
-        for s in list(_ACTIVE_SESSIONS):
-            try:
-                await s.stop()
-            except Exception:
-                pass
+        # Exiting the server closes each socket; the owning handler releases the bus.
 
 
 def main():
     ap = argparse.ArgumentParser(description="CANoe Like CAN→WebSocket 桥接服务")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
+    ap.add_argument("--allow-origin", action="append", default=[], help="额外允许的浏览器页面来源（独立运行时）")
     ap.add_argument("--interface", default="", help="pcan / kvaser / slcan / vector / socketcan / demo")
     ap.add_argument("--channel", default="", help="PCAN_USBBUS1 / 0 / COM3 / can0")
     ap.add_argument("--bitrate", default="", help="125000 / 250000 / 500000 / 1000000")

@@ -11,7 +11,7 @@
     selectedSigs: new Map(), expandedMsgs: new Set(), signalMatches: new Map(),
     sortKey: null, sortAsc: true,
     allSeries: [], activeSeries: [], selectedIndex: -1,
-    playing: false, mode: 'standard', time: 0, firstTime: 0, lastTime: 0,
+    playing: false, mode: 'standard', stepIndex: null, time: 0, firstTime: 0, lastTime: 0,
     speed: 1, instant: false, loop: false, animateMs: 100, lastRaf: 0, animateAcc: 0,
     follow: true, lastValueUpdate: 0,
     manualW: { frames: false, signals: false },   // 手动拖过宽度后，自适应不再覆盖
@@ -27,7 +27,8 @@
   var view = null;
   var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
   var mgrBase = null;        // 本地桥接管理器地址
-  var mgrOk = false;         // 管理器是否可用（可用时由它启动/停止桥接）
+  var mgrOk = false;
+  var mgrLegacy = false, liveManager = null, liveConnecting = false;         // 管理器是否可用（可用时由它启动/停止桥接）
   var liveDevices = null;    // /api/devices 的硬件列表
   var hwResolve = null;      // “未检测到硬件”询问框的回调
 
@@ -65,6 +66,10 @@
     var arr = state.framesById.get(id);
     if (!arr || !arr.length) return null;
     var i = upperBoundTime(arr, t);
+    if (state.stepIndex != null && state.frameOrdinal && t === state.time &&
+        !(view && (view.cursorMode === 'A' || view.cursorMode === 'B') && view.cursorA != null)) {
+      while (i > 0 && arr[i - 1].time === t && state.frameOrdinal.get(arr[i - 1]) > state.stepIndex) i--;
+    }
     return i > 0 ? arr[i - 1] : null;
   }
 
@@ -388,16 +393,21 @@
     var i = state.dbs.findIndex(function (x) { return x.name === name; });
     if (i >= 0) { state.dbs[i] = entry; state.dbIndex = i; }
     else { state.dbs.push(entry); state.dbIndex = state.dbs.length - 1; }
-    entry.stoppedCycle = applyDb();
+    entry.txChange = applyDb();
     return entry;
   }
-  function applyDb() {
+  function invalidateTxForDatabase() {
     var stopped = !!state.tx.cycle;
-    if (stopped) {
-      txCancelCycle();
-      state.tx.rows.forEach(function (row) { row.enabled = false; });
-    }
-    state.tx.rows.forEach(function (row) { row.muxSelection = null; });
+    var invalidated = state.tx.rows.some(function (row) { return row.enabled; });
+    if (stopped) txCancelCycle();
+    state.tx.rows.forEach(function (row) {
+      row.enabled = false;
+      row.muxSelection = null;
+    });
+    return { stopped: stopped, invalidated: invalidated };
+  }
+  function applyDb() {
+    var txChange = invalidateTxForDatabase();
     var cur = state.dbs[state.dbIndex] || null;
     state.db = cur ? cur.db : null;
     state.selectedSigs.clear(); state.expandedMsgs.clear();
@@ -414,8 +424,10 @@
     if (issues.length) $('statusDb').textContent += ' · ⚠ ' + issues.length + ' 项限制';
     refreshFileChips();
     if (cur) autoFitWidths();
-    if (stopped) toast('数据库已切换，周期发送已停止。请核对发送数据并重新勾选。', true);
-    return stopped;
+    if (txChange.stopped || txChange.invalidated) toast(txChange.stopped
+      ? '数据库已切换，周期发送已停止。请核对发送数据并重新勾选。'
+      : '数据库已切换，发送行已取消勾选。请核对发送数据后重新勾选。', true);
+    return txChange;
   }
   function addTrace(name, frames, meta) {
     var entry = {
@@ -512,7 +524,7 @@
     updateFoot();
   }
   function syncCurrentFrame() {
-    var idx = state.frames.length ? Math.max(0, upperBoundTime(state.frames, state.time) - 1) : -1;
+    var idx = state.stepIndex != null ? state.stepIndex : state.frames.length ? Math.max(0, upperBoundTime(state.frames, state.time) - 1) : -1;
     if (idx === state.currentIndex) { updateSelectedValues(); renderReceiveThrottled(); return; }
     state.currentIndex = idx;
     if (state.follow && state.frames[idx]) {
@@ -543,9 +555,22 @@
     view.setCurrentTime(state.time); syncCurrentFrame(); updateSelectedValues();
     requestAnimationFrame(tick);
   }
+  function stepPlayback() {
+    if (state.live.on || !state.frames.length) return;
+    stopPlayback(false);
+    var next = state.stepIndex != null ? state.stepIndex + 1 :
+      state.time <= state.firstTime && state.currentIndex < 0 ? 0 : upperBoundTime(state.frames, state.time);
+    state.stepIndex = Math.min(next, state.frames.length - 1);
+    state.time = state.frames[state.stepIndex].time;
+    view.setCurrentTime(state.time);
+    syncCurrentFrame();
+    updateSelectedValues(true);
+    renderReceive(true);
+  }
   function startPlayback(mode) {
     if (state.live.on) { toast('实时总线模式下不使用回放', true); return; }
     if (!state.frames.length) { toast('请先导入日志数据', true); return; }
+    state.stepIndex = null;
     state.mode = mode || 'standard';
     if (state.instant) {
       // 全部数据：不逐帧回放，直接呈现整段时间轴
@@ -570,7 +595,7 @@
   function stopPlayback(reset) {
     setPlayingUI(false);
     if (reset) {
-      state.time = state.firstTime; state.currentIndex = -1;
+      state.time = state.firstTime; state.currentIndex = -1; state.stepIndex = null;
       view.setCurrentTime(state.time); updateSelectedValues(true);
     }
   }
@@ -583,7 +608,9 @@
   }
   function buildFrameIndex() {
     state.framesById = new Map();
-    state.frames.forEach(function (f) {
+    state.frameOrdinal = state.live.on ? null : new WeakMap();
+    state.frames.forEach(function (f, i) {
+      if (state.frameOrdinal) state.frameOrdinal.set(f, i);
       var key = Parsers.frameKey(f), arr = state.framesById.get(key);
       if (!arr) { arr = []; state.framesById.set(key, arr); }
       arr.push(f);
@@ -653,20 +680,16 @@
     }
     return mgrBase;
   }
-  function api(path, opts, timeoutMs) {
-    return new Promise(function (resolve, reject) {
-      var settled = false;
-      var timer = setTimeout(function () {
-        if (!settled) { settled = true; reject(new Error('请求超时')); }
-      }, timeoutMs || 3000);
-      fetch(managerBase() + path, opts || {}).then(function (r) {
+  function api(path, opts, timeoutMs, base) {
+    var controller = new AbortController();
+    var timer = setTimeout(function () { controller.abort(); }, timeoutMs || 3000);
+    return fetch((base || managerBase()) + path, Object.assign({}, opts, { signal: controller.signal }))
+      .then(function (r) {
         return r.json().then(function (j) { return { status: r.status, ok: r.ok, data: j }; });
-      }).then(function (res) {
-        if (!settled) { settled = true; clearTimeout(timer); resolve(res); }
       }).catch(function (e) {
-        if (!settled) { settled = true; clearTimeout(timer); reject(e); }
-      });
-    });
+        if (e.name === 'AbortError') throw new Error('请求超时');
+        throw e;
+      }).finally(function () { clearTimeout(timer); });
   }
 
   function openLiveDialog() {
@@ -682,7 +705,7 @@
   }
 
   function probeManager() {
-    mgrOk = false;
+    mgrOk = false; mgrLegacy = false;
     var hint = $('managerHint');
     hint.className = 'modal-hint'; hint.textContent = '正在检测桥接管理器…';
     setGrantHint(false);
@@ -691,6 +714,13 @@
     $('liveUrlRow').classList.remove('hidden');
     api('/api/ping', {}, 1200).then(function (res) {
       if (!res.ok || !res.data.ok) throw new Error('管理器不可用');
+      mgrLegacy = res.data.session_ticket !== true;
+      if (mgrLegacy) {
+        hint.className = 'modal-hint err';
+        hint.textContent = '桥接版本过旧，请重新下载 bridge.zip 并重启';
+        setSetupHint(true);
+        return;
+      }
       mgrOk = true;
       setGrantHint(false);
       setSetupHint(false);
@@ -698,6 +728,10 @@
       hint.textContent = '桥接管理器已就绪：选接口 → 自动检测 → 自动启动桥接';
       $('btnDetectDevices').classList.remove('hidden');
       $('liveUrlRow').classList.add('hidden');
+      if (res.data.bridge && res.data.bridge.running && !liveManager) {
+        hint.textContent = '另一个页面已占用桥接；请在原页面断开后重试';
+        return;
+      }
       return detectLiveDevices();
     }).catch(function () {
       mgrOk = false;
@@ -807,12 +841,18 @@
     if (r) r(!!yes);
   }
 
+  function setLiveConnecting(on) {
+    liveConnecting = on;
+    $('liveConnect').disabled = on || state.live.on;
+  }
+
   function openLiveLink(url, cfg, hint) {
     if (!state.live.link) {
       state.live.link = new LiveLink({
         onStatus: function (st) {
           if (st.state === 'open') {
             startLiveSession(st);
+            setLiveConnecting(false);
             hint.className = 'modal-hint ok';
             hint.textContent = '已连接：' + st.interface +
               (st.channel ? ' / ' + st.channel : '') +
@@ -823,9 +863,9 @@
             hint.className = 'modal-hint err';
             hint.textContent = '打开总线失败：' + (st.message || '');
             toast('打开总线失败：' + (st.message || ''), true);
-            stopLiveSession();
+            disconnectLive();
           } else if (st.state === 'closed') {
-            stopLiveSession();
+            disconnectLive();
             hint.className = 'modal-hint';
             hint.textContent = '已断开';
           }
@@ -855,12 +895,13 @@
           }
         },
         onError: function (m) {
+          disconnectLive();
           hint.className = 'modal-hint err'; hint.textContent = m; toast(m, true);
           if (onCloudPage()) setGrantHint(true);
           setSetupHint(true);
         },
         onClose: function () {
-          if (state.live.on) stopLiveSession();
+          disconnectLive();
           hint.className = 'modal-hint'; hint.textContent = '未连接';
         }
       });
@@ -870,7 +911,9 @@
   }
 
   function connectLive() {
-    if (state.tx.cycle) { txCancelCycle(); renderTx(); }
+    if (liveConnecting || state.live.on) return;
+    if (mgrLegacy) { toast('请重新下载 bridge.zip 并重启桥接', true); return; }
+    setLiveConnecting(true);
     var cfg = {
       interface: $('liveIface').value,
       channel: $('liveChannel').value.trim(),
@@ -883,8 +926,15 @@
 
     var chain = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
     if (mgrOk) {
+      var base = managerBase();
       if (cfg.interface !== 'demo') {
         chain = chain.then(function () {
+          return api('/api/bridge/status', {}, 3000, base);
+        }).then(function (res) {
+          if (!res.ok || !res.data.ok) throw new Error('无法确认桥接状态');
+          if (res.data.bridge && res.data.bridge.running) {
+            throw new Error('另一个页面已占用桥接，请在原页面断开后重试');
+          }
           hint.textContent = '正在确认硬件…';
           return detectLiveDevices();
         }).then(function () {
@@ -904,22 +954,25 @@
       }
       chain = chain.then(function (proceed) {
         if (proceed === false) return false;
-        if (state.live.link) state.live.link.close();
         hint.textContent = '正在启动桥接程序…';
         return api('/api/bridge/start', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(cfg)
-        }, 10000).then(function (res) {
+        }, 10000, base).then(function (res) {
           if (!res.ok || !res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+          if (!res.data.bridge || !res.data.bridge.ticket) throw new Error('请更新桥接程序后重试');
+          cfg.ticket = res.data.bridge.ticket;
+          liveManager = { base: base, ticket: cfg.ticket };
           url = res.data.bridge.url || url;
           return true;
         });
       });
     }
     chain.then(function (proceed) {
-      if (proceed === false) return;
+      if (proceed === false) { setLiveConnecting(false); return; }
       openLiveLink(url, cfg, hint);
     }).catch(function (e) {
+      disconnectLive();
       hint.className = 'modal-hint err';
       hint.textContent = '启动/连接失败：' + (e.message || e);
       toast('启动/连接失败：' + (e.message || e), true);
@@ -930,6 +983,7 @@
     stopPlayback(false);
     setTraceChannels([]);
     state.live.on = true;
+    state.stepIndex = null;
     state.live.interface = info.interface || '';
     state.live.channel = info.channel || '';
     state.live.frames = [];
@@ -937,7 +991,7 @@
     state.live.capped = false;
     state.frames = state.live.frames;
     state.framesById = new Map();
-    state.time = 0; state.firstTime = 0; state.lastTime = 0;
+    state.time = 0; state.firstTime = 0; state.lastTime = 0; state.currentIndex = -1;
     state.allSeries = []; state.activeSeries = [];
     view.clearCursors();
     view.setData([], false);
@@ -959,13 +1013,18 @@
       state.live.link.stop();
       state.live.link.close();
     }
-    stopLiveSession();
-    if (mgrOk) {
-      var p = api('/api/bridge/stop', { method: 'POST' }, 5000).catch(function () {});
-      liveStopPromise = p.then(function () { if (liveStopPromise === p) liveStopPromise = null; });
-      return liveStopPromise;
-    }
-    return Promise.resolve();
+    if (state.live.on) stopLiveSession();
+    setLiveConnecting(false);
+    var owner = liveManager;
+    liveManager = null;
+    if (!owner) return liveStopPromise || Promise.resolve();
+    var p = api('/api/bridge/stop', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ticket: owner.ticket })
+    }, 5000, owner.base).catch(function () {});
+    liveStopPromise = p;
+    p.then(function () { if (liveStopPromise === p) liveStopPromise = null; });
+    return p;
   }
   // 断开时把这段会话存成一份"实时会话"数据：Receive / Image 都还能看，
   // 按 ID 覆盖时保留断开那一刻各 ID 的值，切到逐帧能看到整段报文
@@ -1100,7 +1159,7 @@
     state.frames = frames; buildFrameIndex();
     state.firstTime = frames.length ? frames[0].time : 0;
     state.lastTime = frames.length ? frames[frames.length - 1].time : 0;
-    state.time = state.firstTime; state.currentIndex = -1;
+    state.time = state.firstTime; state.currentIndex = -1; state.stepIndex = null;
     rebuildSeries();
     $('traceFilter').value = ''; applyFilter();
     updatePlot(false); renderSelected();
@@ -1367,14 +1426,7 @@
     $('btnAnimate').onclick = function () { startPlayback('animate'); };
     $('btnStop').onclick = function () { stopPlayback(true); toast('已停止并回到起点'); };
     $('btnBreak').onclick = function () { stopPlayback(false); toast('已暂停'); };
-    $('btnStep').onclick = function () {
-      if (!state.frames.length) return;
-      stopPlayback(false);
-      var idx = upperBoundTime(state.frames, state.time);
-      if (idx >= state.frames.length) idx = state.frames.length - 1;
-      state.time = state.frames[idx].time;
-      view.setCurrentTime(state.time); syncCurrentFrame(); updateSelectedValues(true);
-    };
+    $('btnStep').onclick = stepPlayback;
     $('selSpeed').onchange = function () {
       if (this.value === 'all') { state.instant = true; state.speed = 1; toast('速度：All data（点 Start 立即呈现整段数据）'); }
       else { state.instant = false; state.speed = parseFloat(this.value); }
@@ -1572,8 +1624,9 @@
     $('liveIface').onchange = updateDeviceHint;
     $('liveBitrate').onchange = function () { if (mgrOk) detectLiveDevices(); };
     window.addEventListener('beforeunload', function () {
-      if (mgrOk && state.live.on) {
-        try { navigator.sendBeacon(managerBase() + '/api/bridge/stop', ''); } catch (e) {}
+      if (liveManager) {
+        try { navigator.sendBeacon(liveManager.base + '/api/bridge/stop',
+          JSON.stringify({ ticket: liveManager.ticket })); } catch (e) {}
       }
     });
     $('liveDisconnect').onclick = function () {
@@ -1661,18 +1714,26 @@
         toast((exists ? '已替换数据库：' : '已导入数据库：') + name +
           '（' + db.messages.length + ' 报文 / ' + db.signals.length + ' 信号）' +
           (issues.length ? ' · ' + issues[0] : '') +
-          (entry.stoppedCycle ? ' · 周期发送已停止，请核对后重新勾选' : ''), !!(issues.length || entry.stoppedCycle));
+          (entry.txChange.stopped ? ' · 周期发送已停止，请核对后重新勾选' :
+            entry.txChange.invalidated ? ' · 发送行已取消勾选，请核对后重新勾选' : ''),
+          !!(issues.length || entry.txChange.stopped || entry.txChange.invalidated));
       });
       e.target.value = '';
     });
     $('fileTrace').addEventListener('change', function (e) {
       readFile(e.target.files[0], function (text, name) {
         var parsed = Parsers.parseTrace(text, name);
-        if (!parsed.frames.length) { toast('未解析到有效报文，请检查日志格式', true); return; }
+        if (!parsed.frames.length) {
+          toast('未解析到有效报文（' + parsed.meta.skipped + ' 行无法识别；' + parsed.meta.unsupported + ' 行类型未支持）', true);
+          return;
+        }
         var exists = state.traces.some(function (x) { return x.name === name; });
         if (state.live.on) disconnectLive();
         addTrace(name, parsed.frames, parsed.meta); autoFitWidths();
-        toast((exists ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧；跳过 ' + parsed.meta.skipped + ' 行，含表头）');
+        toast((exists ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧' +
+          (parsed.meta.skipped ? '；' + parsed.meta.skipped + ' 行无法识别' : '') +
+          (parsed.meta.unsupported ? '；' + parsed.meta.unsupported + ' 行类型未支持' : '') + '）',
+          !!(parsed.meta.skipped || parsed.meta.unsupported));
       });
       e.target.value = '';
     });
@@ -1867,7 +1928,7 @@
   }
   function rxSigsHtml(frame, sigs) {
     return sigs.map(function (sig) {
-      var v = frameValue(sig, frame);
+      var v = Parsers.decodeSignal(sig, frame.data);
       return '<div class="rx-sig"><span class="rx-sig-name">' + escapeHtml(sig.name) +
         '</span><span class="rx-sig-val">' + escapeHtml(Parsers.formatValue(sig, v)) + '</span></div>';
     }).join('') +
@@ -1877,9 +1938,8 @@
     if (!msg) return f.fd ? 'CAN FD' : '';
     if (msg.blocked) return msg.name + ' ⚠';
     if (msg.fd != null && msg.fd !== !!(f.fd || f.bus === 'CAN FD')) return msg.name + ' · 帧格式不匹配';
-    if (!msg.mux) return msg.name;
+    if (!msg.mux) return msg.name + (msg.dlc !== f.data.length ? ' · 数据长度不匹配' : '');
     var b = Parsers.muxBranch(msg, f.data);
-    if ((msg.fd || false) !== !!(f.fd || f.bus === 'CAN FD')) b = null;
     return msg.name + (b ? ' · ' + b.label + ' [Mux ' + b.value + ']' : ' · 复用值或长度未知');
   }
   function rxRowHtml(f) {
@@ -1898,6 +1958,7 @@
   function rxFrameEnd() {
     var all = state.frames || [];
     if (state.live.on) return all.length;
+    if (state.stepIndex != null) return state.stepIndex + 1;
     // 刚导入日志、还没开始播放（时间停在起点）时按整份日志呈现：
     // 否则列表只剩第一帧，看起来像"导入后数据被清空了"。开始播放后回到跟随播放位置。
     if (!state.playing && state.time <= state.firstTime + 1e-9) return all.length;
@@ -2021,7 +2082,7 @@
       if (panel) {
         var vals = panel.querySelectorAll('.rx-sig-val');
         for (var k = 0; k < sigs.length; k++) {
-          vals[k].textContent = Parsers.formatValue(sigs[k], frameValue(sigs[k], f));
+          vals[k].textContent = Parsers.formatValue(sigs[k], Parsers.decodeSignal(sigs[k], f.data));
         }
       }
     });
@@ -2126,7 +2187,8 @@
   }
   function updateTxUI() {
     var on = !!state.live.on;
-    $('txHint').textContent = on ? '已连接 Real Bus：可发送到总线' : '未连接 Real Bus：发送已禁用';
+    $('txHint').textContent = !on ? '未连接 Real Bus：发送已禁用' : state.live.interface === 'demo'
+      ? 'demo：只在软件中模拟发送，不会上物理总线' : '已连接 Real Bus：可发送到总线';
     $('txHint').style.color = on ? 'var(--green)' : '#999';
     ['txSendOnce', 'txCycle'].forEach(function (id) { $(id).disabled = !on; });
     if (!on && state.tx.cycle) txCancelCycle(false);
@@ -2624,7 +2686,7 @@
     };
     $('txAdd').onclick = function () {
       txPauseForEdit();
-      var row = { enabled: true, idText: '0x100', dataText: '00 00 00 00 00 00 00 00', period: '100' };
+      var row = { enabled: false, idText: '', dataText: '', period: '100' };
       txEnsureRid(row);
       state.tx.rows.push(row);
       renderTx();

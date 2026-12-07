@@ -65,6 +65,7 @@ function appHarness() {
   const context = {
     window: {}, Parsers: P, performance: { now: () => now },
     document: { querySelectorAll: () => [], getElementById: id => {
+      if (id === "rxList") return null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
         const el = { classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
         if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text) });
@@ -79,7 +80,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -495,4 +496,76 @@ test('explicit DBC frame-format attribute does not allow an FD mux frame to be s
   const {api}=appHarness();api.state.msgById.set(m.id,m);
   assert.throws(()=>api.txFrame(row('0x200','24 FF')),/CAN FD/);
   assert.throws(()=>api.txChooseMux(row('0x200','24 FF'),'0'),/无效的复用分支/);
+});
+
+
+test('database changes disarm idle rows, retain raw bytes and allow intentional raw sends', () => {
+  const { api } = appHarness();
+  const raw = row('0x123', 'A0'), db = row('0x456x', '01');
+  db.muxSelection = '1';
+  api.state.tx.rows.push(raw, db);
+  const result = api.invalidateTxForDatabase();
+  assert.equal(result.stopped, false);
+  assert.equal(result.invalidated, true);
+  assert.equal(raw.enabled, false);
+  assert.equal(db.enabled, false);
+  assert.equal(db.muxSelection, null);
+  assert.equal(raw.dataText, 'A0');
+  assert.equal(api.txSetRowEnabled(raw, true), true);
+  assert.equal(api.txFrame(raw).data[0], 0xa0);
+});
+
+test('Step visits every frame including distinct frames with the same timestamp', () => {
+  const { api } = appHarness();
+  api.state.frames = [{id:0x123,time:0,data:[1]}, {id:0x123,time:0,data:[2]}, {id:0x234,time:1,data:[3]}];
+  Object.assign(api.state, {time:0, firstTime:0, lastTime:1, follow:false, currentIndex:-1});
+  api.setView({setCurrentTime(){}});
+  api.buildFrameIndex();
+  api.stepPlayback();
+  assert.equal(api.rxFrameEnd(), 1);
+  assert.equal(api.frameForMsg(0x123, 0).data[0], 1);
+  api.stepPlayback();
+  assert.equal(api.rxFrameEnd(), 2);
+  assert.equal(api.frameForMsg(0x123, 0).data[0], 2);
+  api.stepPlayback();
+  assert.equal(api.rxFrameEnd(), 3);
+  assert.equal(api.state.time, 1);
+  api.stepPlayback();
+  assert.equal(api.rxFrameEnd(), 3);
+});
+
+test('ASC base dec governs both ID and bytes; invalid bytes are not read as hex', () => {
+  const trace = P.parseTrace([
+    'date Sat Dec 5', 'base dec timestamps absolute',
+    '0.000000 1 291 Rx d 2 12 171', '1.000000 1 291x Rx d 1 255',
+    '2.000000 1 291 Rx d 1 256', '3.000000 1 CANFD Rx d 1 12',
+  ].join('\n'), 'dec.asc');
+  assert.deepEqual(Array.from(trace.frames, f => [f.id, f.extended, ...f.data]),
+    [[0x123, false, 12, 171], [0x123, true, 255]]);
+  assert.equal(trace.meta.headers, 2);
+  assert.equal(trace.meta.skipped, 1);
+  assert.equal(trace.meta.unsupported, 1);
+});
+
+test('TRC 1.0 accepts regular frames without a direction; TRC L and l differ for FD', () => {
+  const t1 = P.parseTrace('1) 1841 0001 8 00 00 00 00 00 00 00 00', 'v1.trc');
+  assert.equal(t1.frames[0].id, 1);
+  assert.equal(t1.frames[0].time, 1.841);
+  assert.equal(t1.frames[0].data.length, 8);
+  for (const [col, length] of [['L', 9], ['l', 12]]) {
+    const t2 = P.parseTrace(';$FILEVERSION=2.1\n;$COLUMNS=N,O,T,B,I,d,R,'+col+',D\n' +
+      '1 1000.000 FB 1 0300 Rx - '+length+' '+Array(12).fill('A0').join(' '), 'v2.trc');
+    assert.equal(t2.frames[0].data.length, 12);
+    assert.equal(t2.frames[0].fd, true);
+    assert.equal(t2.frames[0].brs, true);
+  }
+});
+
+test('non-mux DLC mismatch displays raw data only across Receive, card and plot', () => {
+  const m = P.parseDatabase('BO_ 291 Msg: 2 ECU\n SG_ Foo : 0|8@1+ (1,0) [0|255] "" RX', 't.dbc').messages[0];
+  const frame = {id:291,time:0,data:[0x42]};
+  assert.equal(P.activeSignals(m, frame.data, false).length, 0);
+  assert.equal(P.signalActive(m.signals[0], frame.data, false), false);
+  assert.equal(P.buildSeries([frame], m.signals)[0].points.length, 0);
+  assert.equal(P.activeSignals(m, [0x42,0], false).length, 1);
 });
