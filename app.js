@@ -22,7 +22,7 @@
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxSigNameW: null, txSigNameW: null,   // 展开区信号名列宽（手动拖过则固定）
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
-    tx: { rows: [], timer: 0 }
+    tx: { rows: [], timer: 0, cycle: null }
   };
   var view = null;
   var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
@@ -2022,7 +2022,7 @@
       var rid = txEnsureRid(row), msg = state.msgById.get(txParseId(row.idText));
       var sigs = msg ? msg.signals : [], open = txExpanded.has(rid) && sigs.length > 0;
       var data = msg ? txPayloadForSignal(row, msg) : null;
-      var html = '<div class="tx-row' + (state.tx.timer && row.enabled ? ' tx-cycle-on' : '') + '">' +
+      var html = '<div class="tx-row' + (state.tx.cycle && state.tx.cycle.has(row) ? ' tx-cycle-on' : '') + '">' +
         (sigs.length
           ? '<button class="tx-toggle" data-tx-toggle="' + rid + '" title="展开 / 收起信号赋值">' + (open ? '−' : '+') + '</button>'
           : '<span class="tx-toggle-space"></span>') +
@@ -2067,22 +2067,26 @@
   function txSendFrame(frame) {
     return !!(state.live.on && state.live.link && state.live.link.sendFrame(frame));
   }
+  function txPrepareRow(row, periodic) {
+    var period = 0;
+    if (periodic) {
+      var t = String(row.period).trim();
+      if (!/^\d+$/.test(t) || !Number.isSafeInteger(Number(t)) || Number(t) > 2147483647) {
+        throw new Error('周期必须是有效的整数毫秒');
+      }
+      period = Number(t);
+      if (period === 0) return null;
+      if (period < 50) throw new Error('周期须为 0 或至少 50 ms');
+    }
+    return { row: row, frame: txFrame(row), period: period };
+  }
   function txPreparedRows(periodic) {
     var rows = [];
     state.tx.rows.forEach(function (row, i) {
       if (!row.enabled) return;
       try {
-        var period = 0;
-        if (periodic) {
-          var t = String(row.period).trim();
-          if (!/^\d+$/.test(t) || !Number.isSafeInteger(Number(t)) || Number(t) > 2147483647) {
-            throw new Error('周期必须是有效的整数毫秒');
-          }
-          period = Number(t);
-          if (period === 0) return;
-          if (period < 50) throw new Error('周期须为 0 或至少 50 ms');
-        }
-        rows.push({ frame: txFrame(row), period: period });
+        var checked = txPrepareRow(row, periodic);
+        if (checked) rows.push(checked);
       } catch (e) {
         throw new Error('发送列表第 ' + (i + 1) + ' 行：' + e.message);
       }
@@ -2103,38 +2107,70 @@
       '连接不可用，已提交 ' + n + ' / ' + rows.length + ' 帧', n !== rows.length);
   }
   function txStartCycle() {
-    if (state.tx.timer || !state.live.on) return;
+    if (state.tx.cycle || !state.live.on) return;
     var rows;
     try { rows = txPreparedRows(true); }
     catch (e) { toast(e.message, true); return; }
     if (!rows.length) { toast('没有启用周期发送的报文（周期 0 不发送）', true); return; }
     var start = performance.now();
-    rows.forEach(function (r) { r.due = start + r.period; });
-    function schedule() {
-      var next = rows.reduce(function (min, r) { return Math.min(min, r.due); }, Infinity);
-      state.tx.timer = setTimeout(tickTx, Math.max(1, Math.ceil(next - performance.now())));
-    }
-    function tickTx() {
-      var now = performance.now();
-      for (var i = 0; i < rows.length; i++) {
-        var r = rows[i];
-        if (r.due > now) continue;
-        if (!txSendFrame(r.frame)) {
-          txCancelCycle(); renderTx(); toast('连接不可用，周期发送已停止', true);
-          return;
-        }
-        // Skip missed deadlines on tab stalls rather than emitting a catch-up burst.
-        r.due = now + r.period;
-      }
-      schedule();
-    }
-    schedule();
+    state.tx.cycle = new Map();
+    rows.forEach(function (r) {
+      r.due = start + r.period;
+      state.tx.cycle.set(r.row, r);
+    });
+    txScheduleCycle();
     renderTx();
     toast('周期发送已启动');
+  }
+  function txScheduleCycle() {
+    if (state.tx.timer) clearTimeout(state.tx.timer);
+    state.tx.timer = 0;
+    var cycle = state.tx.cycle;
+    if (!cycle || !cycle.size) { state.tx.cycle = null; return; }
+    var next = Infinity;
+    cycle.forEach(function (r) { next = Math.min(next, r.due); });
+    state.tx.timer = setTimeout(txTickCycle, Math.max(1, Math.ceil(next - performance.now())));
+  }
+  function txTickCycle() {
+    state.tx.timer = 0;
+    var cycle = state.tx.cycle;
+    if (!cycle) return;
+    var now = performance.now();
+    for (var r of cycle.values()) {
+      if (r.due > now) continue;
+      if (!txSendFrame(r.frame)) {
+        txCancelCycle(); renderTx(); toast('连接不可用，周期发送已停止', true);
+        return;
+      }
+      // Skip missed deadlines on tab stalls rather than emitting a catch-up burst.
+      r.due = now + r.period;
+    }
+    txScheduleCycle();
+  }
+  function txSetRowEnabled(row, enabled) {
+    var cycle = state.tx.cycle;
+    if (row.enabled === enabled) return row.enabled;
+    if (!cycle) { row.enabled = enabled; return enabled; }
+    if (enabled) {
+      var entry;
+      try { entry = txPrepareRow(row, true); }
+      catch (e) { toast(e.message, true); return false; }
+      if (entry) {
+        entry.due = performance.now() + entry.period;
+        cycle.set(row, entry);
+      }
+    } else {
+      cycle.delete(row);
+    }
+    row.enabled = enabled;
+    // Only re-arm the shared timer. Other rows keep their original deadlines.
+    txScheduleCycle();
+    return enabled;
   }
   function txCancelCycle() {
     if (state.tx.timer) clearTimeout(state.tx.timer);
     state.tx.timer = 0;
+    state.tx.cycle = null;
   }
   function txPauseForEdit() {
     if (!state.tx.timer) return;
@@ -2440,6 +2476,14 @@
     $('txCycle').onclick = txStartCycle;
     $('txStopCycle').onclick = txStopCycle;
     $('txList').addEventListener('input', function (e) {
+      var check = e.target.closest && e.target.closest('input[data-field="enabled"]');
+      if (check) {
+        var checkedRow = state.tx.rows[parseInt(check.dataset.idx, 10)];
+        if (!checkedRow) return;
+        check.checked = txSetRowEnabled(checkedRow, check.checked);
+        check.closest('.tx-row').classList.toggle('tx-cycle-on', !!(state.tx.cycle && state.tx.cycle.has(checkedRow)));
+        return;
+      }
       txPauseForEdit();
       var sigInp = e.target.closest && e.target.closest('[data-sig]');
       if (sigInp) {

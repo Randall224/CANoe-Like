@@ -79,7 +79,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -139,4 +139,49 @@ test('closed or failed WebSocket does not accept a send', () => {
   assert.equal(link.sendFrame({}), false);
   link.ws = { readyState: 1, send() { throw Error('closed'); } };
   assert.equal(link.sendFrame({}), false);
+});
+
+
+test('unchecking 0x123 does not delay or stop 0x234; rechecking restarts only 0x123', () => {
+  const { api, step } = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.link = { sendFrame: f => (sent.push(f.id), true) };
+  const a = row('0x123', 'AA', '100');
+  const b = row('0x234', 'BB', '75');
+  api.state.tx.rows = [a, b];
+  api.txStartCycle();
+  step(75); step(100);
+  assert.deepEqual(sent, [0x234, 0x123]);
+  step(101);
+  assert.equal(api.txSetRowEnabled(a, false), false);
+  step(149);
+  assert.deepEqual(sent, [0x234, 0x123]);
+  step(150); step(200); step(225);
+  assert.deepEqual(sent, [0x234, 0x123, 0x234, 0x234]);
+  step(240);
+  assert.equal(api.txSetRowEnabled(a, true), true);
+  step(300); step(339);
+  assert.deepEqual(sent, [0x234, 0x123, 0x234, 0x234, 0x234]);
+  step(340); step(375);
+  assert.deepEqual(sent, [0x234, 0x123, 0x234, 0x234, 0x234, 0x123, 0x234]);
+});
+
+test('invalid re-enable leaves other rows running; disabling the last row clears the timer', () => {
+  const { api, step, notices } = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.link = { sendFrame: f => (sent.push(f.id), true) };
+  const good = row('0x234', 'AA', '75');
+  const bad = { ...row('0x123', 'ZZ'), enabled: false };
+  const zero = { ...row('0x345', 'AA', '0'), enabled: false };
+  api.state.tx.rows = [good, bad, zero];
+  api.txStartCycle();
+  assert.equal(api.txSetRowEnabled(bad, true), false);
+  assert.match(notices.at(-1), /Data 无效/);
+  assert.equal(api.txSetRowEnabled(zero, true), true);
+  step(75); step(150);
+  assert.deepEqual(sent, [0x234, 0x234]);
+  api.txSetRowEnabled(good, false);
+  assert.equal(api.state.tx.timer, 0);
+  step(225);
+  assert.deepEqual(sent, [0x234, 0x234]);
 });
