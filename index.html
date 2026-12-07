@@ -108,6 +108,7 @@
         <option value="all">All data</option>
       </select></label>
       <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
+      <label class="inline hidden" id="traceChannelLabel" title="只分析选中通道，避免同 ID 跨通道混合">日志通道 <select id="traceChannel"></select></label>
       <label class="inline gap-before" title="Animate 模式：每 N 毫秒推进 N 毫秒数据（再乘以速度倍率）">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="1"></label>
     </div>
   </div>

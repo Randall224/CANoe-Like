@@ -5,7 +5,7 @@
   var PALETTE = ['#b800b8', '#0a6ebd', '#2b7a2b', '#d06a00', '#7b2fbe', '#00838f', '#c62828', '#4e5f70', '#9c27b0', '#00897b'];
 
   var state = {
-    frames: [], framesById: new Map(),
+    frames: [], framesById: new Map(), traceFrames: [], traceChannel: null,
     db: null, msgById: new Map(), filteredMsgs: [],
     dbs: [], traces: [], dbIndex: -1, traceIndex: -1,
     selectedSigs: new Map(), expandedMsgs: new Set(), signalMatches: new Map(),
@@ -36,7 +36,7 @@
     var el = $('toast'); el.textContent = msg; el.className = 'toast' + (isErr ? ' err' : '');
     clearTimeout(toast._t); toast._t = setTimeout(function () { el.classList.add('hidden'); }, 2800);
   }
-  function hexId(id) { return '0x' + id.toString(16).toUpperCase().padStart(3, '0'); }
+  function hexId(id) { return Parsers.idText(id); }
   function bytesHex(d) { return d.map(function (b) { return b.toString(16).toUpperCase().padStart(2, '0'); }).join(' '); }
   function escapeHtml(s) {
     return String(s).replace(/[&<>"']/g, function (c) {
@@ -54,11 +54,16 @@
     while (lo < hi) { var m = (lo + hi) >> 1; if (arr[m].time < t) lo = m + 1; else hi = m; }
     return lo;
   }
+  function upperBoundTime(arr, t) {
+    var lo = 0, hi = arr.length;
+    while (lo < hi) { var m = (lo + hi) >> 1; if (arr[m].time <= t) lo = m + 1; else hi = m; }
+    return lo;
+  }
   function frameForMsg(id, t) {
     var arr = state.framesById.get(id);
     if (!arr || !arr.length) return null;
-    var i = lowerBoundTime(arr, t);
-    return i > 0 ? arr[i - 1] : arr[0];
+    var i = upperBoundTime(arr, t);
+    return i > 0 ? arr[i - 1] : null;
   }
 
   /* ---------- tooltips ---------- */
@@ -162,12 +167,12 @@
       var matched = state.signalMatches.get(m.id);
       var expanded = state.expandedMsgs.has(m.id) || !!matched;
       var cls = 'frame-row' + (i === state.selectedIndex ? ' viewed' : '');
-      var msgTip = hexId(m.id) + ' · ' + m.name + ' · DLC ' + m.dlc +
+      var msgTip = hexId(m.id) + ' · ' + m.name + ' · DLC ' + m.dlc + (m.blocked ? ' · ' + m.blocked : '') +
         (m.signals ? ' · ' + m.signals.length + ' 个信号' : '') + (m.comment ? '\n' + m.comment : '');
       html.push('<div class="' + cls + '" data-i="' + i + '" style="height:20px" data-tip="' + escapeHtml(msgTip) + '">' +
         '<button class="expand-btn" data-expmsg="' + m.id + '" title="展开 / 折叠该报文的信号">' + (expanded ? '▾' : '▸') + '</button>' +
         '<span class="idc">' + hexId(m.id) + '</span>' +
-        '<span class="nm">' + highlight(m.name, q) + '</span>' +
+        '<span class="nm">' + highlight(m.name, q) + (m.blocked ? ' ⚠' : '') + '</span>' +
         '<span>' + m.dlc + '</span>' +
         '<span class="sigcount">' + (m.signals ? m.signals.length : 0) + '</span></div>');
       if (expanded && m.signals) {
@@ -191,7 +196,7 @@
           var tipAttr = on ? ' data-tip="' + escapeHtml(tip) + '" data-tipkey="' + escapeHtml(key) + '"' : '';
           html.push('<div class="sig-pick-row' + (on ? '' : ' off') + '">' +
             '<span></span>' +
-            '<span class="sigpick"><input type="checkbox" data-pick="' + key + '"' + (on ? ' checked' : '') + '>' +
+            '<span class="sigpick"><input type="checkbox" data-pick="' + escapeHtml(key) + '"' + (on ? ' checked' : '') + '>' +
             '<span class="nm"' + tipAttr + '>' + highlight(label, q) + '</span>' +
             (sig.comment ? '<span class="sig-cmt">' + escapeHtml(sig.comment) + '</span>' : '') +
             '</span>' +
@@ -262,6 +267,7 @@
       var msg = state.msgById.get(id), sig = msg && msg.signals.find(function (s) { return s.name === name; });
       if (sig) state.selectedSigs.set(key, { key: key, sig: sig, msg: msg, visible: true });
     }
+    if (state.live.on) rebuildSeries();
     updatePlot(true); renderMsgList(); renderSelected(); autoFitWidths();
   }
 
@@ -270,6 +276,10 @@
     if (view && view.cursorMode === 'A' && view.cursorA != null) return view.cursorA;
     if (view && view.cursorMode === 'B' && view.cursorA != null) return view.cursorA;
     return state.time;
+  }
+  function frameValue(sig, f) {
+    if (!f || !f.data || (sig.messageDlc != null && f.data.length !== sig.messageDlc)) return NaN;
+    return Parsers.decodeSignal(sig, f.data);
   }
   function renderSelected() {
     var box = $('selSignals');
@@ -283,15 +293,15 @@
     var html = [], idx = 0, t = valueTime();
     state.selectedSigs.forEach(function (item) {
       var f = frameForMsg(item.msg.id, t);
-      var v = f ? Parsers.decodeSignal(item.sig, f.data) : NaN;
+      var v = frameValue(item.sig, f);
       var stats = seriesStats(item);
       var color = PALETTE[idx++ % PALETTE.length];
-      html.push('<div class="sel-sig-card' + (item.visible ? '' : ' off') + '" data-key="' + item.key + '">' +
-        '<div class="sel-sig-top"><span class="nm"><i style="background:' + color + '"></i>' + item.sig.name + '</span>' +
-        '<button class="eye-btn" data-eye="' + item.key + '">' + (item.visible ? '显示' : '隐藏') + '</button></div>' +
-        '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + item.msg.name + '</div>' +
-        '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + (f ? Parsers.formatValue(item.sig, v) : '--') + '</b></span>' +
-        '<span>Min <b>' + stats.min + '</b></span><span>Max <b>' + stats.max + '</b></span></div></div>');
+      html.push('<div class="sel-sig-card' + (item.visible ? '' : ' off') + '" data-key="' + escapeHtml(item.key) + '">' +
+        '<div class="sel-sig-top"><span class="nm"><i style="background:' + color + '"></i>' + escapeHtml(item.sig.name) + '</span>' +
+        '<button class="eye-btn" data-eye="' + escapeHtml(item.key) + '">' + (item.visible ? '显示' : '隐藏') + '</button></div>' +
+        '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + escapeHtml(item.msg.name) + '</div>' +
+        '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(f ? Parsers.formatValue(item.sig, v) : '--') + '</b></span>' +
+        '<span>Min <b>' + escapeHtml(stats.min) + '</b></span><span>Max <b>' + escapeHtml(stats.max) + '</b></span></div></div>');
     });
     box.innerHTML = html.join('');
     updateFoot();
@@ -318,14 +328,16 @@
       var item = state.selectedSigs.get(el.dataset.key);
       if (!item) return;
       var f = frameForMsg(item.msg.id, t);
-      el.querySelector('.sel-sig-val').textContent = f ? Parsers.formatValue(item.sig, Parsers.decodeSignal(item.sig, f.data)) : '--';
+      el.querySelector('.sel-sig-val').textContent = f ? Parsers.formatValue(item.sig, frameValue(item.sig, f)) : '--';
     });
     updateFoot();
   }
 
   /* ---------- plot: parse all DBC signals, draw selected ones ---------- */
   function rebuildSeries() {
-    state.allSeries = state.db ? Parsers.buildSeries(state.frames, state.db.signals) : [];
+    var signals = state.db ? state.db.signals : [];
+    if (state.live.on) signals = Array.from(state.selectedSigs.values(), function (item) { return item.sig; });
+    state.allSeries = Parsers.buildSeries(state.frames, signals);
   }
   function updatePlot(keepView) {
     state.activeSeries = state.allSeries.filter(function (sr) {
@@ -374,22 +386,33 @@
     var i = state.dbs.findIndex(function (x) { return x.name === name; });
     if (i >= 0) { state.dbs[i] = entry; state.dbIndex = i; }
     else { state.dbs.push(entry); state.dbIndex = state.dbs.length - 1; }
-    applyDb();
+    entry.stoppedCycle = applyDb();
     return entry;
   }
   function applyDb() {
+    var stopped = !!state.tx.cycle;
+    if (stopped) {
+      txCancelCycle();
+      state.tx.rows.forEach(function (row) { row.enabled = false; });
+    }
     var cur = state.dbs[state.dbIndex] || null;
     state.db = cur ? cur.db : null;
     state.selectedSigs.clear(); state.expandedMsgs.clear();
     buildMsgMap(); rebuildSeries();
     $('traceFilter').value = ''; applyFilter();
     updatePlot(!!state.live.on); renderSelected();
+    $('rxList').dataset.mode = '';
     renderReceive(true); renderTx(); updateTxUI();
     $('statusDb').textContent = cur
       ? 'Database: ' + cur.name + ' (' + cur.detail + ')'
       : 'Database: --';
+    var issues = cur && cur.db.issues || [];
+    $('statusDb').title = issues.join('\n');
+    if (issues.length) $('statusDb').textContent += ' · ⚠ ' + issues.length + ' 项限制';
     refreshFileChips();
     if (cur) autoFitWidths();
+    if (stopped) toast('数据库已切换，周期发送已停止。请核对发送数据并重新勾选。', true);
+    return stopped;
   }
   function addTrace(name, frames, meta) {
     var entry = {
@@ -415,7 +438,7 @@
     if (view) view.clearCursors();
     if (cur) setFrames(cur.frames, cur.meta);
     else {
-      state.frames = []; buildFrameIndex();
+      state.frames = []; setTraceChannels([]); buildFrameIndex();
       state.firstTime = state.lastTime = state.time = 0;
       rebuildSeries(); applyFilter(); updatePlot(false); renderSelected();
       $('beginInfo').textContent = 'Begin: --'; $('endInfo').textContent = 'End: --';
@@ -486,11 +509,11 @@
     updateFoot();
   }
   function syncCurrentFrame() {
-    var idx = state.frames.length ? Math.max(0, lowerBoundTime(state.frames, state.time) - 1) : -1;
+    var idx = state.frames.length ? Math.max(0, upperBoundTime(state.frames, state.time) - 1) : -1;
     if (idx === state.currentIndex) { updateSelectedValues(); renderReceiveThrottled(); return; }
     state.currentIndex = idx;
     if (state.follow && state.frames[idx]) {
-      var li = state.filteredMsgs.findIndex(function (m) { return m.id === state.frames[idx].id; });
+      var li = state.filteredMsgs.findIndex(function (m) { return m.id === Parsers.frameKey(state.frames[idx]); });
       if (li >= 0 && li !== state.selectedIndex) { state.selectedIndex = li; renderMsgList(); }
     }
     updateSelectedValues();
@@ -511,7 +534,7 @@
       }
     } else state.time += (dt / 1000) * state.speed;
     if (state.time > state.lastTime) {
-      if (state.loop) state.time = state.firstTime + ((state.time - state.firstTime) % (state.lastTime - state.firstTime));
+      if (state.loop && state.lastTime > state.firstTime) state.time = state.firstTime + ((state.time - state.firstTime) % (state.lastTime - state.firstTime));
       else { state.time = state.lastTime; stopPlayback(); }
     }
     view.setCurrentTime(state.time); syncCurrentFrame(); updateSelectedValues();
@@ -533,6 +556,7 @@
       toast('All data 已呈现（' + state.frames.length + ' 帧，无需逐帧回放）');
       return;
     }
+    if (state.lastTime <= state.firstTime) { stopPlayback(true); return; }
     if (state.time >= state.lastTime) state.time = state.firstTime;
     state.lastRaf = performance.now(); state.animateAcc = 0;
     if (state.mode === 'animate') {
@@ -557,8 +581,8 @@
   function buildFrameIndex() {
     state.framesById = new Map();
     state.frames.forEach(function (f) {
-      var arr = state.framesById.get(f.id);
-      if (!arr) { arr = []; state.framesById.set(f.id, arr); }
+      var key = Parsers.frameKey(f), arr = state.framesById.get(key);
+      if (!arr) { arr = []; state.framesById.set(key, arr); }
       arr.push(f);
     });
   }
@@ -576,7 +600,7 @@
           if (s.name.toLowerCase().indexOf(q) >= 0) sigHits.push(s.name);
         });
         if (sigHits.length) state.signalMatches.set(m.id, sigHits);
-        return (wantId != null && m.id === wantId) ||
+        return (wantId != null && m.id % 0x80000000 === wantId) ||
           hexId(m.id).toLowerCase().indexOf(q) >= 0 ||
           m.name.toLowerCase().indexOf(q) >= 0 ||
           sigHits.length > 0;
@@ -833,6 +857,7 @@
   }
 
   function connectLive() {
+    if (state.tx.cycle) { txCancelCycle(); renderTx(); }
     var cfg = {
       interface: $('liveIface').value,
       channel: $('liveChannel').value.trim(),
@@ -889,6 +914,8 @@
   }
 
   function startLiveSession(info) {
+    stopPlayback(false);
+    setTraceChannels([]);
     state.live.on = true;
     state.live.interface = info.interface || '';
     state.live.channel = info.channel || '';
@@ -987,7 +1014,13 @@
       arr.push(fr);
       ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
     }
-    if (arr.length > 200000) arr.splice(0, arr.length - 150000);   // 兜底，防止不刷新的极端情况
+    if (arr.length > 200000) {
+      var drop = arr.length - 150000;
+      arr.splice(0, drop);
+      rxScanIndex = Math.max(0, rxScanIndex - drop);
+      rxChronEnd = Math.max(0, rxChronEnd - drop);
+      rxFloor = Math.max(0, rxFloor - drop);
+    }   // 兜底，防止不刷新的极端情况
     if (ses.length > 300000) {
       ses.splice(0, ses.length - 300000);
       if (!state.live.capped) {
@@ -1030,7 +1063,27 @@
     $('statusRange').textContent = 'Window: ' + win + ' s';
   }
 
-  function setFrames(frames, meta) {
+  function setTraceChannels(frames, preserve) {
+    state.traceFrames = frames;
+    var channels = Array.from(new Set(frames.map(function (f) { return f.channel == null ? 1 : f.channel; })));
+    channels.sort(function (a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true }); });
+    if (!preserve || !channels.includes(state.traceChannel)) state.traceChannel = channels[0] ?? null;
+    var selector = $('traceChannel');
+    selector.replaceChildren();
+    channels.forEach(function (ch, i) {
+      var opt = document.createElement('option');
+      opt.value = String(i); opt.textContent = String(ch);
+      opt.selected = ch === state.traceChannel;
+      selector.appendChild(opt);
+    });
+    selector.dataset.channels = JSON.stringify(channels);
+    $('traceChannelLabel').classList.toggle('hidden', channels.length <= 1);
+    return channels;
+  }
+
+  function setFrames(frames, meta, preserveChannel) {
+    var channels = setTraceChannels(frames, preserveChannel);
+    if (channels.length > 1) frames = frames.filter(function (f) { return (f.channel == null ? 1 : f.channel) === state.traceChannel; });
     state.frames = frames; buildFrameIndex();
     state.firstTime = frames.length ? frames[0].time : 0;
     state.lastTime = frames.length ? frames[frames.length - 1].time : 0;
@@ -1304,7 +1357,7 @@
     $('btnStep').onclick = function () {
       if (!state.frames.length) return;
       stopPlayback(false);
-      var idx = lowerBoundTime(state.frames, state.time + 1e-9);
+      var idx = upperBoundTime(state.frames, state.time);
       if (idx >= state.frames.length) idx = state.frames.length - 1;
       state.time = state.frames[idx].time;
       view.setCurrentTime(state.time); syncCurrentFrame(); updateSelectedValues(true);
@@ -1314,6 +1367,14 @@
       else { state.instant = false; state.speed = parseFloat(this.value); }
     };
     $('chkLoop').onchange = function () { state.loop = this.checked; };
+    $('traceChannel').onchange = function () {
+      if (state.live.on) return;
+      state.traceChannel = JSON.parse(this.dataset.channels)[Number(this.value)];
+      stopPlayback(false);
+      view.clearCursors();
+      setFrames(state.traceFrames, {}, true);
+      renderReceive(true);
+    };
     function readAnimateMs(el) {
       var v = parseInt(el.value, 10);
       if (!isFinite(v) || v < 1) v = 1;
@@ -1583,9 +1644,11 @@
         var db = Parsers.parseDatabase(text, name);
         if (!db.messages.length) { toast('未解析到报文定义，请检查 DBC / SYM 文件', true); return; }
         var exists = state.dbs.some(function (x) { return x.name === name; });
-        addDb(name, db);
+        var entry = addDb(name, db), issues = db.issues || [];
         toast((exists ? '已替换数据库：' : '已导入数据库：') + name +
-          '（' + db.messages.length + ' 报文 / ' + db.signals.length + ' 信号）');
+          '（' + db.messages.length + ' 报文 / ' + db.signals.length + ' 信号）' +
+          (issues.length ? ' · ' + issues[0] : '') +
+          (entry.stoppedCycle ? ' · 周期发送已停止，请核对后重新勾选' : ''), !!(issues.length || entry.stoppedCycle));
       });
       e.target.value = '';
     });
@@ -1596,7 +1659,7 @@
         var exists = state.traces.some(function (x) { return x.name === name; });
         if (state.live.on) disconnectLive();
         addTrace(name, parsed.frames, parsed.meta); autoFitWidths();
-        toast((exists ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧）');
+        toast((exists ? '已替换数据文件：' : '已导入数据：') + name + '（' + parsed.frames.length + ' 帧；跳过 ' + parsed.meta.skipped + ' 行，含表头）');
       });
       e.target.value = '';
     });
@@ -1784,27 +1847,28 @@
     if (!rxIds.has(f)) {
       var id = rxNextId++;
       rxIds.set(f, id);
-      rxFrameById.set(id, f);
     }
-    return rxIds.get(f);
+    var rid = rxIds.get(f);
+    rxFrameById.set(rid, f);
+    return rid;
   }
   function rxSigsHtml(frame, sigs) {
     return sigs.map(function (sig) {
-      var v = Parsers.decodeSignal(sig, frame.data);
+      var v = frameValue(sig, frame);
       return '<div class="rx-sig"><span class="rx-sig-name">' + escapeHtml(sig.name) +
         '</span><span class="rx-sig-val">' + escapeHtml(Parsers.formatValue(sig, v)) + '</span></div>';
     }).join('') +
       '<div class="sig-split" data-sig-split="rx" title="拖动调整信号名列宽（双击恢复自适应）"></div>';
   }
   function rxRowHtml(f) {
-    var msg = state.msgById.get(f.id), sigs = msg ? msg.signals : [];
+    var msg = state.msgById.get(Parsers.frameKey(f)), sigs = msg ? msg.signals : [];
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
     var html = '<div class="rx-row" data-rid="' + rid + '">' +
       '<div class="rx-main"><span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
       (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-time">' + f.time.toFixed(3) + '</span>' +
-      '<span class="rx-id">' + hexId(f.id) + '</span>' +
-      '<span class="rx-name">' + escapeHtml(msg ? msg.name : '') + '</span>' +
+      '<span class="rx-id">' + hexId(Parsers.frameKey(f)) + '</span>' +
+      '<span class="rx-name">' + escapeHtml(msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '') + '</span>' +
       '<span class="rx-data">' + txBytesText(f.data || []) + '</span></div>';
     if (open) html += '<div class="rx-sigs">' + rxSigsHtml(f, sigs) + '</div>';
     return html + '</div>';
@@ -1815,7 +1879,7 @@
     // 刚导入日志、还没开始播放（时间停在起点）时按整份日志呈现：
     // 否则列表只剩第一帧，看起来像"导入后数据被清空了"。开始播放后回到跟随播放位置。
     if (!state.playing && state.time <= state.firstTime + 1e-9) return all.length;
-    var end = lowerBoundTime(all, state.time + 1e-9);
+    var end = upperBoundTime(all, state.time);
     return end < 0 ? 0 : end;
   }
   function renderReceive(force) {
@@ -1825,8 +1889,10 @@
     // 覆盖模式是原地更新，不影响点击，所以照常刷新。
     if (!force && !rxOverwrite && list.matches(':hover')) return;
     var all = state.frames || [], end = rxFrameEnd();
-    if (rxOverwrite) renderReceiveOverwrite(list, all, end);
-    else renderReceiveFrames(list, all, end);
+    if (rxOverwrite) {
+      rxFrameById.clear(); rxExpanded.clear();
+      renderReceiveOverwrite(list, all, end);
+    } else renderReceiveFrames(list, all, end);
     applySigNameWidth('rx');
   }
 
@@ -1836,6 +1902,7 @@
     var rebuild = list.dataset.mode !== 'frame' || all !== rxChronSource ||
       end < rxChronEnd || (end - rxChronEnd) > state.rxLimit || list.querySelector('.rx-empty');
     if (rebuild) {
+      rxFrameById.clear();
       list.innerHTML = '';
       list.dataset.mode = 'frame';
       rxChronSource = all;
@@ -1844,6 +1911,7 @@
       var html = [];
       for (var i = start; i < end; i++) html.push(rxRowHtml(all[i]));
       if (html.length) list.innerHTML = html.join('');
+      rxExpanded.forEach(function (rid) { if (!rxFrameById.has(rid)) rxExpanded.delete(rid); });
       rxChronEnd = end;
     } else if (end > rxChronEnd) {
       // 增量追加新帧，不必每次重建整张列表
@@ -1857,7 +1925,11 @@
       }
       list.appendChild(frag);
       rxChronEnd = end;
-      while (list.children.length > state.rxLimit) list.removeChild(list.firstChild);
+      while (list.children.length > state.rxLimit) {
+        var rid = Number(list.firstChild.dataset.rid);
+        rxFrameById.delete(rid); rxExpanded.delete(rid);
+        list.removeChild(list.firstChild);
+      }
     }
     var shown = list.children.length;
     $('rxMeta').textContent = shown + ' / ' + end + ' frames';
@@ -1878,7 +1950,7 @@
     }
     // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
     for (var i = rxScanIndex; i < end; i++) {
-      var f = all[i], id = f.id;
+      var f = all[i], id = Parsers.frameKey(f);
       if (!rxLatest.has(id)) rxOrder.push(id);
       rxLatest.set(id, f);
     }
@@ -1906,7 +1978,7 @@
       parts[0].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
       parts[0].textContent = sigs.length ? (open ? '−' : '+') : '';
       parts[1].textContent = f.time.toFixed(3);
-      parts[3].textContent = msg ? msg.name : '';
+      parts[3].textContent = msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '';
       parts[4].textContent = txBytesText(f.data || []);
       var panel = row.querySelector('.rx-sigs');
       if (open && !panel) {
@@ -1924,7 +1996,7 @@
       if (panel) {
         var vals = panel.querySelectorAll('.rx-sig-val');
         for (var k = 0; k < sigs.length; k++) {
-          vals[k].textContent = Parsers.formatValue(sigs[k], Parsers.decodeSignal(sigs[k], f.data));
+          vals[k].textContent = Parsers.formatValue(sigs[k], frameValue(sigs[k], f));
         }
       }
     });
@@ -1940,9 +2012,10 @@
 
   function txParseId(text) {
     var t = String(text || '').trim();
-    if (!/^(?:0x[0-9a-f]+|\d+)$/i.test(t)) return NaN;
-    var n = Number(t);
-    return Number.isSafeInteger(n) && n <= 0x1FFFFFFF ? n : NaN;
+    var m = /^(?:(0x[0-9a-f]+)(x)?|(\d+))$/i.exec(t);
+    if (!m) return NaN;
+    var n = Number(m[1] || m[3]);
+    return Number.isSafeInteger(n) && n <= 0x1FFFFFFF ? Parsers.messageKey(n, !!m[2] || n > 0x7FF) : NaN;
   }
   function txParseData(text) {
     var parts = String(text || '').trim().split(/[\s,]+/).filter(Boolean);
@@ -1954,10 +2027,15 @@
     if (!Number.isFinite(id)) throw new Error('ID 无效，请填写 0 至 0x1FFFFFFF 的完整数值');
     if (!data) throw new Error('Data 无效，请填写最多 8 个十六进制字节');
     var msg = state.msgById.get(id);
+    if (msg && msg.blocked) throw new Error(msg.blocked + '，不能发送此报文');
+    // When the database only has a low-ID extended definition, refuse to guess standard.
+    if (!msg && id <= 0x7FF && state.msgById.has(Parsers.messageKey(id, true))) {
+      throw new Error('DBC 中是扩展帧，请在 ID 后加 x，例如 0x123x');
+    }
     if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
       throw new Error('Data 长度与 DBC 定义的 DLC（' + msg.dlc + '）不一致');
     }
-    return { id: id, ext: id > 0x7FF, data: data, channel: 0 };
+    return { id: id % 0x80000000, ext: id >= 0x80000000, data: data, channel: 0 };
   }
   function txPayloadForSignal(row, msg) {
     var data = txParseData(row.dataText);
@@ -1972,7 +2050,7 @@
     if (!sig) throw new Error('DBC 中找不到该信号');
     var data = txPayloadForSignal(row, msg);
     if (!data) throw new Error('请先修正 Data 或检查 DBC 的 DLC');
-    Parsers.encodeSignal(sig, value, data);
+    Parsers.encodeSignal(sig, value, data, !!sig.enum);
     var dataText = txBytesText(data);
     var next = txFrame({ idText: row.idText, dataText: dataText });
     var running = state.tx.cycle && state.tx.cycle.get(row);
@@ -1982,7 +2060,7 @@
   }
   function txSignalText(sig, data) {
     if (!data) return '';
-    if (sig.length > 32 && sig.factor === 1 && sig.offset === 0 && !sig.enum) {
+    if (sig.enum || (!sig.float && sig.length > 32 && sig.factor === 1 && sig.offset === 0)) {
       var raw = Parsers.decodeRawSignal(sig, data);
       return raw === null ? '' : String(raw);
     }
@@ -2012,11 +2090,11 @@
   function txSigInputHtml(sig, value) {
     var name = escapeHtml(sig.name);
     if (sig.enum) {
-      var keys = Object.keys(sig.enum), sel = value === '' ? NaN : Math.round(Number(value));
+      var keys = Object.keys(sig.enum), sel = value;
       return '<select class="tx-sig-input" data-sig="' + name + '" title="按信号名赋值">' +
-        (keys.some(function (k) { return Number(k) === sel; }) ? '' : '<option value="" selected disabled>—</option>') +
+        (keys.some(function (k) { return k === sel; }) ? '' : '<option value="" selected disabled>—</option>') +
         keys.map(function (k) {
-          return '<option value="' + k + '"' + (Number(k) === sel ? ' selected' : '') + '>' +
+          return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' +
             escapeHtml(sig.enum[k]) + ' (' + k + ')</option>';
         }).join('') + '</select>';
     }
@@ -2041,8 +2119,8 @@
           ? '<button class="tx-toggle" data-tx-toggle="' + rid + '" title="展开 / 收起信号赋值">' + (open ? '−' : '+') + '</button>'
           : '<span class="tx-toggle-space"></span>') +
         '<input type="checkbox" data-field="enabled" data-idx="' + i + '"' + (row.enabled ? ' checked' : '') + ' title="启用此报文">' +
-        '<input type="text" class="tx-id-in" data-field="idText" data-idx="' + i + '" value="' + escapeHtml(row.idText) + '" title="ID：0x123 或 291">' +
-        '<span class="tx-name" title="' + escapeHtml(msg ? msg.name : 'DBC 中无此 ID') + '">' + escapeHtml(msg ? msg.name : '') + '</span>' +
+        '<input type="text" class="tx-id-in" data-field="idText" data-idx="' + i + '" value="' + escapeHtml(row.idText) + '" title="ID：0x123 或 291；扩展帧可写 0x123x">' +
+        '<span class="tx-name" title="' + escapeHtml(msg ? (msg.blocked || msg.name) : 'DBC 中无此 ID') + '">' + escapeHtml(msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '') + '</span>' +
         '<input type="text" class="tx-data-in" data-field="dataText" data-idx="' + i + '" value="' + escapeHtml(row.dataText) + '" title="数据字节（十六进制）；有 DBC 时信号赋值会自动写回这里">' +
         '<input type="text" class="tx-period-in" data-field="period" data-idx="' + i + '" value="' + escapeHtml(row.period) + '" title="发送周期（ms），0 = 不周期发送">' +
         '<button class="view-btn" data-del="' + i + '" title="删除此行">×</button></div>';
@@ -2074,7 +2152,7 @@
       }
       if (!sig) return;
       var v = txSignalText(sig, data);
-      inp.value = inp.tagName === 'SELECT' && v !== '' ? String(Math.round(Number(v))) : v;
+      inp.value = v;
     });
   }
 
@@ -2432,7 +2510,7 @@
       }
       var rid = parseInt(row.dataset.rid, 10);
       var frame = rxFrameById.get(rid);
-      var m = frame && state.msgById.get(frame.id);
+      var m = frame && state.msgById.get(Parsers.frameKey(frame));
       if (!frame || !m || !m.signals.length) return;
       // 逐帧模式下原地展开/收起，不整表重建：否则播放中当前行会被新帧顶掉
       var panel = row.querySelector('.rx-sigs');
@@ -2465,6 +2543,7 @@
       rxSource = rxFloorSource; rxScanIndex = end;
       rxChronSource = rxFloorSource; rxChronEnd = end;
       $('rxList').innerHTML = '';
+      rxFrameById.clear(); rxExpanded.clear();
       renderReceive(true);
     };
     $('rxLimit').onchange = function () {
@@ -2538,7 +2617,7 @@
           var msg = state.msgById.get(txParseId(row.idText));
           var sig = msg && msg.signals.find(function (s) { return s.name === sigInp.dataset.sig; });
           var oldText = sig ? txSignalText(sig, txPayloadForSignal(row, msg)) : '';
-          sigInp.value = sigInp.tagName === 'SELECT' && oldText !== '' ? String(Math.round(Number(oldText))) : oldText;
+          sigInp.value = oldText;
           toast(err.message + '，保留原 Data', true);
         }
         return;

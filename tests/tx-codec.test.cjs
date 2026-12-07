@@ -66,20 +66,20 @@ function appHarness() {
     window: {}, Parsers: P, performance: { now: () => now },
     document: { querySelectorAll: () => [], getElementById: id => {
       if (!elements.has(id)) {
-        const el = { classList: { add() {} }, querySelectorAll: () => [], style: {} };
+        const el = { classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
         if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text) });
         elements.set(id, el);
       }
       return elements.get(id);
     } },
     setTimeout(fn, delay) { const id = ++nextID; timers.set(id, { fn, due: now + delay }); return id; },
-    clearTimeout(id) { timers.delete(id); },
+    clearTimeout(id) { timers.delete(id); }, requestAnimationFrame() {},
   };
   // Keep production application functions; only replace the DOM boot code.
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, buildFrameIndex, frameForMsg, tick, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -233,4 +233,110 @@ test('invalid edits preserve the existing payload; committing an inactive row do
   api.txCommitSignal(a, 'value', '8');
   step(250);
   assert.deepEqual(sent, [[0x123, 0x11]]);
+});
+
+test('classical standard and extended frames sharing an ID never cross-decode or use the wrong TX format', () => {
+  const def = P.parseDatabase([
+    'BO_ 291 Std: 1 ECU', ' SG_ Normal : 0|8@1+ (1,0) [0|255] "" ECU',
+    'BO_ 2147483939 Ext: 2 ECU', ' SG_ Wide : 0|16@1+ (1,0) [0|65535] "" ECU',
+  ].join('\n'), 'both.dbc');
+  const trace = P.parseTrace('0.1 1 123 Rx d 1 11\n0.2 1 00000123x Rx d 2 22 33', 'both.asc');
+  const ss = P.buildSeries(trace.frames, def.signals);
+  assert.equal(ss[0].points.length, 1);
+  assert.equal(ss[0].points[0].v, 0x11);
+  assert.equal(ss[1].points.length, 1);
+  assert.equal(ss[1].points[0].v, 0x3322);
+  const { api } = appHarness();
+  for (const m of def.messages) api.state.msgById.set(m.id, m);
+  assert.equal(api.txFrame(row('0x123', 'AA')).ext, false);
+  assert.equal(api.txFrame(row('0x123x', 'AA BB')).ext, true);
+  assert.equal(api.txFrame(row('0x123x', 'AA BB')).id, 0x123);
+  assert.throws(() => api.txFrame(row('0x123x', 'AA')), /DLC/);
+  api.state.msgById.delete(291);
+  assert.throws(() => api.txFrame(row('0x123', 'AA BB')), /扩展帧/);
+});
+
+test('scaled enum selects and displays raw keys; DBC ranges are enforced', () => {
+  const def = P.parseDatabase([
+    'BO_ 291 Status: 2 ECU',
+    ' SG_ Mode : 0|8@1+ (0.5,10) [10|20] "" ECU',
+    ' SG_ Limit : 8|8@1+ (1,0) [0|100] "" ECU',
+    'VAL_ 291 Mode 0 "Off" 1 "Standby" 2 "Active" ;',
+  ].join('\n'), 'mode.dbc');
+  const { api } = appHarness();
+  api.state.msgById.set(291, def.messages[0]);
+  const a = row('0x123', '00 04');
+  api.txCommitSignal(a, 'Mode', '2');
+  assert.equal(a.dataText, '02 04');
+  const s = def.signals[0];
+  assert.equal(api.txSignalText(s, [1,4]), '1');
+  assert.equal(P.formatValue(s, P.decodeSignal(s,[1,4])), 'Standby (1)');
+  assert.throws(() => api.txCommitSignal(a, 'Limit', '150'), /DBC 定义范围/);
+  assert.equal(a.dataText, '02 04');
+});
+
+test('DBC SIG_VALTYPE_ treats IEEE-754 float32 and float64 as floats in both byte orders', () => {
+  const def = P.parseDatabase([
+    'BO_ 291 Floats: 8 ECU',
+    ' SG_ F32 : 0|32@1+ (1,0) [-100|100] "" ECU',
+    ' SG_ F64 : 7|64@0+ (2,1) [-100|100] "" ECU',
+    'SIG_VALTYPE_ 291 F32: 1;',
+    'SIG_VALTYPE_ 291 F64 : 2;',
+  ].join('\n'), 'floats.dbc');
+  assert.equal(def.signals[0].float,1);
+  assert.equal(def.signals[1].float,2);
+  const le = [0,0,0,0,0xcc,0xdd,0xee,0xff], be = [...Array(8).fill(0)];
+  P.encodeSignal(def.signals[0], '1.25', le);
+  assert.deepEqual(le,[0,0,0xa0,0x3f,0xcc,0xdd,0xee,0xff]);
+  assert.equal(P.decodeSignal(def.signals[0],le),1.25);
+  P.encodeSignal(def.signals[1], '-4', be);
+  const expected = Buffer.alloc(8); expected.writeDoubleBE(-2.5);
+  assert.deepEqual(be,Array.from(expected));
+  assert.equal(P.decodeSignal(def.signals[1],be),-4);
+});
+
+test('unsupported multiplex layouts and malformed float declarations are visible and fail closed for TX', () => {
+  const mixed = P.parseDatabase([
+    'BO_ 291 Mux: 2 ECU',
+    ' SG_ Selector M : 0|8@1+ (1,0) [0|2] "" ECU',
+    ' SG_ M1 m1 : 8|8@1+ (1,0) [0|255] "" ECU',
+    'BO_ 564 Broken: 1 ECU',
+    ' SG_ Type : 0|8@1+ (1,0) [0|255] "" ECU',
+    'SIG_VALTYPE_ 564 Type : 2;',
+  ].join('\n'), 'unsafe.dbc');
+  assert.equal(mixed.issues.length,2);
+  assert.equal(mixed.signals.length,0);
+  const { api } = appHarness();
+  for (const m of mixed.messages) api.state.msgById.set(m.id,m);
+  assert.throws(() => api.txFrame(row('0x123','01 09')), /复用报文/);
+  assert.throws(() => api.txFrame(row('0x234','01')), /浮点定义/);
+});
+
+test('CSV, candump and TRC parse valid data and reject length mismatches', () => {
+  const csv = P.parseTrace('0.1,0x123,01 02\n0.2,0x123x,"03, 04"\n0.3,0x123,XX', 'trace.csv');
+  assert.equal(csv.frames.length,2);
+  assert.equal(csv.meta.skipped,1);
+  assert.equal(csv.frames[1].extended,true);
+  const trace = P.parseTrace('0.01 1 123 Rx d 1 01 FF\n0.02 1 123 Rx d 2 02\n0.03 2 123 Rx d 1 03', 'trace.asc');
+  assert.equal(trace.frames.length,1);
+  assert.equal(trace.frames[0].channel,2);
+  assert.equal(trace.frames[0].data[0],3);
+  assert.equal(P.parseTrace('(1.25) can0 123#0102', 'candump.log').frames[0].time,1.25);
+  const trc = P.parseTrace(';$FILEVERSION=2.1\n;$COLUMNS=N,O,T,B,I,d,L,D\n1 1250.000 DT 1 0123 Rx 2 01 02\n2 1450.000 DT 1 0123 Rx 2 01', 'test.trc');
+  assert.equal(trc.frames.length,1);
+  assert.equal(trc.frames[0].time,1.25);
+});
+
+test('sample at an exact frame timestamp; no look-ahead or zero-span playback loop', () => {
+  const { api } = appHarness();
+  api.state.frames = [{id:1,time:0,data:[1]},{id:1,time:1,data:[2]},{id:2,time:2,data:[3]}];
+  api.buildFrameIndex();
+  assert.equal(api.frameForMsg(1,1).data[0],2);
+  assert.equal(api.frameForMsg(2,0),null);
+  api.state.frames = [{id:1,time:0,data:[1]}];
+  Object.assign(api.state,{time:0,playing:true,loop:true,firstTime:0,lastTime:0,lastRaf:0});
+  api.setView({setCurrentTime(){}});
+  api.tick(50);
+  assert.equal(api.state.time,0);
+  assert.equal(api.state.playing,false);
 });

@@ -11,6 +11,25 @@
     return out;
   }
 
+  var EXT_FLAG = 0x80000000, MAX_ID = 0x1FFFFFFF;
+
+  // DBC indexes extended frames using bit 31; CAN payloads and UI use the actual ID.
+  function messageKey(id, extended) { return id + (extended ? EXT_FLAG : 0); }
+  function frameKey(frame) { return messageKey(frame.id, !!frame.extended); }
+  function idText(id) { return '0x' + (id % EXT_FLAG).toString(16).toUpperCase().padStart(3, '0') + (id >= EXT_FLAG ? 'x' : ''); }
+
+  function logId(text) {
+    var m = /^(?:0x)?([0-9a-f]{1,8})(x|h)?$/i.exec(text);
+    if (!m) return null;
+    var id = parseInt(m[1], 16);
+    if (id > MAX_ID) return null;
+    return { id: id, extended: String(m[2]).toLowerCase() === 'x' || m[1].length === 8 || id > 0x7FF };
+  }
+  function payloadBytes(tokens) {
+    if (tokens.some(function (s) { return !/^[0-9a-f]{2}$/i.test(s); })) return null;
+    return tokens.map(function (s) { return parseInt(s, 16); });
+  }
+
   function detectFormat(text, filename) {
     var ext = '';
     if (filename) {
@@ -37,19 +56,15 @@
 
   function buildTrcFrame(timeSec, channel, rawId, dir, dlc, dataTokens, bus) {
     if (!isFinite(timeSec) || !rawId) return null;
-    var cleanId = rawId.replace(/^0x/i, '').replace(/h$/i, '');
-    if (!/^[0-9A-Fa-f]{1,8}$/.test(cleanId)) return null;
-    var id = parseInt(cleanId, 16);
-    if (!isFinite(dlc) || dlc < 0 || dlc > 64) return null;
-    var data = hexToBytes(dataTokens.join(''));
-    if (dlc > 0 && !data.length) return null;
-    if (dlc <= 8) data = data.slice(0, dlc);
-    else data = data.slice(0, Math.min(data.length, dlc));
+    var ident = logId(rawId);
+    if (!ident || !Number.isInteger(dlc) || dlc < 0 || dlc > (bus === 'CAN FD' ? 64 : 8)) return null;
+    var data = payloadBytes(dataTokens);
+    if (!data || data.length !== dlc) return null;
     return {
       time: timeSec,
       channel: isFinite(channel) && channel > 0 ? channel : 1,
-      id: id,
-      extended: cleanId.length > 6 || id > 0x7FF,
+      id: ident.id,
+      extended: ident.extended,
       dir: dir || '',
       dlc: dlc,
       data: data,
@@ -144,57 +159,42 @@
     if (/^(date|base|no internal|\/\/|version)/i.test(t)) return null;
     if (/^\d+\)\s+/.test(t)) return parseTrcLine(t, null);
 
-    // TRC-like sequence number + decimal timestamp without ')'
-    var seq = line.match(/^\s*(\d{1,7})\s+(\d+\.\d+)\s+(.*)$/);
-    var time, rest;
-    if (seq) { time = parseFloat(seq[2]); rest = seq[3]; }
-    else {
-      var tm = line.match(/^\s*(-?\d+(?:\.\d+)?)\s+(.*)$/);
-      if (!tm) return null;
-      time = parseFloat(tm[1]); rest = tm[2];
+    // CSV: time,id,AA BB (also accepts quoted byte lists). Do this before splitting on whitespace.
+    var csv = /^(-?\d+(?:\.\d+)?)\s*,\s*([^,]+)\s*,\s*(?:"([^"]*)"|(.*))$/.exec(t);
+    if (csv) {
+      var fields = (csv[3] !== undefined ? csv[3] : csv[4]).trim();
+      var bytes = fields ? fields.split(/\s*,\s*|\s+/) : [];
+      return buildTrcFrame(Number(csv[1]), 1, csv[2].trim(), '', bytes.length, bytes, 'CAN');
     }
-    if (!isFinite(time)) return null;
-
-    // Find "<id> d <dlc> <hex bytes>" anywhere after the timestamp.
-    var idMatch = rest.match(/(?:0x)?([0-9A-Fa-f]{1,8})\s+(?:(?:Rx|Tx)\s+)?d\s+(\d{1,2})\s+((?:[0-9A-Fa-f]{2}[\s,]*)*)/i);
-    if (!idMatch) {
-      // CSV style: time,id,data
-      var csv = rest.match(/^(?:0x)?([0-9A-Fa-f]{1,8})\s*,\s*([0-9A-Fa-f ]+)$/i);
-      if (csv) {
-        var bytes = hexToBytes(csv[2]);
-        return {
-          time: time, channel: 1, id: parseInt(csv[1], 16), extended: false,
-          dir: '', dlc: bytes.length, data: bytes, bus: 'CAN'
-        };
-      }
-      return null;
+    // candump classic data frames, never interpret remote, error or FD payloads as classic.
+    var dump = /^\((-?\d+(?:\.\d+)?)\)\s+can(\d+)\s+([0-9a-f]{3}|[0-9a-f]{8})#((?:[0-9a-f]{2})*)$/i.exec(t);
+    if (dump) {
+      var dumpBytes = dump[4].match(/../g) || [];
+      return buildTrcFrame(Number(dump[1]), Number(dump[2]) + 1, dump[3], 'Rx', dumpBytes.length, dumpBytes, 'CAN');
     }
 
-    var prefix = rest.slice(0, idMatch.index);
-    var rawId = idMatch[1];
-    var id = parseInt(rawId, 16);
-    var dlc = parseInt(idMatch[2], 10);
-    var data = hexToBytes(idMatch[3]).slice(0, Math.max(dlc, 8));
-    if (dlc > 0 && !data.length) return null;
-
-    var bus = 'CAN';
-    if (/\bCAN\s*FD\b/i.test(prefix)) bus = 'CAN FD';
-    else if (/\bLIN\b/i.test(prefix)) bus = 'LIN';
-    else if (/\bFlexRay\b/i.test(prefix)) bus = 'FlexRay';
-    else if (/\bCAN\b/i.test(prefix)) bus = 'CAN';
-
-    var dir = '';
-    if (/\bRx\b/i.test(rest)) dir = 'Rx';
-    else if (/\bTx\b/i.test(rest)) dir = 'Tx';
-
+    var lead = /^(-?\d+(?:\.\d+)?)\s+(.*)$/.exec(t);
+    if (!lead) return null;
+    var time = Number(lead[1]), rest = lead[2];
+    var seq = /^(\d+)\s+(\d+\.\d+)\s+(.*)$/.exec(t);
+    if (seq) { time = Number(seq[2]); rest = seq[3]; }
+    var tokens = rest.split(/\s+/), marker = tokens.findIndex(function (v) { return /^d$/i.test(v); });
+    if (marker < 1 || !/^\d{1,2}$/.test(tokens[marker + 1] || '')) return null;
+    var dlc = Number(tokens[marker + 1]), dir = '';
+    var idPos = marker - 1;
+    if (/^(rx|tx)$/i.test(tokens[idPos])) { dir = /^tx$/i.test(tokens[idPos]) ? 'Tx' : 'Rx'; idPos--; }
+    if (idPos < 0) return null;
+    var candidates = tokens.slice(0, idPos);
+    if (!dir && candidates.some(function (v) { return /^rx$/i.test(v); })) dir = 'Rx';
+    if (!dir && candidates.some(function (v) { return /^tx$/i.test(v); })) dir = 'Tx';
+    var prefix = candidates.join(' ');
+    if (/\b(?:LIN|FlexRay|CAN\s*FD)\b/i.test(prefix)) return null;
     var channel = 1;
-    var chanTokens = prefix.match(/\b(\d{1,2})\b/g);
-    if (chanTokens && chanTokens.length) channel = parseInt(chanTokens[chanTokens.length - 1], 10);
-
-    return {
-      time: time, channel: channel, id: id, extended: rawId.length > 6 || id > 0x7FF,
-      dir: dir, dlc: dlc, data: data, bus: bus
-    };
+    candidates.forEach(function (v) { if (/^\d+$/.test(v)) channel = Number(v); });
+    var byteTokens = tokens.slice(marker + 2);
+    var trailer = byteTokens.findIndex(function (v) { return /^(?:Length|BitCount|ID|Flags)$/i.test(v); });
+    if (trailer >= 0) byteTokens = byteTokens.slice(0, trailer);
+    return buildTrcFrame(time, channel, tokens[idPos], dir, dlc, byteTokens, 'CAN');
   }
 
   function parseTrace(text, filename) {
@@ -222,7 +222,7 @@
 
   /* ---------- DBC ---------- */
   function parseDbc(text) {
-    var messages = [], msgById = new Map(), lastMsg = null;
+    var messages = [], msgById = new Map(), lastMsg = null, issues = [], metadata = [];
     var lines = text.split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
@@ -230,10 +230,26 @@
       if (m) {
         lastMsg = {
           id: parseInt(m[1], 10), name: m[2], dlc: parseInt(m[3], 10),
-          transmitter: m[4], signals: []
+          transmitter: m[4], signals: [], blocked: ''
         };
-        messages.push(lastMsg);
-        msgById.set(lastMsg.id, lastMsg);
+        if (!Number.isInteger(lastMsg.id) || lastMsg.id > EXT_FLAG + MAX_ID ||
+            (lastMsg.id < EXT_FLAG && lastMsg.id > 0x7FF)) {
+          issues.push(lastMsg.name + '：DBC 报文 ID 无效');
+          lastMsg = null;
+        } else {
+          messages.push(lastMsg);
+          if (msgById.has(lastMsg.id)) {
+            lastMsg.blocked = 'DBC 报文定义重复';
+            msgById.get(lastMsg.id).blocked = lastMsg.blocked;
+          }
+          msgById.set(lastMsg.id, lastMsg);
+        }
+        continue;
+      }
+      m = line.match(/^\s*(SIG_VALTYPE_|SG_MUL_VAL_)\s+(\d+)\s+([^\s:]+)\s*(.*)/);
+      if (m) { metadata.push(m); continue; }
+      if (lastMsg && /^\s*SG_\s+\S+\s+[mM]\d*M?\s*:/.test(line)) {
+        lastMsg.blocked = '暂不支持 DBC 复用报文';
         continue;
       }
       m = line.match(/^\s*SG_\s+(\S+)\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([\d.eE+-]+)\s*,\s*([\d.eE+-]+)\s*\)\s*\[\s*([^\]]+)\]\s*"([^"]*)"/);
@@ -255,6 +271,10 @@
           comment: '',
           enum: null
         });
+        continue;
+      }
+      if (lastMsg && /^\s*SG_\s+/.test(line)) {
+        lastMsg.blocked = lastMsg.blocked || 'DBC 存在未识别的信号定义';
         continue;
       }
       m = line.match(/^\s*CM_\s+SG_\s+(\d+)\s+(\S+)\s+"([^"]*)"/);
@@ -288,9 +308,31 @@
         }
       }
     }
+    metadata.forEach(function (m) {
+      var msg = msgById.get(Number(m[2]));
+      if (!msg) return;
+      if (m[1] === 'SG_MUL_VAL_') { msg.blocked = '暂不支持 DBC 复用报文'; return; }
+      var sig = msg.signals.find(function (v) { return v.name === m[3]; });
+      var typ = /^\s*:\s*([012])\s*;/.exec(m[4]);
+      if (!sig || !typ || (typ[1] === '1' && sig.length !== 32) || (typ[1] === '2' && sig.length !== 64)) {
+        msg.blocked = msg.blocked || 'DBC 浮点定义无法安全解析';
+        return;
+      }
+      if (typ[1] !== '0') sig.float = Number(typ[1]);
+    });
     var signals = [];
-    messages.forEach(function (msg) { signals = signals.concat(msg.signals); });
-    return { messages: messages, signals: signals, format: 'dbc' };
+    messages.forEach(function (msg) {
+      if (!msg.blocked && msg.signals.some(function (sig) {
+        return !Number.isFinite(sig.factor) || sig.factor === 0 || !Number.isFinite(sig.offset) || !signalBits(sig, msg.dlc);
+      })) msg.blocked = 'DBC 信号位置、长度或缩放无法安全解析';
+      msg.signals.forEach(function (sig) { sig.messageDlc = msg.dlc; });
+      if (msg.blocked) {
+        issues.push(msg.name + '：' + msg.blocked);
+        msg.signals = []; // Never silently decode one of several overlaid signal layouts.
+      }
+      signals = signals.concat(msg.signals);
+    });
+    return { messages: messages, signals: signals, issues: issues, format: 'dbc' };
   }
 
   /* ---------- SYM (PCAN-Explorer v3/v5/v6 + simple legacy syntax) ---------- */
@@ -428,6 +470,7 @@
             length: gType === 'bit' && !gs[4] ? 1 : parseInt(gs[4], 10),
             byteOrder: gOpts.byteOrder,
             signed: gType === 'signed',
+            float: gType === 'float' ? 1 : (gType === 'double' ? 2 : 0),
             factor: gOpts.factor,
             offset: gOpts.offset,
             min: gOpts.min,
@@ -451,6 +494,7 @@
       }
 
       var dlcMatch = line.match(/^(?:DLC|Len)\s*=\s*(\d+)/i);
+      if (/^Type\s*=\s*Extended\b/i.test(line)) { current.extended = true; continue; }
       if (dlcMatch) {
         current.dlc = parseInt(dlcMatch[1], 10);
         continue;
@@ -469,6 +513,7 @@
         current.signals.push(finalizeSymBounds({
           name: vName, startBit: startBit, length: vLen,
           byteOrder: opts.byteOrder, signed: vType === 'signed',
+          float: vType === 'float' ? 1 : (vType === 'double' ? 2 : 0),
           factor: opts.factor, offset: opts.offset,
           min: opts.min, max: opts.max, unit: opts.unit,
           messageId: current.id, messageName: current.name,
@@ -487,7 +532,7 @@
           var sStart = tmpl.byteOrder === 'big' ? (sRawStart ^ 7) : sRawStart;
           current.signals.push(finalizeSymBounds({
             name: tmpl.name, startBit: sStart, length: tmpl.length,
-            byteOrder: tmpl.byteOrder, signed: tmpl.signed,
+            byteOrder: tmpl.byteOrder, signed: tmpl.signed, float: tmpl.float,
             factor: tmpl.factor, offset: tmpl.offset,
             min: tmpl.min, max: tmpl.max, unit: tmpl.unit,
             messageId: current.id, messageName: current.name,
@@ -512,17 +557,29 @@
       }
     }
 
-    var validMsgs = [], signals = [];
+    var validMsgs = [], signals = [], issues = [], seen = new Map();
     messages.forEach(function (msg) {
-      if (msg.id === null) return;
+      if (!Number.isInteger(msg.id) || msg.id < 0 || msg.id > MAX_ID) return;
+      msg.id = messageKey(msg.id, msg.extended || msg.id > 0x7FF);
+      if (seen.has(msg.id)) { msg.blocked = 'SYM 报文定义重复'; seen.get(msg.id).blocked = msg.blocked; }
+      seen.set(msg.id, msg);
+    });
+    messages.forEach(function (msg) {
+      if (seen.get(msg.id) !== msg && !msg.blocked) return;
+      if (!msg.blocked && msg.signals.some(function (v) {
+        return !signalBits(v, msg.dlc) || !Number.isFinite(v.factor) || v.factor === 0 ||
+          (v.float === 1 && v.length !== 32) || (v.float === 2 && v.length !== 64);
+      })) msg.blocked = 'SYM 信号位置、长度或缩放无法安全解析';
+      if (msg.blocked) { issues.push(msg.name + '：' + msg.blocked); msg.signals = []; }
       msg.signals.forEach(function (s) {
         s.messageId = msg.id;
+        s.messageDlc = msg.dlc;
         s.messageName = msg.name;
         signals.push(s);
       });
       validMsgs.push(msg);
     });
-    return { messages: validMsgs, signals: signals, format: 'sym' };
+    return { messages: validMsgs, signals: signals, issues: issues, format: 'sym' };
   }
 
   function parseDatabase(text, filename) {
@@ -562,10 +619,23 @@
       var bit = bits[little ? i : bits.length - 1 - i];
       raw = (raw << 1n) | BigInt((data[bit >> 3] >> (bit & 7)) & 1);
     }
-    return sig.signed ? BigInt.asIntN(sig.length, raw) : raw;
+    return sig.signed && !sig.float ? BigInt.asIntN(sig.length, raw) : raw;
   }
 
+  function scaled(sig, raw) {
+    return raw * (isFinite(sig.factor) ? sig.factor : 1) + (isFinite(sig.offset) ? sig.offset : 0);
+  }
   function decodeSignal(sig, data) {
+    if (sig.float) {
+      var size = sig.float === 1 ? 4 : 8;
+      if (sig.length !== size * 8) return NaN;
+      var u = decodeRawSignal(sig, data);
+      if (u === null) return NaN;
+      var view = new DataView(new ArrayBuffer(size));
+      if (size === 4) { view.setUint32(0, Number(u)); return scaled(sig, view.getFloat32(0)); }
+      view.setBigUint64(0, u);
+      return scaled(sig, view.getFloat64(0));
+    }
     // Keep the hot path for ordinary signals allocation-free.
     if (data && Number.isInteger(sig.startBit) && sig.startBit >= 0 &&
         sig.startBit < data.length * 8 &&
@@ -588,7 +658,7 @@
   }
 
   // Only mutate existing payload bytes after validating the complete edit.
-  function encodeSignal(sig, value, data) {
+  function encodeSignal(sig, value, data, asEnum) {
     if (!Array.isArray(data)) throw new TypeError('无效的报文数据');
     var bits = signalBits(sig, data.length);
     if (!bits) throw new RangeError('信号超出报文数据范围');
@@ -598,7 +668,27 @@
     if (!input || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input) || factor === 0) {
       throw new RangeError('无效的信号值或比例系数');
     }
-    if (factor === 1 && offset === 0 && /^[+-]?\d+$/.test(input) &&
+    var physical = !asEnum ? Number(input) : scaled(sig, Number(input));
+    if (sig.min < sig.max && (physical < sig.min || physical > sig.max)) {
+      throw new RangeError('信号值超出 DBC 定义范围');
+    }
+    if (asEnum) {
+      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum ||
+          !Object.prototype.hasOwnProperty.call(sig.enum, input)) throw new RangeError('无效的枚举值');
+      raw = BigInt(input);
+    } else if (sig.float) {
+      var size = sig.float === 1 ? 4 : 8, unscaled = (physical - offset) / factor;
+      if (sig.length !== size * 8 || !Number.isFinite(unscaled)) throw new RangeError('无效的浮点定义或数值');
+      var view = new DataView(new ArrayBuffer(size));
+      if (size === 4) {
+        view.setFloat32(0, unscaled);
+        if (!Number.isFinite(view.getFloat32(0))) throw new RangeError('浮点信号值超出 float32 范围');
+        raw = BigInt(view.getUint32(0));
+      } else {
+        view.setFloat64(0, unscaled);
+        raw = view.getBigUint64(0);
+      }
+    } else if (factor === 1 && offset === 0 && /^[+-]?\d+$/.test(input) &&
         (typeof value !== 'number' || Number.isSafeInteger(value))) {
       raw = BigInt(input);
     } else {
@@ -606,8 +696,9 @@
       if (!Number.isSafeInteger(rounded)) throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
       raw = BigInt(rounded);
     }
-    var min = sig.signed ? -(1n << BigInt(sig.length - 1)) : 0n;
-    var max = (1n << BigInt(sig.signed ? sig.length - 1 : sig.length)) - 1n;
+    var signed = sig.signed && !sig.float;
+    var min = signed ? -(1n << BigInt(sig.length - 1)) : 0n;
+    var max = (1n << BigInt(signed ? sig.length - 1 : sig.length)) - 1n;
     if (raw < min || raw > max) throw new RangeError('信号值超出可编码范围');
     var packed = BigInt.asUintN(sig.length, raw);
     for (var i = 0; i < bits.length; i++) {
@@ -619,29 +710,27 @@
     return data;
   }
 
-  function enumText(sig, value) {
+  function enumKey(sig, physical) {
+    var factor = sig.factor == null ? 1 : sig.factor;
+    var num = (physical - (sig.offset || 0)) / factor;
+    var rounded = Math.round(num);
+    return Number.isSafeInteger(rounded) && scaled(sig, rounded) === physical ? String(rounded) : null;
+  }
+  function enumText(sig, value, raw) {
     if (!sig.enum) return null;
-    var t = sig.enum[String(Math.round(value))];
+    var key = raw == null ? enumKey(sig, value) : String(raw);
+    var t = key !== null && Object.prototype.hasOwnProperty.call(sig.enum, key) ? sig.enum[key] : null;
     return t == null ? null : String(t).trim();
   }
-  function formatValue(sig, value) {
+  function formatValue(sig, value, raw) {
     if (!isFinite(value)) return '--';
-    var et = enumText(sig, value);
-    if (et) return et + ' (' + Math.round(value) + ')';
-    var decimals = 0;
-    if (sig.factor && sig.factor < 1) {
-      var s = String(sig.factor);
-      decimals = Math.min(3, s.length - s.indexOf('.') - 1);
-    }
-    return value.toFixed(decimals) + (sig.unit ? ' ' + sig.unit : '');
+    var et = enumText(sig, value, raw);
+    if (et) return et + ' (' + (raw == null ? enumKey(sig, value) : String(raw)) + ')';
+    return String(Number(value.toPrecision(12))) + (sig.unit ? ' ' + sig.unit : '');
   }
 
   function buildSeries(frames, signals) {
-    var byMsg = new Map();
-    signals.forEach(function (sig) {
-      if (!byMsg.has(sig.messageId)) byMsg.set(sig.messageId, []);
-      byMsg.get(sig.messageId).push(sig);
-    });
+    if (!signals.length) return [];
     var series = signals.map(function (sig) {
       return { sig: sig, points: [], name: sig.name };
     });
@@ -651,9 +740,10 @@
       seriesByMsg.get(sr.sig.messageId).push(sr);
     });
     frames.forEach(function (f) {
-      var list = seriesByMsg.get(f.id);
+      var list = seriesByMsg.get(frameKey(f));
       if (!list) return;
       list.forEach(function (sr) {
+        if (!f.data || (sr.sig.messageDlc != null && sr.sig.messageDlc !== f.data.length)) return;
         var v = decodeSignal(sr.sig, f.data);
         if (isFinite(v)) sr.points.push({ t: f.time, v: v });
       });
@@ -663,6 +753,10 @@
 
   global.Parsers = {
     detectFormat: detectFormat,
+    messageKey: messageKey,
+    frameKey: frameKey,
+    idText: idText,
+    enumText: enumText,
     parseTrace: parseTrace,
     parseDatabase: parseDatabase,
     decodeSignal: decodeSignal,

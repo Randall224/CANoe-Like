@@ -242,7 +242,7 @@
     this.clampCursors();
     this.scheduleRender();
   };
-  // 枚举型纵轴：只有“信号有枚举定义 + 数据取值都是整数 + 取值数量不多”才按含义标注纵轴，
+  // 枚举型纵轴：只有“信号有枚举定义 + 数据能对应枚举 + 取值数量不多”才按含义标注纵轴，
   // 否则仍然用数值刻度（避免连续量被硬拆成类别）
   GraphicsView.prototype._enumLevels = function (sr) {
     var sig = sr.sig;
@@ -251,8 +251,8 @@
     var pts = sr.points, seen = Object.create(null), vals = [];
     for (var i = 0; i < pts.length; i++) {
       var v = pts[i].v;
-      if (!isFinite(v) || Math.abs(v - Math.round(v)) > 1e-6) return null;
-      var r = Math.round(v);
+      if (!isFinite(v)) return null;
+      var r = v;
       if (seen[r] === undefined) {
         seen[r] = 1; vals.push(r);
         if (vals.length > 16) return null;
@@ -260,18 +260,13 @@
     }
     if (!vals.length) return null;
     var hit = 0;
-    vals.forEach(function (x) { if (sig.enum[String(x)] !== undefined) hit++; });
+    vals.forEach(function (x) { if (window.Parsers.enumText(sig, x) !== null) hit++; });
     if (!hit) return null;
     vals.sort(function (a, b) { return a - b; });
     return vals;
   };
   GraphicsView.prototype.enumLabel = function (sr, v) {
-    var nm = null;
-    if (sr.sig && sr.sig.enum) {
-      var raw = sr.sig.enum[String(v)];
-      if (raw != null) nm = String(raw).trim();
-    }
-    return nm ? nm + ' (' + v + ')' : String(v);
+    return sr.sig && window.Parsers.enumText(sr.sig, v) !== null ? window.Parsers.formatValue(sr.sig, v) : String(v);
   };
   // 重新计算每条信号的纵轴范围：枚举型按“最低值-0.5 ~ 最高值+0.5”，使每个取值占一条刻度线
   GraphicsView.prototype.relayoutRanges = function () {
@@ -431,7 +426,7 @@
         ticks = [];
         for (var ci = sr.cat.length - 1; ci >= 0; ci--) {
           var cv = sr.cat[ci];
-          ticks.push({ v: cv, text: self.enumLabel(sr, cv), named: !!(sr.sig && sr.sig.enum && sr.sig.enum[String(cv)] !== undefined) });
+          ticks.push({ v: cv, text: self.enumLabel(sr, cv), named: !!(sr.sig && window.Parsers.enumText(sr.sig, cv) !== null) });
         }
       } else {
         var mid = (sr.max + sr.min) / 2;
