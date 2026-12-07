@@ -1,0 +1,34 @@
+name: Package bridge.zip
+
+# bridge/ 或启动脚本一有改动，就自动重新打包 bridge.zip 并提交回仓库，
+# Cloudflare 随后自动部署，网站上的下载链接永远是最新包。
+on:
+  push:
+    branches: [main]
+    paths:
+      - "bridge/**"
+      - "start_realtime.bat"
+
+permissions:
+  contents: write
+
+jobs:
+  package:
+    # 机器人自己提交的 bridge.zip 不再触发，避免循环
+    if: github.actor != 'github-actions[bot]'
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Build bridge.zip
+        run: |
+          rm -f bridge.zip
+          zip -r bridge.zip bridge start_realtime.bat \
+            -x "bridge/__pycache__/*" "*.pyc"
+          unzip -l bridge.zip
+      - name: Commit if changed
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add bridge.zip
+          git diff --cached --quiet || git commit -m "chore: repackage bridge.zip [skip ci]"
+          git push
