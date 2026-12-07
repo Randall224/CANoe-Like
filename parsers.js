@@ -220,12 +220,189 @@
     };
   }
 
+  /* ---------- Shared signal and multiplex layout ---------- */
+  function validSignalLayout(s, len) {
+    return !s.unsupported && signalBits(s, len) && Number.isFinite(s.offset) && Number.isFinite(s.factor) && s.factor !== 0 &&
+      !(s.float === 1 && s.length !== 32) && !(s.float === 2 && s.length !== 64);
+  }
+  function signalSignature(s) {
+    return JSON.stringify([s.name, s.startBit, s.length, s.byteOrder, s.signed,
+      s.float || 0, s.factor, s.offset, s.min, s.max, s.unit, s.enum]);
+  }
+  // Database adapters produce plain branch definitions. The rest of the app never
+  // needs to know whether those definitions came from a DBC or a SYM file.
+  function buildMuxLayout(config) {
+    var mux = config.selector, variants = config.branches, fd = !!config.fd;
+    if (!mux || mux.signed || mux.float || !Number.isInteger(mux.length) ||
+        mux.length < 1 || mux.length > 32 || variants.length < 1 || variants.length > 256) {
+      throw new Error('需要一个 1–32 位无符号整数选择器，且最多 256 个分支');
+    }
+    var selector = { startBit: mux.startBit, length: mux.length, byteOrder: mux.byteOrder,
+      signed: false, factor: 1, offset: 0 };
+    var lengths = new Map(), branches = new Map(), labels = Object.create(null);
+    var common = null;
+    variants.forEach(function (row) {
+      var value = String(row.value);
+      if (!/^(0|[1-9]\d*)$/.test(value) || Number(value) >= Math.pow(2, mux.length) ||
+          lengths.has(value) || !Number.isInteger(row.dlc) || row.dlc < 1 || row.dlc > (fd ? 64 : 8)) {
+        throw new Error('分支值重复、超出选择器范围或报文长度不合法');
+      }
+      var occupied = signalBits(selector, row.dlc);
+      if (!occupied) throw new Error('选择器超出 Data 范围');
+      var bits = new Set(occupied), names = new Set(), signatures = new Map();
+      row.signals.forEach(function (sig) {
+        if (!validSignalLayout(sig, row.dlc) || names.has(sig.name)) throw new Error('分支含无效或重复信号');
+        names.add(sig.name);
+        signalBits(sig, row.dlc).forEach(function (bit) {
+          if (bits.has(bit)) throw new Error('分支信号和选择器或其他信号的位重叠');
+          bits.add(bit);
+        });
+        signatures.set(signalSignature(sig), sig);
+      });
+      if (common === null) common = new Map(signatures);
+      else common.forEach(function (_, key) { if (!signatures.has(key)) common.delete(key); });
+      lengths.set(value, row.dlc);
+      labels[value] = row.label || ('分支 ' + value);
+      branches.set(value, { value: value, label: labels[value], dlc: row.dlc, signatures: signatures });
+    });
+    var shape = { selector: selector, lengths: lengths };
+    // A single declared branch has no implicitly shared data with another branch.
+    if (branches.size < 2) common.clear();
+    common.forEach(function (sig, key) {
+      common.set(key, Object.assign({}, sig, { muxShape: shape }));
+    });
+    var all = Array.from(common.values()), selectorName = mux.name || 'Mux';
+    var muxSignal = Object.assign({}, selector, { name: selectorName, key: '@mux',
+      label: selectorName + ' 选择器', muxShape: shape, muxSelector: true, enum: labels, unit: '' });
+    all.unshift(muxSignal);
+    branches.forEach(function (branch) {
+      branch.signals = Array.from(branch.signatures, function (pair) {
+        var shared = common.get(pair[0]);
+        if (shared) return shared;
+        var sig = pair[1], tagged = Object.assign({}, sig, { key: '@branch:' + branch.value + ':' + sig.name,
+          label: sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']',
+          muxShape: shape, muxValue: branch.value });
+        all.push(tagged);
+        return tagged;
+      });
+      delete branch.signatures;
+    });
+    return { signals: all, mux: { selector: selector, lengths: lengths, branches: branches,
+      displaySelector: muxSignal, common: Array.from(common.values()), fd: fd } };
+  }
+  function appendMessageSignals(msg, issues, signals) {
+    if (msg.blocked) {
+      issues.push(msg.name + '：' + msg.blocked);
+      msg.signals = []; delete msg.mux;
+    }
+    delete msg.dbcMuxValues;
+    delete msg.symMux;
+    msg.signals.forEach(function (sig) {
+      delete sig.dbcMuxToken;
+      sig.messageId = msg.id;
+      sig.messageName = msg.name;
+      if (msg.fd != null) sig.messageFd = !!msg.fd;
+      if (!msg.mux) sig.messageDlc = msg.dlc;
+      signals.push(sig);
+    });
+  }
+  function muxValue(mux, data) {
+    var value = decodeRawSignal(mux.selector, data);
+    return value === null ? null : String(value);
+  }
+  function muxBranch(msg, data) {
+    if (!msg || !msg.mux || !data) return null;
+    var branch = msg.mux.branches.get(muxValue(msg.mux, data));
+    return branch && branch.dlc === data.length ? branch : null;
+  }
+  function selectMuxPayload(msg, key, oldData) {
+    var branch = msg && msg.mux && msg.mux.branches.get(String(key));
+    if (!branch || msg.fd || branch.dlc > 8) throw new Error('未知分支或 CAN FD 发送尚未开放');
+    var data = new Array(branch.dlc).fill(0);
+    if (muxBranch(msg, oldData)) {
+      msg.mux.common.forEach(function (sig) {
+        signalBits(sig, data.length).forEach(function (bit) {
+          data[bit >> 3] |= oldData[bit >> 3] & (1 << (bit & 7));
+        });
+      });
+    }
+    encodeSignal(msg.mux.selector, branch.value, data);
+    return data;
+  }
+  function signalActive(sig, data, fd) {
+    if (!data || (sig.messageFd != null && sig.messageFd !== !!fd)) return false;
+    if (!sig.muxShape) return sig.messageDlc == null || sig.messageDlc === data.length;
+    var key = muxValue(sig.muxShape, data);
+    return sig.muxShape.lengths.get(key) === data.length && (sig.muxValue == null || sig.muxValue === key);
+  }
+  function activeSignals(msg, data, fd) {
+    if (!msg || msg.blocked || (msg.fd != null && msg.fd !== !!fd)) return [];
+    if (!msg.mux) return msg.signals;
+    var branch = muxBranch(msg, data);
+    return branch ? [msg.mux.displaySelector].concat(branch.signals) : [];
+  }
+
+
   /* ---------- DBC ---------- */
+  function normalizeDbcMux(msg) {
+    var selectors = msg.signals.filter(function (sig) { return sig.dbcMuxToken === 'M'; });
+    if (selectors.length !== 1 || msg.signals.some(function (sig) { return /^m\d+M$/.test(sig.dbcMuxToken || ''); })) {
+      throw new Error('暂不支持嵌套或多选择器');
+    }
+    var selector = selectors[0], configured = new Map(), values = new Set(), common = [], specialized = new Map();
+    var byName = new Map(msg.signals.map(function (sig) { return [sig.name, sig]; }));
+    if (byName.size !== msg.signals.length) throw new Error('复用信号名重复');
+    (msg.dbcMuxValues || []).forEach(function (entry) {
+      var def = /^(\S+)\s+(.+?)\s*;\s*$/.exec(entry.body);
+      var sig = byName.get(entry.name);
+      if (!sig || sig === selector || !def || def[1] !== selector.name || configured.has(sig)) {
+        throw new Error('无法确认 SG_MUL_VAL_ 选择关系');
+      }
+      var list = new Set();
+      def[2].split(',').forEach(function (item) {
+        var exact = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(item);
+        if (!exact || (exact[2] != null && Number(exact[1]) !== Number(exact[2]))) {
+          throw new Error('暂不支持复用值区间');
+        }
+        if (!Number.isSafeInteger(Number(exact[1]))) throw new Error('复用值不合法');
+        list.add(String(Number(exact[1])));
+      });
+      configured.set(sig, list);
+    });
+    msg.signals.forEach(function (sig) {
+      if (sig === selector) return;
+      var marker = sig.dbcMuxToken ? String(Number(sig.dbcMuxToken.slice(1))) : null;
+      var list = configured.get(sig);
+      if (list && marker != null && !list.has(marker)) throw new Error('mN 与 SG_MUL_VAL_ 定义冲突');
+      if (!list && marker != null) list = new Set([marker]);
+      if (!list) { common.push(sig); return; }
+      list.forEach(function (key) {
+        values.add(key);
+        if (!specialized.has(key)) specialized.set(key, []);
+        specialized.get(key).push(sig);
+      });
+    });
+    var branches = Array.from(values, function (key) {
+      return { value: key, label: selector.enum && selector.enum[key], dlc: msg.dlc,
+        signals: common.concat(specialized.get(key)) };
+    });
+    return buildMuxLayout({ selector: selector, fd: msg.fd, branches: branches });
+  }
   function parseDbc(text) {
     var messages = [], msgById = new Map(), lastMsg = null, issues = [], metadata = [];
+    var frameFormats = null, frameFormatDefault, frameFormatOverrides = new Map();
     var lines = text.split(/\r?\n/);
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i];
+      var attrDef = /^\s*BA_DEF_\s+BO_\s+"VFrameFormat"\s+ENUM\s+(.*?)\s*;/.exec(line);
+      if (attrDef) {
+        frameFormats = Array.from(attrDef[1].matchAll(/"([^"]*)"/g), function (a) { return a[1]; });
+        continue;
+      }
+      var attrDefault = /^\s*BA_DEF_DEF_\s+"VFrameFormat"\s+("[^"]*"|\d+)\s*;/.exec(line);
+      if (attrDefault) { frameFormatDefault = attrDefault[1]; continue; }
+      var attr = /^\s*BA_\s+"VFrameFormat"\s+BO_\s+(\d+)\s+("[^"]*"|\d+)\s*;/.exec(line);
+      if (attr) { frameFormatOverrides.set(Number(attr[1]), attr[2]); continue; }
       var m = line.match(/^\s*BO_\s+(\d+)\s+(\S+)\s*:\s*(\d+)\s+(\S+)/);
       if (m) {
         lastMsg = {
@@ -248,26 +425,22 @@
       }
       m = line.match(/^\s*(SIG_VALTYPE_|SG_MUL_VAL_)\s+(\d+)\s+([^\s:]+)\s*(.*)/);
       if (m) { metadata.push(m); continue; }
-      if (lastMsg && /^\s*SG_\s+\S+\s+[mM]\d*M?\s*:/.test(line)) {
-        lastMsg.blocked = '暂不支持 DBC 复用报文';
-        continue;
-      }
-      m = line.match(/^\s*SG_\s+(\S+)\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([\d.eE+-]+)\s*,\s*([\d.eE+-]+)\s*\)\s*\[\s*([^\]]+)\]\s*"([^"]*)"/);
+      var brokenMux = /^\s*SG_MUL_VAL_\s+(\d+)\b/.exec(line);
+      if (brokenMux) { metadata.push(['', 'SG_MUL_VAL_', brokenMux[1], '', '']); continue; }
+      m = line.match(/^\s*SG_\s+(\S+)(?:\s+(M|m\d+M?))?\s*:\s*(\d+)\|(\d+)@([01])([+-])\s*\(\s*([\d.eE+-]+)\s*,\s*([\d.eE+-]+)\s*\)\s*\[\s*([^\]]+)\]\s*"([^"]*)"/);
       if (m && lastMsg) {
-        var bounds = m[8].split('|');
+        var bounds = m[9].split('|');
         lastMsg.signals.push({
-          name: m[1],
-          startBit: parseInt(m[2], 10),
-          length: parseInt(m[3], 10),
-          byteOrder: m[4] === '1' ? 'little' : 'big',
-          signed: m[5] === '-',
-          factor: parseFloat(m[6]),
-          offset: parseFloat(m[7]),
+          name: m[1], dbcMuxToken: m[2],
+          startBit: parseInt(m[3], 10),
+          length: parseInt(m[4], 10),
+          byteOrder: m[5] === '1' ? 'little' : 'big',
+          signed: m[6] === '-',
+          factor: parseFloat(m[7]),
+          offset: parseFloat(m[8]),
           min: parseFloat(bounds[0]),
           max: parseFloat(bounds[1]),
-          unit: m[9] || '',
-          messageId: lastMsg.id,
-          messageName: lastMsg.name,
+          unit: m[10] || '',
           comment: '',
           enum: null
         });
@@ -311,7 +484,10 @@
     metadata.forEach(function (m) {
       var msg = msgById.get(Number(m[2]));
       if (!msg) return;
-      if (m[1] === 'SG_MUL_VAL_') { msg.blocked = '暂不支持 DBC 复用报文'; return; }
+      if (m[1] === 'SG_MUL_VAL_') {
+        (msg.dbcMuxValues || (msg.dbcMuxValues = [])).push({name: m[3], body: m[4]});
+        return;
+      }
       var sig = msg.signals.find(function (v) { return v.name === m[3]; });
       var typ = /^\s*:\s*([012])\s*;/.exec(m[4]);
       if (!sig || !typ || (typ[1] === '1' && sig.length !== 32) || (typ[1] === '2' && sig.length !== 64)) {
@@ -322,15 +498,26 @@
     });
     var signals = [];
     messages.forEach(function (msg) {
-      if (!msg.blocked && msg.signals.some(function (sig) {
-        return !Number.isFinite(sig.factor) || sig.factor === 0 || !Number.isFinite(sig.offset) || !signalBits(sig, msg.dlc);
-      })) msg.blocked = 'DBC 信号位置、长度或缩放无法安全解析';
-      msg.signals.forEach(function (sig) { sig.messageDlc = msg.dlc; });
-      if (msg.blocked) {
-        issues.push(msg.name + '：' + msg.blocked);
-        msg.signals = []; // Never silently decode one of several overlaid signal layouts.
+      var format = frameFormatOverrides.has(msg.id) ? frameFormatOverrides.get(msg.id) : frameFormatDefault;
+      if (format != null) {
+        var named = format[0] === '"' ? format.slice(1, -1) : frameFormats && frameFormats[Number(format)];
+        if (named && /fd/i.test(named)) msg.fd = true;
+        else if (named && /^(?:standard(?:can)?|extended(?:can)?|classic(?:can)?|j1939pg)$/i.test(named)) msg.fd = false;
+        else msg.frameFormatUnknown = true;
       }
-      signals = signals.concat(msg.signals);
+      if (!msg.blocked && (msg.dbcMuxValues || msg.signals.some(function (sig) { return sig.dbcMuxToken != null; }))) {
+        try {
+          if (msg.frameFormatUnknown) throw new Error('复用报文的 CAN 帧格式不明确');
+          var layout = normalizeDbcMux(msg);
+          msg.mux = layout.mux;
+          msg.signals = layout.signals;
+          msg.fd = !!msg.fd;
+        } catch (e) { msg.blocked = 'DBC 复用报文：' + e.message; }
+      }
+      if (!msg.blocked && !msg.mux && msg.signals.some(function (sig) { return !validSignalLayout(sig, msg.dlc); })) {
+        msg.blocked = 'DBC 信号位置、长度或缩放无法安全解析';
+      }
+      appendMessageSignals(msg, issues, signals);
     });
     return { messages: messages, signals: signals, issues: issues, format: 'dbc' };
   }
@@ -403,105 +590,19 @@
       length: length, byteOrder: big ? 'big' : 'little'
     };
   }
-  function validSymSignal(s, len) {
-    return !s.unsupported && signalBits(s, len) && Number.isFinite(s.factor) && s.factor !== 0 &&
-      !(s.float === 1 && s.length !== 32) && !(s.float === 2 && s.length !== 64);
-  }
-  function signalSignature(s) {
-    return JSON.stringify([s.name, s.startBit, s.length, s.byteOrder, s.signed,
-      s.float || 0, s.factor, s.offset, s.min, s.max, s.unit, s.enum]);
-  }
-  function buildSymMux(group) {
+  function normalizeSymMux(group) {
     var first = group[0], mux = first.symMux;
-    var selector = { startBit: mux.startBit, length: mux.length, byteOrder: mux.byteOrder,
-      signed: false, factor: 1, offset: 0 };
-    var lengths = new Map(), branches = new Map(), labels = Object.create(null);
-    group.forEach(function (row) {
+    var variants = group.map(function (row) {
       var spec = row.symMux;
       if (!spec || row.blocked || row.name !== first.name || row.section !== first.section ||
-          !!row.fd !== !!first.fd || spec.startBit !== mux.startBit || spec.length !== mux.length ||
-          spec.byteOrder !== mux.byteOrder || lengths.has(spec.value) ||
-          !Number.isInteger(row.dlc) || row.dlc < 1 || row.dlc > (row.fd ? 64 : 8)) {
+          !!row.fd !== !!first.fd || spec.startBit !== mux.startBit ||
+          spec.length !== mux.length || spec.byteOrder !== mux.byteOrder) {
         throw new Error('SYM 复用分支重复或选择器布局不一致');
       }
-      var occupied = signalBits(selector, row.dlc);
-      if (!occupied) throw new Error('SYM 复用选择器超出 Data 范围');
-      var bits = new Set(occupied), names = new Set();
-      row.signals.forEach(function (sig) {
-        if (!validSymSignal(sig, row.dlc) || names.has(sig.name)) throw new Error('SYM 分支含无效或重复信号');
-        names.add(sig.name);
-        signalBits(sig, row.dlc).forEach(function (bit) {
-          if (bits.has(bit)) throw new Error('SYM 分支信号和选择器或其他信号的位重叠');
-          bits.add(bit);
-        });
-      });
-      lengths.set(spec.value, row.dlc);
-      labels[spec.value] = spec.label;
-      branches.set(spec.value, { value: spec.value, label: spec.label, dlc: row.dlc, originals: row.signals });
+      return { value: spec.value, label: spec.label, dlc: row.dlc, signals: row.signals };
     });
-    var shapes = { selector: selector, lengths: lengths, fd: !!first.fd };
-    var common = new Map();
-    if (group.length > 1) first.signals.forEach(function (sig) {
-      var key = signalSignature(sig);
-      if (group.every(function (row) { return row.signals.some(function (candidate) { return signalSignature(candidate) === key; }); })) {
-        common.set(key, Object.assign({}, sig, { muxShape: shapes }));
-      }
-    });
-    var all = Array.from(common.values());
-    var muxSignal = Object.assign({}, selector, { name: 'Mux', key: '@mux', label: 'Mux 选择器',
-      muxShape: shapes, muxSelector: true, enum: labels, unit: '' });
-    all.unshift(muxSignal);
-    branches.forEach(function (branch) {
-      branch.signals = branch.originals.map(function (sig) {
-        var shared = common.get(signalSignature(sig));
-        if (shared) return shared;
-        var tagged = Object.assign({}, sig, { key: '@branch:' + branch.value + ':' + sig.name,
-          label: sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']',
-          muxShape: shapes, muxValue: branch.value });
-        all.push(tagged);
-        return tagged;
-      });
-      delete branch.originals;
-    });
-    return { signals: all, mux: { selector: selector, lengths: lengths, branches: branches,
-      displaySelector: muxSignal, common: Array.from(common.values()), fd: !!first.fd } };
+    return buildMuxLayout({ selector: mux, fd: first.fd, branches: variants });
   }
-  function muxValue(mux, data) {
-    var value = decodeRawSignal(mux.selector, data);
-    return value === null ? null : String(value);
-  }
-  function muxBranch(msg, data) {
-    if (!msg || !msg.mux || !data) return null;
-    var branch = msg.mux.branches.get(muxValue(msg.mux, data));
-    return branch && branch.dlc === data.length ? branch : null;
-  }
-  function selectMuxPayload(msg, key, oldData) {
-    var branch = msg && msg.mux && msg.mux.branches.get(String(key));
-    if (!branch || msg.fd || branch.dlc > 8) throw new Error('未知分支或 CAN FD 发送尚未开放');
-    var data = new Array(branch.dlc).fill(0);
-    if (muxBranch(msg, oldData)) {
-      msg.mux.common.forEach(function (sig) {
-        signalBits(sig, data.length).forEach(function (bit) {
-          data[bit >> 3] |= oldData[bit >> 3] & (1 << (bit & 7));
-        });
-      });
-    }
-    encodeSignal(msg.mux.selector, branch.value, data);
-    return data;
-  }
-  function signalActive(sig, data, fd) {
-    if (!data || (sig.messageFd != null && sig.messageFd !== !!fd)) return false;
-    if (!sig.muxShape) return sig.messageDlc == null || sig.messageDlc === data.length;
-    var key = muxValue(sig.muxShape, data);
-    return sig.muxShape.lengths.get(key) === data.length && (sig.muxValue == null || sig.muxValue === key);
-  }
-  function activeSignals(msg, data, fd) {
-    if (!msg || msg.blocked || (msg.fd != null && msg.fd !== !!fd)) return [];
-    if (!msg.mux) return msg.signals;
-    var branch = muxBranch(msg, data);
-    return branch ? [msg.mux.displaySelector].concat(branch.signals) : [];
-  }
-
   function parseSym(text) {
     var messages = [], current = null, section = '';
     var enums = new Map(), sharedSignals = new Map(), enumBuf = '';
@@ -720,22 +821,15 @@
       if (group.some(function (v) { return v.hasMux; })) {
         try {
           if (!msg.symMux) throw new Error('SYM 复用报文缺少有效选择器');
-          var built = buildSymMux(group);
+          var built = normalizeSymMux(group);
           msg.signals = built.signals;
           msg.mux = built.mux;
         } catch (e) { msg.blocked = msg.blocked || e.message; }
       } else if (group.length !== 1) msg.blocked = 'SYM 报文定义重复';
-      if (!msg.blocked && !msg.mux && msg.signals.some(function (v) { return !validSymSignal(v, msg.dlc); })) {
+      if (!msg.blocked && !msg.mux && msg.signals.some(function (v) { return !validSignalLayout(v, msg.dlc); })) {
         msg.blocked = 'SYM 信号位置、长度或缩放无法安全解析';
       }
-      if (msg.blocked) { issues.push(msg.name + '：' + msg.blocked); msg.signals = []; delete msg.mux; }
-      msg.signals.forEach(function (sig) {
-        sig.messageId = msg.id;
-        sig.messageName = msg.name;
-        sig.messageFd = !!msg.fd;
-        if (!msg.mux) sig.messageDlc = msg.dlc;
-        signals.push(sig);
-      });
+      appendMessageSignals(msg, issues, signals);
       validMsgs.push(msg);
     });
     return { messages: validMsgs, signals: signals, issues: issues, format: 'sym' };
@@ -894,16 +988,24 @@
       return { sig: sig, points: [], name: sig.label || sig.name };
     });
     var seriesByMsg = new Map();
-    series.forEach(function (sr, idx) {
+    series.forEach(function (sr) {
       if (!seriesByMsg.has(sr.sig.messageId)) seriesByMsg.set(sr.sig.messageId, []);
       seriesByMsg.get(sr.sig.messageId).push(sr);
     });
     frames.forEach(function (f) {
       var list = seriesByMsg.get(frameKey(f));
       if (!list) return;
+      // A message's mux selection is shared by every selected series for this frame.
+      var fd = !!(f.fd || f.bus === 'CAN FD'), data = f.data, shape = list[0].sig.muxShape;
+      if (!data) return;
+      var key = shape ? muxValue(shape, data) : null;
+      if (shape && shape.lengths.get(key) !== data.length) return;
       list.forEach(function (sr) {
-        if (!signalActive(sr.sig, f.data, f.fd || f.bus === 'CAN FD')) return;
-        var v = decodeSignal(sr.sig, f.data);
+        var sig = sr.sig;
+        if (sig.messageFd != null && sig.messageFd !== fd) return;
+        if (shape ? (sig.muxValue != null && sig.muxValue !== key) :
+            (sig.messageDlc != null && sig.messageDlc !== data.length)) return;
+        var v = decodeSignal(sig, data);
         if (isFinite(v)) sr.points.push({ t: f.time, v: v });
       });
     });

@@ -2054,12 +2054,13 @@
     var msg = state.msgById.get(id);
     if (msg && msg.blocked) throw new Error(msg.blocked + '，不能发送此报文');
     if (msg && msg.fd) throw new Error('这是 CAN FD 报文；当前只发送经典 CAN');
+    if (msg && msg.frameFormatUnknown) throw new Error('数据库中的帧格式无法确认，不能发送此报文');
     // When the database only has a low-ID extended definition, refuse to guess standard.
     if (!msg && id <= 0x7FF && state.msgById.has(Parsers.messageKey(id, true))) {
       throw new Error('DBC 中是扩展帧，请在 ID 后加 x，例如 0x123x');
     }
     if (msg && msg.mux) {
-      if (row.muxSelection == null) throw new Error('请先展开报文并选择 SYM 复用分支');
+      if (row.muxSelection == null) throw new Error('请先展开报文并选择复用分支');
       var branch = Parsers.muxBranch(msg, data);
       if (!branch || branch.value !== row.muxSelection) throw new Error('Data 的复用选择器或长度与所选分支不一致');
     } else if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
@@ -2073,7 +2074,7 @@
   }
   function txChooseMux(row, key) {
     var msg = state.msgById.get(txParseId(row.idText));
-    if (!msg || !msg.mux || !msg.mux.branches.has(key) || msg.fd) throw new Error('无效的 SYM 复用分支');
+    if (!msg || !msg.mux || !msg.mux.branches.has(key) || msg.fd) throw new Error('无效的复用分支');
     if (row.muxSelection === key && txMuxBranch(row, msg)) return;
     var data = Parsers.selectMuxPayload(msg, key, txParseData(row.dataText));
     txSetRowEnabled(row, false); // Changing the layout must not auto-send a partially configured branch.
@@ -2184,7 +2185,7 @@
       if (open) {
         var muxHtml = '';
         if (msg.mux) {
-          muxHtml = '<div class="tx-sig-row"><span class="tx-sig-name">SYM 复用分支</span>' +
+          muxHtml = '<div class="tx-sig-row"><span class="tx-sig-name">复用分支</span>' +
             '<select class="tx-sig-input tx-mux-select" data-tx-mux title="切换分支会停本条，核对 Data 后重新勾选">' +
             '<option value="" disabled' + (row.muxSelection == null ? ' selected' : '') + '>请选择分支</option>' +
             Array.from(msg.mux.branches.values(), function (b) {

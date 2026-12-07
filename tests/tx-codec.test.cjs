@@ -286,7 +286,7 @@ test('unsupported multiplex layouts and malformed float declarations are visible
   const mixed = P.parseDatabase([
     'BO_ 291 Mux: 2 ECU',
     ' SG_ Selector M : 0|8@1+ (1,0) [0|2] "" ECU',
-    ' SG_ M1 m1 : 8|8@1+ (1,0) [0|255] "" ECU',
+    ' SG_ M1 m1M : 8|8@1+ (1,0) [0|255] "" ECU',
     'BO_ 564 Broken: 1 ECU',
     ' SG_ Type : 0|8@1+ (1,0) [0|255] "" ECU',
     'SIG_VALTYPE_ 564 Type : 2;',
@@ -389,7 +389,7 @@ test('mux Tx requires a branch, never allows inactive-branch edits, and switches
   api.state.msgById.set(m.id,m);
   const a=row('0x200','24 FF','100'), b=row('0x234','AA','75');
   api.state.tx.rows=[a,b];
-  assert.throws(()=>api.txFrame(a),/选择 SYM 复用分支/);
+  assert.throws(()=>api.txFrame(a),/选择复用分支/);
   api.txChooseMux(a,'0');
   assert.equal(a.enabled,false);
   assert.equal(a.dataText,'00 FF'); // shared Temp is preserved; branch bits are reset
@@ -418,4 +418,81 @@ test('explicitly defined FD SYM never silently transmits as classic CAN', () => 
   assert.throws(()=>api.txFrame(row('0x201','00 00 00 00 00 00 00 00')),/CAN FD/);
   assert.equal(P.activeSignals(db.messages[0],Array(8).fill(0),false).length,0);
   assert.equal(P.activeSignals(db.messages[0],Array(8).fill(0),true).length,1);
+});
+
+const equivalentDbc = [
+  'BO_ 512 MuxUnit: 2 ECU',
+  ' SG_ Mux M : 0|2@1+ (1,0) [0|3] "" ECU',
+  ' SG_ Speed m0 : 2|6@1+ (1,0) [0|63] "" ECU',
+  ' SG_ Torque m1 : 2|6@1+ (0.5,0) [0|31.5] "" ECU',
+  ' SG_ Temp : 8|8@1- (1,0) [-128|127] "" ECU',
+  'VAL_ 512 Mux 0 "Speed branch" 1 "Torque branch" ;',
+].join('\n');
+const equivalentSym = [
+  'FormatVersion=6.0', '{SENDRECEIVE}',
+  '[MuxUnit]', 'ID=200h', 'Len=2', 'Mux="Speed branch" 0,2 0h',
+  'Var=Speed unsigned 2,6', 'Var=Temp signed 8,8',
+  '[MuxUnit]', 'Len=2', 'Mux="Torque branch" 0,2 1h',
+  'Var=Torque unsigned 2,6 /f:0.5', 'Var=Temp signed 8,8',
+].join('\n');
+
+test('equivalent DBC and SYM mux files decode the same data and encode the same bytes', () => {
+  const first = P.parseDatabase(equivalentDbc,'layout.dbc');
+  const second = P.parseDatabase(equivalentSym,'layout.sym');
+  const samples=[{id:512,time:0,data:[0x24,0xff]},{id:512,time:1,data:[0x2d,0xfe]},{id:512,time:2,data:[0x2e,0xfe]}];
+  const expected={'Mux':[[0,0],[1,1]],'Speed':[[0,9]],'Torque':[[1,5.5]],'Temp':[[0,-1],[1,-2]]};
+  for (const db of [first,second]) {
+    assert.equal(db.issues.length,0);
+    const m=db.messages[0];
+    assert.deepEqual(Array.from(m.mux.branches.keys()),['0','1']);
+    const summary=Object.fromEntries(Array.from(P.buildSeries(samples,db.signals),s=>[s.sig.name,Array.from(s.points,p=>[p.t,p.v])]));
+    assert.deepEqual(summary,expected);
+    for (const f of samples.slice(0,2)) {
+      const selected = P.muxBranch(m,f.data).value;
+      assert.equal(selected,String(f.time));
+      assert.equal(P.activeSignals(m,f.data,false).length,3);
+    }
+    assert.equal(P.activeSignals(m,samples[2].data,false).length,0);
+    const {api}=appHarness();
+    api.state.msgById.set(m.id,m);
+    const send=row('0x200','24 FF');
+    api.txChooseMux(send,'1');
+    assert.equal(send.dataText,'01 FF');
+    api.txCommitSignal(send,'@branch:1:Torque','5.5');
+    const tx=api.txFrame(send);
+    assert.equal(tx.id,0x200);
+    assert.equal(tx.ext,false);
+    assert.deepEqual(Array.from(tx.data),[0x2d,0xff]);
+  }
+});
+
+test('DBC extended-mux records accept explicit values on one selector, but reject ranges or conflicting selectors', () => {
+  const extra='\nSG_MUL_VAL_ 512 Speed Mux 0-0, 2-2;';
+  const db=P.parseDatabase(equivalentDbc+extra,'layout.dbc');
+  assert.equal(db.issues.length,0);
+  const m=db.messages[0];
+  assert.ok(m.mux.branches.has('2'));
+  assert.deepEqual(Array.from(P.activeSignals(m,[0x26,0xff],false),s=>s.name),['Mux','Temp','Speed']);
+  for(const line of [
+    'SG_MUL_VAL_ 512 Speed Mux 0-2;',
+    'SG_MUL_VAL_ 512 Speed OtherSelector 0-0;',
+    'SG_MUL_VAL_ 512 Speed Mux 2-2;',
+    'SG_MUL_VAL_ 512;',
+  ]) {
+    const out=P.parseDatabase(equivalentDbc+'\n'+line,'blocked.dbc');
+    assert.ok(out.messages[0].blocked);
+    assert.equal(out.signals.length,0);
+  }
+});
+
+test('explicit DBC frame-format attribute does not allow an FD mux frame to be sent as classic CAN', () => {
+  const attrs='\nBA_DEF_ BO_ "VFrameFormat" ENUM "StandardCAN","StandardCAN_FD";\nBA_ "VFrameFormat" BO_ 512 1;';
+  const db=P.parseDatabase(equivalentDbc+attrs,'fd.dbc');
+  const m=db.messages[0];
+  assert.equal(m.fd,true);
+  assert.equal(P.activeSignals(m,[0x24,0xff],false).length,0);
+  assert.equal(P.activeSignals(m,[0x24,0xff],true).length,3);
+  const {api}=appHarness();api.state.msgById.set(m.id,m);
+  assert.throws(()=>api.txFrame(row('0x200','24 FF')),/CAN FD/);
+  assert.throws(()=>api.txChooseMux(row('0x200','24 FF'),'0'),/无效的复用分支/);
 });

@@ -1,0 +1,26 @@
+name: CANoe-Like regression
+
+on:
+  push:
+    branches: [main]
+    paths: ['*.js', 'index.html', 'bridge/**', 'tools/**', 'tests/**', '.github/workflows/regression.yml']
+  pull_request:
+    paths: ['*.js', 'index.html', 'bridge/**', 'tools/**', 'tests/**', '.github/workflows/regression.yml']
+
+permissions:
+  contents: read
+
+jobs:
+  regression:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: JavaScript syntax and CAN regressions
+        run: |
+          for f in app.js parsers.js graphics.js live.js; do node --check "$f"; done
+          node --test tests/tx-codec.test.cjs
+      - name: Bridge and package unit tests (no hardware)
+        run: python3 -B -m unittest discover -s tests -p 'test_bridge*.py'
