@@ -237,10 +237,9 @@ OFF (0)          ← 值 0
 对方**不需要整份仓库**，只要 `bridge.zip`：
 
 1. 打开 <https://canoe-like.pages.dev/>；
-2. **About ▾ → 桥接程序** 下载 `bridge.zip`（约 316 KB，含 `manager.py`、`can_bridge.py`、
-   `driver_errors.py`、`PCANBasic.dll`、`requirements.txt`、`start_realtime.bat`）；
+2. **About ▾ → 桥接程序** 下载 `bridge.zip`（含启动脚本、桥接组件、依赖清单和 x64 的 `PCANBasic.dll`）；
 3. **完整解压**到任意目录（例如放到 D 盘的某个文件夹），不要在压缩包预览窗口里直接双击；
-4. 装 **Python 3.10+**（推荐 3.12），安装第一屏勾选 **Add python.exe to PATH**；
+4. 装 **Python 3.9+**（推荐 3.12 x64），安装第一屏勾选 **Add python.exe to PATH**；
 5. 双击 `start_realtime.bat`：它会**自检**——找不到 Python 会直接告诉你下载地址；
    缺 `python-can` / `websockets` 时**不会自动安装**，而是停下并列出可直接复制的 `pip install` 命令，
    在解压目录里执行完、再双击一次 bat；
@@ -259,8 +258,7 @@ OFF (0)          ← 值 0
 
 被拒过一次后浏览器会记住：到地址栏左侧的站点设置里把「本地网络访问」改成允许，再点 **重试**。
 
-`start_realtime.bat` 用 `--page-url` 决定打开哪个页面，默认是在线页面。若想省掉这一步授权，
-改成打开**本地页面**（同源，Real Bus 直接可用）：把参数换成 `--page-url http://127.0.0.1:8766/`，或删掉该参数。
+双击 `start_realtime.bat` 默认打开在线页面。完整仓库可运行 `start_realtime.bat --local` 打开**同源的本地页面**；单独下载的 `bridge.zip` 不含 `index.html`，不能用 `--local`。
 
 ### 更新部署
 
@@ -296,16 +294,24 @@ SLCAN（USB-CAN 串口）若要自动扫描串口，另装 `pyserial`。
 
 ### 2. 一键启动
 
-双击项目根目录的 **`start_realtime.bat`**：启动管理器并自动打开浏览器。默认打开的是**在线页面**，
-把参数改成 `--page-url http://127.0.0.1:8766/` 就改回本地页面。
+双击 **`start_realtime.bat`**：管理器先绑定本机端口，成功后才打开浏览器。默认打开**在线页面**。也可以在命令提示符运行：
+
+```bat
+REM 只检查文件、解释器和依赖，不开浏览器或端口
+start_realtime.bat --check
+REM 完整仓库：打开本地页面
+start_realtime.bat --local
+REM 只启动管理器
+start_realtime.bat --no-browser
+```
 
 这个 bat 会先做三项自检，不会把问题留给你猜：
 
 | 检查 | 结果不满足时 |
 |---|---|
-| `bridge\manager.py` 是否存在 | 提示「没有解压完整」，让你先解压 |
-| 能否找到 Python 3.9+ | 列出常见安装路径 → `where python` → `py -3`；都没有就打印 python.org 下载地址与「勾 Add python.exe to PATH」 |
-| `python-can` / `websockets` 能否 import | 缺哪个报哪个，**不自动安装**：打印可直接复制的 `pip install -r bridge\requirements.txt`、`--user`、镜像与 `ensurepip` 提示后退出；装完再双击一次 |
+| 桥接组件是否齐全 | 提示先完整解压，别在压缩包预览中双击 |
+| 能否找到 Python 3.9+ | 优先试项目 `.venv` / `venv`，再查当前虚拟环境、PATH、`py -3` 和常见安装目录 |
+| `python-can` / `websockets` 能否 import | 优先选已装齐依赖的解释器，并显示版本、位数和路径；否则显示导入错误与对应解释器的 pip 安装命令，**不自动安装** |
 
 三项都过了才启动管理器。也可手动启动：
 
@@ -385,7 +391,7 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 | `bridge/manager.py` | 本地桥接管理器：硬件检测、启动 / 停止桥接、托管页面 |
 | `bridge/PCANBasic.dll` | PEAK 的 PCAN-Basic 库，放在这里可免安装驱动直接用 `pcan` 接口（不需要可删） |
 | `start_realtime.bat` | 一键启动：先自检 Python 与依赖（缺库时给出 pip 命令，不自动安装），再启动管理器并打开浏览器 |
-| `bridge.zip` | 给别人的桥接程序包（`bridge/` 的四个脚本 + `PCANBasic.dll` + `start_realtime.bat`），从在线页面的 About 菜单下载 |
+| `bridge.zip` | 给别人的桥接程序包（桥接组件、依赖清单、`PCANBasic.dll` 和 `start_realtime.bat`），从在线页面的 About 菜单下载 |
 
 ---
 
@@ -404,3 +410,7 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 - 发送前校验完整 ID（十进制或 `0x` 十六进制）、最多 8 个数据字节和已匹配 DBC 的 DLC；扩展帧仍按 ID > 0x7FF 自动判定。「已提交」仅表示消息交给 WebSocket，不等于总线已发出。
 - 整数信号支持最多 64 位。曲线和缩放后物理值仍使用 JavaScript Number；这类值超出安全整数精度时，精确比对请用原始 Data。未缩放、零偏移的宽整数可在发送区按十进制原样填写；无法安全换算时请直接编辑十六进制 Data。
 - 离线回归：`node --test tests/tx-codec.test.cjs`（Node.js 18+，无依赖、不连接 CAN 硬件）。
+
+### 维护桥接下载包
+
+`python tools/package_bridge.py` 重新生成 `bridge.zip`；`python tools/package_bridge.py --check` 核对包内容与源码是否一致（包括 BAT 的 CRLF 换行）。

@@ -1085,14 +1085,14 @@
     { cat: '快速开始', title: '直接看这里：从 Real Bus 到连上总线（装桥接程序 / 启动 bat）', body:
       '<b>只用离线回放（导入 DBC / 日志、游标、缩放、Receive / Transmit 查看）不用装任何东西</b>，打开网页就能用；只有接真实总线才需要在<b>本机</b>跑一个桥接程序——浏览器拿不到 USB CAN 设备。三步：<br>' +
       '① <b>下载桥接包</b>：点 <b>About ▾ → 桥接程序</b>，得到 <code>bridge.zip</code>（约 300 KB），<b>解压</b>到任意目录（例如 D 盘新建一个文件夹）。解压后要能看到 <code>start_realtime.bat</code> 和 <code>bridge\\</code> 文件夹——<b>不要直接在压缩包里双击</b>。<br>' +
-      '② <b>装 Python 3.10+</b>：从 python.org 下载 Windows 安装包，第一屏<b>务必勾选 Add python.exe to PATH</b>；装完<b>新开</b>一个命令提示符敲 <code>python -V</code>，能出版本号才算成功。<br>' +
-      '③ <b>双击 start_realtime.bat</b>：它会先<b>自检</b>——找 Python、检查 <code>python-can</code> 与 <code>websockets</code>。缺库时它<b>不会替你安装</b>，而是停下窗口、把该敲的 pip 命令整行打出来（可直接复制），装完再双击一次；两个库都在才启动管理器（<code>127.0.0.1:8766</code>）并打开页面。页面点 <b>Real Bus</b> → 选接口 → <b>连接</b>。<br>' +
+      '② <b>装 Python 3.9+（推荐 3.12 x64）</b>：从 python.org 下载 Windows 安装包，第一屏<b>务必勾选 Add python.exe to PATH</b>；装完<b>新开</b>一个命令提示符敲 <code>python -V</code>，能出版本号才算成功。<br>' +
+      '③ <b>双击 start_realtime.bat</b>：它会先<b>自检</b>——找 Python、检查 <code>python-can</code> 与 <code>websockets</code>。缺库时它<b>不会替你安装</b>，而是停下窗口、把该敲的 pip 命令整行打出来（可直接复制），装完再双击一次；优先选择已装齐依赖的虚拟环境；管理器在 <code>127.0.0.1:8766</code> 监听成功后才打开页面。仅排查环境可运行 <code>start_realtime.bat --check</code>。页面点 <b>Real Bus</b> → 选接口 → <b>连接</b>。<br>' +
       '成功的标志：窗口显示「Python 就绪 / 依赖就绪」并停在「关闭本窗口即停止桥接」，页面对话框提示「桥接管理器已就绪」、接口下拉出现 <b>✓</b>、右上角状态灯变 <b>Live</b>。没装 Python、装了但缺库、双击后连不上，分别看后面三条；管理器没起来时，Real Bus 对话框里还会直接给出一个「看安装步骤」的链接。' },
     { cat: '快速开始', title: '没装 Python 会怎样：bat 会直接告诉你', body:
       '网页端<b>不会</b>提示你装 Python——它只会说「连不上本机桥接 / 未检测到桥接管理器」，因为浏览器看不到本机环境。真正的判断在 bat 里，双击后它会自己报：<br>' +
       '· <b>「没找到 Python（或者装了但没加到 PATH）」</b>：按窗口里那三行做——python.org 下载 Windows installer (64-bit)，安装第一屏勾 <b>Add python.exe to PATH</b>，装完关掉窗口重新双击。<br>' +
       '· <b>敲 python 弹出 Microsoft Store</b>：那是 Windows 自带占位符，不是真 Python——到「设置 → 应用 → 应用执行别名」关掉 <code>python.exe</code> / <code>python3.exe</code>，再重装并勾 Add to PATH。<br>' +
-      '· <b>「Python 版本太低」</b>：需要 3.9 以上，建议直接装 3.12。<br>' +
+      '· <b>「Python 版本太低」</b>：需要 3.9 或更新版本，推荐 3.12 x64。<br>' +
       '· <b>装了但不在默认目录</b>：bat 会依次找常见安装路径 → <code>where python</code> → <code>py -3</code>，都找不到才报错；这时用记事本改 bat 里 <code>set "PY=…"</code> 那一行。<br>' +
       '· <b>窗口一闪就没了</b>：说明在 pause 之前就退了，从命令提示符里执行 <code>start_realtime.bat</code> 能看到完整报错。<br>' +
       '装好 Python 后<b>重新双击 bat</b>，管理器不会自己出现。' },

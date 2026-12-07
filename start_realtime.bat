@@ -1,141 +1,170 @@
 @echo off
+setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul 2>nul
-setlocal
-cd /d "%~dp0"
-title CANoe Like Bridge
-
+set "PYTHONUTF8=1"
 set "PAGE_URL=https://canoe-like.pages.dev/"
-set "SCRIPT_NAME=%~nx0"
+set "BROWSER_FLAG=--open-browser"
+set "CHECK_ONLY="
+set "USE_LOCAL="
+set "WORKDIR_SET="
+set "EXIT_CODE=1"
 
+:parse_args
+if "%~1"=="" goto :args_ready
+if /i "%~1"=="--local" (
+    set "USE_LOCAL=1"
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--no-browser" (
+    set "BROWSER_FLAG="
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--check" (
+    set "CHECK_ONLY=1"
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--help" goto :help
+echo   [ERR] Unknown option.
+call :usage
+goto :finish
+
+:args_ready
+pushd "%~dp0" >nul 2>nul
+if errorlevel 1 goto :bad_dir
+set "WORKDIR_SET=1"
+title CANoe Like Bridge
 echo.
 echo   CANoe Like - Local CAN Bridge
 echo   ----------------------------------------------------
-echo.
-
-if not exist "bridge\manager.py"    goto :no_unzip
+if not exist "bridge\manager.py" goto :no_unzip
 if not exist "bridge\can_bridge.py" goto :no_unzip
+if not exist "bridge\launcher_check.py" goto :no_unzip
+if defined USE_LOCAL (
+    if not exist "index.html" goto :no_local_page
+    set "PAGE_URL=http://127.0.0.1:8766/"
+)
 
 set "PY_EXE="
-set "PY_OK="
+set "PY_FALLBACK="
+set "PY_OLD="
+set "PY_CANDIDATE=%CD%\.venv\Scripts\python.exe"
+call :try_py
+if defined PY_EXE goto :py_ready
+set "PY_CANDIDATE=%CD%\venv\Scripts\python.exe"
+call :try_py
+if defined PY_EXE goto :py_ready
+if defined VIRTUAL_ENV (
+    set "PY_CANDIDATE=%VIRTUAL_ENV%\Scripts\python.exe"
+    call :try_py
+)
+if defined PY_EXE goto :py_ready
 
-for %%V in (314 313 312 311 310 39) do call :try_ver %%V
-if defined PY_OK goto :py_ready
+for /f "delims=" %%P in ('where.exe $PATH:python.exe 2^>nul') do (
+    set "PY_CANDIDATE=%%P"
+    call :try_py
+)
+if defined PY_EXE goto :py_ready
+for /f "delims=" %%P in ('py.exe -3 -c "import sys; print(sys.executable)" 2^>nul') do (
+    set "PY_CANDIDATE=%%P"
+    call :try_py
+)
+if defined PY_EXE goto :py_ready
 
-call :try_py ".venv\Scripts\python.exe"
-call :try_py "venv\Scripts\python.exe"
-if defined PY_OK goto :py_ready
-
-for /f "delims=" %%P in ('where python 2^>nul') do call :try_path "%%P"
-if defined PY_OK goto :py_ready
-
-for /f "delims=" %%Q in ('py -3 -c "import sys; print(sys.executable)" 2^>nul') do call :try_py "%%Q"
-if defined PY_OK goto :py_ready
-
-if defined PY_EXE goto :old_python
+for %%V in (314 313 312 311 310 39) do (
+    set "PY_CANDIDATE=%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe"
+    call :try_py
+    set "PY_CANDIDATE=%ProgramFiles%\Python%%V\python.exe"
+    call :try_py
+)
+if defined PY_EXE goto :py_ready
+if defined PY_FALLBACK goto :deps_missing
+if defined PY_OLD goto :old_python
 goto :no_python
 
 :py_ready
-echo   [OK] Python: %PY_EXE%
-
-set "MISS="
-"%PY_EXE%" -c "import can" >nul 2>nul
-if errorlevel 1 set "MISS=python-can"
-
-"%PY_EXE%" -c "import websockets" >nul 2>nul
-if not errorlevel 1 goto :check_miss
-if defined MISS (set "MISS=%MISS% websockets") else (set "MISS=websockets")
-
-:check_miss
-if defined MISS goto :deps_missing
-
-echo   [OK] Core dependencies: python-can, websockets
-
-"%PY_EXE%" -c "import serial" >nul 2>nul
-if errorlevel 1 echo   [WARN] Optional "pyserial" not installed (needed only for slcan / serial CAN adapters).
-
-echo.
-echo   [WARN] Startup messages about Kvaser, Vector (vxlapi), CMSG_SPACE, or uptime
-echo          are normal driver probes from python-can and can be ignored if unused.
-echo   ----------------------------------------------------
-echo   [RUN] Listening on 127.0.0.1:8766 and opening %PAGE_URL%
-echo         Close this window or press Ctrl+C to stop.
-echo.
-
-start "" "%PAGE_URL%"
-
-"%PY_EXE%" "bridge\manager.py" --page-url "%PAGE_URL%"
-set "EXIT_CODE=%ERRORLEVEL%"
-
-if not "%EXIT_CODE%"=="0" (
-    echo.
-    echo   [ERR] Bridge exited with code %EXIT_CODE%. Check messages above (e.g. port 8766 in use).
-    pause
+"%PY_EXE%" -X utf8 -B "bridge\launcher_check.py" --report
+if errorlevel 1 goto :deps_missing
+if defined CHECK_ONLY (
+    set "EXIT_CODE=0"
+    goto :finish
 )
-endlocal & exit /b %EXIT_CODE%
-
-:try_ver
-if defined PY_OK exit /b 0
-call :try_py "%LOCALAPPDATA%\Programs\Python\Python%1\python.exe"
-call :try_py "%ProgramFiles%\Python%1\python.exe"
-exit /b 0
-
-:try_path
-if defined PY_OK exit /b 0
-echo "%~1" | findstr /i "WindowsApps" >nul
-if not errorlevel 1 exit /b 0
-call :try_py "%~1"
-exit /b 0
+echo.
+echo   [RUN] Starting the bridge manager on 127.0.0.1:8766.
+echo         Close this window or press Ctrl+C to stop.
+if defined BROWSER_FLAG echo         The page opens after the port is ready.
+"%PY_EXE%" -X utf8 -B "bridge\manager.py" %BROWSER_FLAG% --page-url "%PAGE_URL%"
+set "EXIT_CODE=%ERRORLEVEL%"
+if "%EXIT_CODE%"=="0" goto :finish
+echo.
+echo   [ERR] Bridge exited with code %EXIT_CODE%. Check the error above (for example, port 8766 is in use).
+goto :fail
 
 :try_py
-if defined PY_OK exit /b 0
-if not exist "%~1" exit /b 0
-"%~1" -c "import sys" >nul 2>nul
+if defined PY_EXE exit /b 0
+if not defined PY_CANDIDATE exit /b 0
+if /i "%PY_CANDIDATE%"=="%LOCALAPPDATA%\Microsoft\WindowsApps\python.exe" exit /b 0
+if not exist "%PY_CANDIDATE%" exit /b 0
+"%PY_CANDIDATE%" -X utf8 -B "bridge\launcher_check.py" --probe >nul 2>nul
+if errorlevel 4 exit /b 0
+if errorlevel 3 (
+    if not defined PY_FALLBACK set "PY_FALLBACK=%PY_CANDIDATE%"
+    exit /b 0
+)
+if errorlevel 2 (
+    if not defined PY_OLD set "PY_OLD=%PY_CANDIDATE%"
+    exit /b 0
+)
 if errorlevel 1 exit /b 0
-if not defined PY_EXE set "PY_EXE=%~1"
-"%~1" -c "import sys; sys.exit(0 if sys.version_info >= (3, 9) else 1)" >nul 2>nul
-if errorlevel 1 exit /b 0
-set "PY_OK=1"
+set "PY_EXE=%PY_CANDIDATE%"
+if not defined PY_FALLBACK set "PY_FALLBACK=%PY_CANDIDATE%"
 exit /b 0
 
-:no_unzip
-echo   [ERR] Missing bridge\manager.py or bridge\can_bridge.py.
-echo         Extract the full archive to a folder first; do not run inside a zip preview.
-echo.
-pause
-endlocal & exit /b 1
-
-:no_python
-echo   [ERR] Python 3.9+ not found (or not added to PATH).
-echo         Install from https://www.python.org/downloads/windows/ and check "Add python.exe to PATH",
-echo         then close this window and run %SCRIPT_NAME% again.
-echo.
-pause
-endlocal & exit /b 1
-
-:old_python
-echo   [ERR] Python 3.9+ is required. Found: %PY_EXE%
-echo.
-pause
-endlocal & exit /b 1
-
 :deps_missing
-echo   [ERR] Missing Python packages: %MISS%
 echo.
-if not exist "bridge\requirements.txt" goto :deps_no_req
-echo   Run manually:
-echo   "%PY_EXE%" -m pip install -r "bridge\requirements.txt"
-echo   Or with user flag / mirror:
-echo   "%PY_EXE%" -m pip install --user -r "bridge\requirements.txt"
-echo   "%PY_EXE%" -m pip install -i https://pypi.tuna.tsinghua.edu.cn/simple -r "bridge\requirements.txt"
+echo   [ERR] No compatible interpreter with all bridge dependencies could be started.
+"%PY_FALLBACK%" -X utf8 -B "bridge\launcher_check.py" --report
+if not exist "bridge\requirements.txt" goto :deps_inline
+echo   If packages are missing, run this in the extracted folder:
+echo   "%PY_FALLBACK%" -m pip install -r "bridge\requirements.txt"
 goto :deps_footer
-
-:deps_no_req
-echo   Run manually:
-echo   "%PY_EXE%" -m pip install %MISS%
-
+:deps_inline
+echo   If packages are missing, run: "%PY_FALLBACK%" -m pip install python-can websockets
 :deps_footer
-echo   If pip is missing:
-echo   "%PY_EXE%" -m ensurepip --upgrade
-echo.
-pause
-endlocal & exit /b 1
+echo   If pip is missing: "%PY_FALLBACK%" -m ensurepip --upgrade
+echo   If packages already exist, see the import error above before reinstalling.
+goto :fail
+
+:bad_dir
+echo   [ERR] Cannot open the launcher folder. Extract the archive to an accessible folder first.
+goto :fail
+:no_unzip
+echo   [ERR] Incomplete bridge package. Extract the entire archive; do not run inside a ZIP preview.
+goto :fail
+:no_local_page
+echo   [ERR] --local requires index.html. Use the full repository or launch without --local.
+goto :fail
+:no_python
+echo   [ERR] Python 3.9 or newer not found. Python 3.12 x64 is recommended.
+echo         Install from https://www.python.org/downloads/windows/ and enable Add Python to PATH.
+goto :fail
+:old_python
+echo   [ERR] Python 3.9 or newer is required. Found: "%PY_OLD%"
+goto :fail
+:help
+call :usage
+set "EXIT_CODE=0"
+goto :finish
+:usage
+echo   start_realtime.bat [--local] [--no-browser] [--check]
+echo     --local        Open the local copy of the full repository.
+echo     --no-browser   Start the manager without opening a browser.
+echo     --check        Check files and Python only; open no browser or port.
+exit /b 0
+:fail
+if not defined CHECK_ONLY pause
+:finish
+if defined WORKDIR_SET popd
+endlocal & exit /b %EXIT_CODE%

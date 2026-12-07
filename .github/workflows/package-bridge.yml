@@ -1,36 +1,76 @@
 name: Package bridge.zip
 
-# bridge/ 或启动脚本一有改动，就自动重新打包 bridge.zip 并提交回仓库，
-# Cloudflare 随后自动部署，网站上的下载链接永远是最新包。
 on:
   push:
     branches: [main]
     paths:
       - "bridge/**"
       - "start_realtime.bat"
+      - "tools/package_bridge.py"
+      - ".gitattributes"
+      - ".github/workflows/package-bridge.yml"
+
+concurrency:
+  group: package-bridge-main
+  cancel-in-progress: false
 
 permissions:
-  contents: write
+  contents: read
 
 jobs:
-  package:
-    # 机器人自己提交的 bridge.zip 不再触发，避免循环
-    if: github.actor != 'github-actions[bot]'
-    runs-on: ubuntu-latest
+  windows-smoke:
+    runs-on: windows-latest
     steps:
       - uses: actions/checkout@v4
-      - name: Build bridge.zip
+      - uses: actions/setup-python@v5
+        with:
+          python-version: "3.12"
+          architecture: x64
+      - name: Test launcher diagnostics and packaging
+        run: python -m unittest discover -s tests -p test_bridge_launcher.py
+      - name: Generate and validate the Windows package
         run: |
-          # Windows 批处理依赖 CRLF，尤其 goto/call 标签；仓库里是 LF，打包前转换
-          perl -pi -e 's/\r?\n/\r\n/' start_realtime.bat
-          rm -f bridge.zip
-          zip -r bridge.zip bridge start_realtime.bat \
-            -x "bridge/__pycache__/*" "*.pyc"
-          unzip -l bridge.zip
-      - name: Commit if changed
+          python tools/package_bridge.py
+          python tools/package_bridge.py --check
+          Expand-Archive bridge.zip -DestinationPath 'check bridge'
+      - name: Verify launcher picks a Python with the required dependencies
+        working-directory: 'check bridge'
+        shell: pwsh
+        run: |
+          python -m venv .venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          python -m venv venv
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          & './venv/Scripts/python.exe' -m pip install -r bridge/requirements.txt
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $report = & './start_realtime.bat' --check
+          $code = $LASTEXITCODE
+          $report | Write-Output
+          if ($code -ne 0 -or ($report -join "`n") -notmatch 'Python executable: .*\\venv\\Scripts\\python\.exe') {
+            throw 'Launcher did not select the compatible venv'
+          }
+          & './start_realtime.bat' --local --check
+          if ($LASTEXITCODE -ne 1) { throw 'Downloaded package must reject local-page mode without index.html' }
+
+  package:
+    needs: windows-smoke
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    if: github.actor != 'github-actions[bot]'
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          ref: main
+      - name: Verify or regenerate bridge.zip
+        run: |
+          python3 tools/package_bridge.py --check || python3 tools/package_bridge.py
+          python3 tools/package_bridge.py --check
+      - name: Publish regenerated archive if needed
         run: |
           git config user.name "github-actions[bot]"
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add bridge.zip
-          git diff --cached --quiet || git commit -m "chore: repackage bridge.zip [skip ci]"
-          git push
+          if git diff --cached --quiet; then exit 0; fi
+          git commit -m "chore: repackage bridge.zip [skip ci]"
+          git push origin HEAD:main

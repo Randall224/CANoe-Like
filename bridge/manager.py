@@ -510,7 +510,11 @@ def main():
     ap.add_argument("--verbose", action="store_true")
     args = ap.parse_args()
 
-    httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
+    try:
+        httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
+    except OSError as exc:
+        print("[ERR] 无法监听 {}:{}：{}".format(args.host, args.port, exc), file=sys.stderr)
+        raise SystemExit(1)
     httpd.mgr = BridgeProc(args.ws_port)
     httpd.verbose = args.verbose
     atexit.register(httpd.mgr.stop)
@@ -526,13 +530,18 @@ def main():
     print("  页面/API: %s" % url)
     print("  桥接 WS : ws://127.0.0.1:%d" % args.ws_port)
     print("  按 Ctrl+C 退出（会自动停止桥接）")
+    browser_timer = None
     if args.open_browser:
-        threading.Timer(0.8, webbrowser.open, args=[args.page_url or url]).start()
+        browser_timer = threading.Timer(0.8, webbrowser.open, args=[args.page_url or url])
+        browser_timer.daemon = True
+        browser_timer.start()
     try:
         httpd.serve_forever()
     except KeyboardInterrupt:
         pass
     finally:
+        if browser_timer is not None:
+            browser_timer.cancel()
         httpd.mgr.stop()
         httpd.server_close()
 
