@@ -52,7 +52,7 @@ echo.
 echo   [启动] 管理器监听 127.0.0.1:8766，并打开 https://canoe-like.pages.dev/
 echo          关闭本窗口（或 Ctrl+C）即停止桥接
 echo.
-"%PY%" "bridge\manager.py" --open-browser --page-url https://canoe-like.pages.dev/
+%PY% "bridge\manager.py" --open-browser --page-url https://canoe-like.pages.dev/
 exit /b 0
 
 rem ============================================================
