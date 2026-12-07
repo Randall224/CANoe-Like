@@ -79,7 +79,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -184,4 +184,53 @@ test('invalid re-enable leaves other rows running; disabling the last row clears
   assert.equal(api.state.tx.timer, 0);
   step(225);
   assert.deepEqual(sent, [0x234, 0x234]);
+});
+
+
+test('committed signals take effect at the next existing deadline, without an extra send', () => {
+  const { api, step } = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.link = { sendFrame: f => (sent.push([f.id, ...f.data]), true) };
+  api.state.msgById.set(0x123, { dlc: 2, signals: [{ ...signal(4, { startBit: 4 }), name: 'mode' }] });
+  const target = row('0x123', 'A6 CC', '100');
+  const other = row('0x234', '11', '75');
+  api.state.tx.rows = [target, other];
+  api.txStartCycle();
+  step(75); step(100);
+  assert.deepEqual(sent, [[0x234, 0x11], [0x123, 0xa6, 0xcc]]);
+  step(125);
+  api.txCommitSignal(target, 'mode', '3');
+  assert.equal(target.dataText, '36 CC');
+  assert.equal(sent.length, 2);
+  step(150); step(199);
+  assert.deepEqual(sent.at(-1), [0x234, 0x11]);
+  step(200); step(225);
+  assert.deepEqual(sent.slice(2), [[0x234, 0x11], [0x123, 0x36, 0xcc], [0x234, 0x11]]);
+});
+
+test('invalid edits preserve the existing payload; committing an inactive row does not start it', () => {
+  const { api, step } = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.link = { sendFrame: f => (sent.push([f.id, ...f.data]), true) };
+  const cfg = { dlc: 1, signals: [{ ...signal(8), name: 'value' }] };
+  api.state.msgById.set(0x123, cfg);
+  api.state.msgById.set(0x234, cfg);
+  api.state.msgById.set(0x345, cfg);
+  const a = row('0x123', '11', '100');
+  const b = { ...row('0x234', '22', '75'), enabled: false };
+  const zero = row('0x345', '33', '0');
+  api.state.tx.rows = [a, b, zero];
+  api.txStartCycle();
+  step(50);
+  assert.throws(() => api.txCommitSignal(a, 'value', '256'), /超出可编码/);
+  assert.equal(a.dataText, '11');
+  api.txCommitSignal(b, 'value', '6');
+  api.txCommitSignal(zero, 'value', '7');
+  assert.deepEqual([b.dataText, zero.dataText], ['06', '07']);
+  step(75); step(100); step(150);
+  assert.deepEqual(sent, [[0x123, 0x11]]);
+  api.txCancelCycle();
+  api.txCommitSignal(a, 'value', '8');
+  step(250);
+  assert.deepEqual(sent, [[0x123, 0x11]]);
 });

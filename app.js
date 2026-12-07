@@ -1950,7 +1950,6 @@
     return parts.map(function (x) { return parseInt(x, 16); });
   }
   function txFrame(row) {
-    if (row.signalError) throw new Error(row.signalError);
     var id = txParseId(row.idText), data = txParseData(row.dataText);
     if (!Number.isFinite(id)) throw new Error('ID 无效，请填写 0 至 0x1FFFFFFF 的完整数值');
     if (!data) throw new Error('Data 无效，请填写最多 8 个十六进制字节');
@@ -1965,6 +1964,21 @@
     if (!data || !Number.isInteger(msg.dlc) || msg.dlc < data.length || msg.dlc > 8) return null;
     while (data.length < msg.dlc) data.push(0);
     return data;
+  }
+  // Commit a complete payload at once. Keep the existing cycle deadline.
+  function txCommitSignal(row, name, value) {
+    var msg = state.msgById.get(txParseId(row.idText));
+    var sig = msg && msg.signals.find(function (s) { return s.name === name; });
+    if (!sig) throw new Error('DBC 中找不到该信号');
+    var data = txPayloadForSignal(row, msg);
+    if (!data) throw new Error('请先修正 Data 或检查 DBC 的 DLC');
+    Parsers.encodeSignal(sig, value, data);
+    var dataText = txBytesText(data);
+    var next = txFrame({ idText: row.idText, dataText: dataText });
+    var running = state.tx.cycle && state.tx.cycle.get(row);
+    row.dataText = dataText;
+    if (running) running.frame = next;
+    return sig;
   }
   function txSignalText(sig, data) {
     if (!data) return '';
@@ -2484,43 +2498,15 @@
         check.closest('.tx-row').classList.toggle('tx-cycle-on', !!(state.tx.cycle && state.tx.cycle.has(checkedRow)));
         return;
       }
-      txPauseForEdit();
+      // Typing in a signal editor does not touch the scheduled payload.
       var sigInp = e.target.closest && e.target.closest('[data-sig]');
-      if (sigInp) {
-        var panel = sigInp.closest('.tx-sigs'), rid = parseInt(panel.dataset.rid, 10);
-        var srow = txRowByRid(rid);
-        if (!srow) return;
-        var msg = state.msgById.get(txParseId(srow.idText));
-        if (!msg) return;
-        var sig = null;
-        for (var k = 0; k < msg.signals.length; k++) {
-          if (msg.signals[k].name === sigInp.dataset.sig) { sig = msg.signals[k]; break; }
-        }
-        if (!sig) return;
-        var data = txPayloadForSignal(srow, msg);
-        try {
-          if (!data) throw new Error('请先修正 Data 或检查 DBC 的 DLC');
-          Parsers.encodeSignal(sig, sigInp.value, data);
-          srow.signalError = '';
-          sigInp.setCustomValidity('');
-        } catch (err) {
-          srow.signalError = err.message;
-          sigInp.setCustomValidity(err.message);
-          return;
-        }
-        srow.dataText = txBytesText(data);
-        var idx = state.tx.rows.indexOf(srow);
-        var raw = document.querySelector('.tx-data-in[data-idx="' + idx + '"]');
-        if (raw) raw.value = srow.dataText;
-        refreshTxSigInputs(rid, srow);
-        return;
-      }
+      if (sigInp) return;
+      txPauseForEdit();
       var inp = e.target.closest && e.target.closest('input[data-field]');
       if (!inp) return;
       var i = parseInt(inp.dataset.idx, 10), row = state.tx.rows[i];
       if (!row) return;
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
-      if (inp.dataset.field === 'dataText' || inp.dataset.field === 'idText') row.signalError = '';
       if (inp.dataset.field === 'idText') {
         var m2 = state.msgById.get(txParseId(inp.value));
         var nm = inp.closest('.tx-row').querySelector('.tx-name');
@@ -2529,7 +2515,34 @@
         refreshTxSigInputs(row.rid, row);
       }
     });
+    $('txList').addEventListener('keydown', function (e) {
+      var inp = e.target.closest && e.target.closest('input[data-sig]');
+      if (inp && e.key === 'Enter' && !e.isComposing) {
+        e.preventDefault();
+        inp.blur();   // Native change event commits numeric input exactly once.
+      }
+    });
     $('txList').addEventListener('change', function (e) {
+      var sigInp = e.target.closest && e.target.closest('[data-sig]');
+      if (sigInp) {
+        var panel = sigInp.closest('.tx-sigs'), rid = parseInt(panel.dataset.rid, 10);
+        var row = txRowByRid(rid);
+        if (!row) return;
+        try {
+          txCommitSignal(row, sigInp.dataset.sig, sigInp.value);
+          var idx = state.tx.rows.indexOf(row);
+          var raw = document.querySelector('.tx-data-in[data-idx="' + idx + '"]');
+          if (raw) raw.value = row.dataText;
+          refreshTxSigInputs(rid, row);
+        } catch (err) {
+          var msg = state.msgById.get(txParseId(row.idText));
+          var sig = msg && msg.signals.find(function (s) { return s.name === sigInp.dataset.sig; });
+          var oldText = sig ? txSignalText(sig, txPayloadForSignal(row, msg)) : '';
+          sigInp.value = sigInp.tagName === 'SELECT' && oldText !== '' ? String(Math.round(Number(oldText))) : oldText;
+          toast(err.message + '，保留原 Data', true);
+        }
+        return;
+      }
       var inp = e.target.closest && e.target.closest('[data-field="idText"]');
       if (inp) setTimeout(function () { renderTx(); }, 0);   // ID 变化会改变是否有 DBC 信号，重建 +/- 按钮（避开 blur 期间改 DOM）
     });
