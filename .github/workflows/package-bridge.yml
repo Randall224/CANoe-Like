@@ -21,6 +21,8 @@ jobs:
       - uses: actions/checkout@v4
       - name: Build bridge.zip
         run: |
+          # Windows 批处理依赖 CRLF，尤其 goto/call 标签；仓库里是 LF，打包前转换
+          perl -pi -e 's/\r?\n/\r\n/' start_realtime.bat
           rm -f bridge.zip
           zip -r bridge.zip bridge start_realtime.bat \
             -x "bridge/__pycache__/*" "*.pyc"
