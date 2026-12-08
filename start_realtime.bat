@@ -43,6 +43,7 @@ if not exist "bridge\manager.py" goto :no_unzip
 if not exist "bridge\can_bridge.py" goto :no_unzip
 if not exist "bridge\launcher_check.py" goto :no_unzip
 if not exist "bridge\periodic_tx.py" goto :no_unzip
+if not exist "bridge\bitrate.py" goto :no_unzip
 if defined USE_LOCAL (
     if not exist "index.html" goto :no_local_page
     set "PAGE_URL=http://127.0.0.1:8766/"

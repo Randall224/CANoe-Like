@@ -80,7 +80,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -659,4 +659,15 @@ test('Receive toggles one sort at a time, and switching columns starts ascending
   const clicks = ['id','id','name','name','name','id'];
   assert.deepEqual(clicks.map(c => mode = api.nextRxSort(mode,c)),
     ['id-asc','id-desc','name-asc','name-desc','','id-asc']);
+});
+
+
+test('Real Bus rates are integer bit/s and malformed custom input never falls back', () => {
+  const { api } = appHarness();
+  for (const rate of [125000, 250000, 400000, 500000, 1000000]) {
+    assert.equal(api.parseLiveBitrate(String(rate)), rate);
+  }
+  for (const invalid of ['', ' ', '250K', '2e5', '250.5', '0', '-100', '1000001', '0xff']) {
+    assert.throws(() => api.parseLiveBitrate(invalid), /整数/);
+  }
 });

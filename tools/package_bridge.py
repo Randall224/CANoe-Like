@@ -5,6 +5,7 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    "bridge/bitrate.py",
     "bridge/PCANBasic.dll",
     "bridge/can_bridge.py",
     "bridge/driver_errors.py",

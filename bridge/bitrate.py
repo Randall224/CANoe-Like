@@ -1,0 +1,55 @@
+"""Classic CAN bitrate policy shared by detection and live connection."""
+import inspect
+
+DEFAULT_BITRATE = 250_000
+MAX_BITRATE = 1_000_000
+CUSTOM_BITRATE_CAPABILITY = "custom_bitrate_v1"
+
+
+class BitrateError(ValueError):
+    pass
+
+
+def parse_bitrate(value):
+    if type(value) is str:
+        value = value.strip()
+        if value.isascii() and value.isdecimal() and len(value) <= 7:
+            value = int(value)
+    if type(value) is not int or not 1 <= value <= MAX_BITRATE:
+        raise BitrateError("波特率必须是 1 至 1000000 bit/s 的整数")
+    return value
+
+
+def _pcan_exact_timing(bitrate, clocks, iterate):
+    # Prefer a conventional sample point, but never substitute a nearby bitrate.
+    for point in (87.5, 80.0, 75.0):
+        for clock in sorted(clocks):
+            for timing in iterate(f_clock=clock, bitrate=bitrate, sample_point=point):
+                if timing.f_clock == bitrate * timing.brp * timing.nbt:
+                    return timing
+    return None
+
+
+def bus_bitrate_kwargs(interface, bitrate):
+    bitrate = parse_bitrate(bitrate)
+    if interface == "socketcan":
+        # A SocketCAN interface's bitrate is configured in Linux, not by python-can.
+        return {}
+    if interface != "pcan":
+        return {"bitrate": bitrate}
+
+    from can.interfaces.pcan.basic import PCAN_BITRATES
+    if bitrate in PCAN_BITRATES:
+        return {"bitrate": bitrate}
+
+    # Older python-can versions use 500 kbit/s for an unknown PCAN bitrate.
+    # Use explicit bit timing where available; otherwise fail before opening the bus.
+    import can
+    from can.interfaces.pcan.pcan import PcanBus
+    iterate = getattr(getattr(can, "BitTiming", None), "iterate_from_sample_point", None)
+    if iterate is not None and "timing" in inspect.signature(PcanBus.__init__).parameters:
+        from can.interfaces.pcan.basic import VALID_PCAN_CAN_CLOCKS
+        timing = _pcan_exact_timing(bitrate, VALID_PCAN_CAN_CLOCKS, iterate)
+        if timing is not None:
+            return {"bitrate": bitrate, "timing": timing}
+    raise BitrateError("当前 PCAN 驱动不能精确使用 %d bit/s；未连接，也未改用其他速率" % bitrate)

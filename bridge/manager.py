@@ -14,7 +14,7 @@
 接口（JSON）：
   GET  /api/ping
   GET  /api/devices
-  POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
+  POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":250000}
   POST /api/bridge/stop    {"ticket":"<connect ticket returned by start>"}
   GET  /api/bridge/status
 """
@@ -45,12 +45,13 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
-VERSION = "1.1"
+VERSION = "1.2"
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 
 # 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
+from bitrate import DEFAULT_BITRATE, BitrateError, bus_bitrate_kwargs, parse_bitrate
 try:
     from driver_errors import classify_open_error, is_virtual_device
 except Exception:  # 兜底：文件缺失时退化成原样显示错误
@@ -284,7 +285,7 @@ class BridgeProc:
             return result
 
 
-def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
+def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
     """返回每个可选接口的可用通道；枚举后再实际打开一次确认硬件在线（已连接通道不重复探测）。"""
     active_running = bool(active_bridge and active_bridge.get("running"))
     active_iface = str(active_bridge.get("interface") or "") if active_running else ""
@@ -298,13 +299,12 @@ def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
         has_can = False
 
     found = {}
-    probed = {}
     if has_can:
-        def probe(key, channel):
+        def probe(key, channel, rate_kwargs):
             for attempt in range(2):
                 try:
                     bus = can.Bus(interface=key, channel=channel,
-                                  bitrate=int(bitrate), receive_own_messages=False)
+                                  receive_own_messages=False, **rate_kwargs)
                 except Exception as exc:
                     if key == "pcan" and attempt == 0:
                         time.sleep(0.25)
@@ -370,12 +370,22 @@ def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
                 continue
             real_candidates.append(ch)
 
-        channels, first_error = [], ""
+        channels, first_error, rate_error = [], "", ""
+        rate_kwargs = None
+        if real_candidates:
+            try:
+                rate_kwargs = bus_bitrate_kwargs(key, bitrate)
+            except BitrateError as exc:
+                rate_error = str(exc)
+            except (ImportError, OSError) as exc:
+                first_error = str(exc)
         for ch in real_candidates:
             if is_self_connected and (ch == active_ch or (not active_ch and len(real_candidates) == 1)):
                 channels.append(str(ch))
                 continue
-            ok, detail = probe(key, ch)
+            if rate_kwargs is None:
+                continue
+            ok, detail = probe(key, ch, rate_kwargs)
             if ok:
                 channels.append(str(ch))
             elif not first_error:
@@ -384,6 +394,9 @@ def detect_devices(timeout=2.5, bitrate=500000, active_bridge=None):
         reason, dev_state = "", "none"
         if channels:
             dev_state = "ok"
+        elif rate_error:
+            dev_state = "bitrate"
+            reason = rate_error
         elif err:
             dev_state = "error"
             reason = "检测失败：" + err
@@ -483,14 +496,15 @@ class ManagerHandler(BaseHTTPRequestHandler):
             return
         mgr = self.server.mgr
         if path == "/api/ping":
-            self._send(200, {"ok": True, "version": VERSION, "session_ticket": True,
+            self._send(200, {"ok": True, "version": VERSION, "session_ticket": True, "custom_bitrate": True,
                              "bridge": mgr.status()})
         elif path == "/api/devices":
-            query = parse_qs(parsed.query)
+            query = parse_qs(parsed.query, keep_blank_values=True)
             try:
-                bitrate = int(query.get("bitrate", ["500000"])[0])
-            except Exception:
-                bitrate = 500000
+                bitrate = parse_bitrate(query.get("bitrate", [DEFAULT_BITRATE])[0])
+            except BitrateError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+                return
             with mgr.lock:
                 active = mgr.status()
             self._send(200, detect_devices(bitrate=bitrate, active_bridge=active))
@@ -518,9 +532,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 self._send(400, {"ok": False, "error": "未知接口：" + iface})
                 return
             try:
-                bitrate = int(data.get("bitrate") or 500000)
-            except Exception:
-                bitrate = 500000
+                bitrate = parse_bitrate(data.get("bitrate", DEFAULT_BITRATE))
+            except BitrateError as exc:
+                self._send(400, {"ok": False, "error": str(exc)})
+                return
             with mgr.lock:
                 if mgr.status()["running"]:
                     self._send(409, {"ok": False, "error": "另一个页面已占用桥接，请在原页面断开后重试"})

@@ -27,8 +27,9 @@
   var view = null;
   var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
   var mgrBase = null;        // 本地桥接管理器地址
-  var mgrOk = false;
-  var mgrLegacy = false, liveManager = null, liveConnecting = false;         // 管理器是否可用（可用时由它启动/停止桥接）
+  var mgrOk = false;                 // 管理器是否可用
+  var mgrLegacy = false, mgrCustomBitrate = false, liveManager = null, liveConnecting = false;
+  var liveDeviceProbe = null, liveProbeTail = Promise.resolve();
   var liveDevices = null;    // /api/devices 的硬件列表
   var hwResolve = null;      // “未检测到硬件”询问框的回调
 
@@ -706,7 +707,8 @@
   }
 
   function probeManager() {
-    mgrOk = false; mgrLegacy = false;
+    mgrOk = false; mgrLegacy = false; mgrCustomBitrate = false;
+    liveDeviceProbe = null;
     var hint = $('managerHint');
     hint.className = 'modal-hint'; hint.textContent = '正在检测桥接管理器…';
     setGrantHint(false);
@@ -723,6 +725,7 @@
         return;
       }
       mgrOk = true;
+      mgrCustomBitrate = res.data.custom_bitrate === true;
       setGrantHint(false);
       setSetupHint(false);
       hint.className = 'modal-hint ok';
@@ -755,6 +758,7 @@
     return null;
   }
   function updateDeviceHint() {
+    $('liveSocketcanRateHint').classList.toggle('hidden', $('liveIface').value !== 'socketcan');
     if (!liveDevices) return;
     var d = deviceById($('liveIface').value);
     var dl = $('liveChannelList');
@@ -789,15 +793,42 @@
       hint.textContent = head + (d.reason || '无可用设备');
     }
   }
-  function detectLiveDevices() {
-    if (!mgrOk) return Promise.resolve(false);
+  function parseLiveBitrate(value) {
+    var text = String(value).trim(), rate = Number(text);
+    if (!/^\d{1,7}$/.test(text) || rate < 1 || rate > 1000000) {
+      throw new Error('请输入 1 至 1000000 之间的整数，单位 bit/s（例如 200000）');
+    }
+    return rate;
+  }
+  function liveBitrateSettings() {
+    var selected = $('liveBitrate').value, custom = selected === 'custom';
+    var rate = parseLiveBitrate(custom ? $('liveCustomBitrate').value : selected);
+    if (custom && mgrOk && !mgrCustomBitrate) {
+      throw new Error('自定义波特率需要新版 bridge.zip，请更新并重启桥接');
+    }
+    return { bitrate: rate, customBitrate: custom };
+  }
+  function detectLiveDevices(settings) {
+    if (!mgrOk || state.live.on) return Promise.resolve(false);
     var hint = $('managerHint');
+    try { settings = settings || liveBitrateSettings(); }
+    catch (e) {
+      liveDeviceProbe = null;
+      liveDevices = null;
+      $('liveChannelList').innerHTML = '';
+      hint.className = 'modal-hint err'; hint.textContent = e.message;
+      return Promise.resolve(false);
+    }
+    if (liveDeviceProbe && liveDeviceProbe.bitrate === settings.bitrate) return liveDeviceProbe.promise;
+    var probe = { bitrate: settings.bitrate };
+    liveDeviceProbe = probe;
     hint.className = 'modal-hint'; hint.textContent = '正在检测硬件…';
-    var bitrate = parseInt($('liveBitrate').value, 10) || 500000;
     var waitStop = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
-    return waitStop.then(function () {
-      return api('/api/devices?bitrate=' + bitrate, {}, 15000);
+    probe.promise = liveProbeTail.then(function () { return waitStop; }).then(function () {
+      // Do not overlap hardware probes configured with different bitrates.
+      return liveDeviceProbe === probe ? api('/api/devices?bitrate=' + probe.bitrate, {}, 15000) : null;
     }).then(function (res) {
+      if (!res || liveDeviceProbe !== probe) return false;
       if (!res.ok || !res.data.ok) throw new Error(res.data.error || '检测失败');
       liveDevices = res.data.devices || [];
       var sel = $('liveIface'), keep = sel.value, connectedId = '';
@@ -811,7 +842,7 @@
         else if (d.id !== 'demo') {
           if (d.available) suffix = ' ✓';
           else {
-            var shortTag = { virtual: '仅虚拟通道', busy: '被占用', param: '打不开', error: '出错' };
+            var shortTag = { virtual: '仅虚拟通道', busy: '被占用', param: '打不开', bitrate: '波特率不支持', error: '出错' };
             suffix = '（' + (shortTag[d.state] || '未检测到') + '）';
           }
         }
@@ -823,10 +854,17 @@
       updateDeviceHint();
       return true;
     }).catch(function (e) {
-      hint.className = 'modal-hint err';
-      hint.textContent = '硬件检测失败：' + (e.message || e);
+      if (liveDeviceProbe === probe) {
+        liveDevices = null;
+        hint.className = 'modal-hint err';
+        hint.textContent = '硬件检测失败：' + (e.message || e);
+      }
       return false;
+    }).finally(function () {
+      if (liveDeviceProbe === probe) liveDeviceProbe = null;
     });
+    liveProbeTail = probe.promise;
+    return probe.promise;
   }
 
   function askDemo(label) {
@@ -844,7 +882,10 @@
 
   function setLiveConnecting(on) {
     liveConnecting = on;
-    $('liveConnect').disabled = on || state.live.on;
+    var locked = on || state.live.on;
+    $('liveConnect').disabled = locked;
+    $('liveBitrate').disabled = locked;
+    $('liveCustomBitrate').disabled = locked;
   }
 
   function openLiveLink(url, cfg, hint) {
@@ -914,14 +955,19 @@
   function connectLive() {
     if (liveConnecting || state.live.on) return;
     if (mgrLegacy) { toast('请重新下载 bridge.zip 并重启桥接', true); return; }
+    var hint = $('liveStatus'), settings;
+    try { settings = liveBitrateSettings(); }
+    catch (e) {
+      hint.className = 'modal-hint err'; hint.textContent = e.message;
+      if ($('liveBitrate').value === 'custom') $('liveCustomBitrate').focus();
+      return;
+    }
     setLiveConnecting(true);
-    var cfg = {
+    var cfg = Object.assign({
       interface: $('liveIface').value,
-      channel: $('liveChannel').value.trim(),
-      bitrate: parseInt($('liveBitrate').value, 10) || 500000
-    };
+      channel: $('liveChannel').value.trim()
+    }, settings);
     state.live.window = parseFloat($('liveWindow').value) || 10;
-    var hint = $('liveStatus');
     hint.className = 'modal-hint'; hint.textContent = '连接中…';
     var url = $('liveUrl').value.trim() || 'ws://127.0.0.1:8765';
 
@@ -937,10 +983,15 @@
             throw new Error('另一个页面已占用桥接，请在原页面断开后重试');
           }
           hint.textContent = '正在确认硬件…';
-          return detectLiveDevices();
-        }).then(function () {
+          return detectLiveDevices(settings);
+        }).then(function (detected) {
+          if (!detected) throw new Error('设备检测未完成，请检查波特率和桥接状态后重试');
           var d = deviceById(cfg.interface);
-          if (d && d.available) return true;
+          if (d && d.state === 'bitrate') throw new Error(d.reason);
+          if (d && d.available) {
+            if (!cfg.channel && d.channels.length) cfg.channel = d.channels[0];
+            return true;
+          }
           return askDemo(d ? d.label : cfg.interface).then(function (yes) {
             if (!yes) {
               hint.className = 'modal-hint';
@@ -1623,7 +1674,16 @@
     $('hwYes').onclick = function () { answerDemo(true); };
     $('hwNo').onclick = function () { answerDemo(false); };
     $('liveIface').onchange = updateDeviceHint;
-    $('liveBitrate').onchange = function () { if (mgrOk) detectLiveDevices(); };
+    $('liveBitrate').onchange = function () {
+      var custom = this.value === 'custom';
+      $('liveCustomBitrateRow').classList.toggle('hidden', !custom);
+      if (custom) $('liveCustomBitrate').focus();
+      if (mgrOk) detectLiveDevices();
+    };
+    $('liveCustomBitrate').onchange = function () { if (mgrOk) detectLiveDevices(); };
+    $('liveCustomBitrate').onkeydown = function (event) {
+      if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); connectLive(); }
+    };
     window.addEventListener('beforeunload', function () {
       if (liveManager) {
         try { navigator.sendBeacon(liveManager.base + '/api/bridge/stop',

@@ -47,6 +47,10 @@
           if (self.h.onError) self.h.onError('桥接版本过旧，请重新下载 bridge.zip 并重启');
           return;
         }
+        if (self.cfg && self.cfg.customBitrate && !msg.capabilities.includes('custom_bitrate_v1')) {
+          if (self.h.onError) self.h.onError('自定义波特率需要新版 bridge.zip，请更新并重启桥接');
+          return;
+        }
         self.supportsCycle = msg.capabilities.includes('tx_cycle_v1');
         if (self.h.onHello) self.h.onHello(msg);
         if (self.cfg) self.start(self.cfg);

@@ -86,7 +86,9 @@ try:
 except ImportError:
     from periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
 
-BRIDGE_VERSION = "1.4"
+from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
+
+BRIDGE_VERSION = "1.5"
 SEND_BATCH = 300          # 一次最多合并多少帧
 SEND_INTERVAL = 0.02      # 合并窗口（秒）
 MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
@@ -191,7 +193,8 @@ class Session:
         self.cfg = dict(cfg)
         iface = str(cfg.get("interface") or "demo").lower()
         channel = cfg.get("channel") or None
-        bitrate = cfg.get("bitrate")
+        bitrate = parse_bitrate(cfg.get("bitrate", DEFAULT_BITRATE))
+        self.cfg["bitrate"] = bitrate
         self.t0 = time.monotonic()
         self.total = 0
         self.dropped = 0
@@ -205,8 +208,7 @@ class Session:
             kwargs = {"interface": iface}
             if channel not in (None, ""):
                 kwargs["channel"] = int(channel) if str(channel).isdigit() else channel
-            if bitrate:
-                kwargs["bitrate"] = int(bitrate)
+            kwargs.update(bus_bitrate_kwargs(iface, bitrate))
             try:
                 self.bus = can.Bus(**kwargs)
             except Exception as exc:
@@ -311,6 +313,7 @@ _STOP_EVENT = None
 _OWNER = None
 _MANAGED_TICKET = os.environ.get("CANOE_BRIDGE_TICKET")
 _MANAGED_CONFIG = None
+_STANDALONE_BITRATE = DEFAULT_BITRATE
 
 
 async def handler(ws, *args):
@@ -321,7 +324,7 @@ async def handler(ws, *args):
     try:
         await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
                                   "python_can": can is not None,
-                                  "capabilities": [CAPABILITY, "can_frame_flags_v1", "session_owner_v1"],
+                                  "capabilities": [CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
                                   "tx_frame_formats": ["classic"]}))
         async for raw in ws:
             try:
@@ -342,13 +345,15 @@ async def handler(ws, *args):
                     _OWNER = sess
                     if _MANAGED_CONFIG:
                         msg.update(_MANAGED_CONFIG)
+                    else:
+                        msg.setdefault("bitrate", _STANDALONE_BITRATE)
                     await sess.start(msg)
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
                         "type": "status", "state": "open",
                         "interface": msg.get("interface") or "demo",
                         "channel": msg.get("channel") or "",
-                        "bitrate": msg.get("bitrate") or 0,
+                        "bitrate": sess.cfg["bitrate"] if (msg.get("interface") or "demo") != "socketcan" else None,
                     }))
                     print(f"[bridge] open interface={msg.get('interface')} "
                           f"channel={msg.get('channel')} bitrate={msg.get('bitrate')}")
@@ -405,7 +410,8 @@ async def handler(ws, *args):
 
 
 async def main_async(args):
-    global _STOP_EVENT, _MANAGED_CONFIG
+    global _STOP_EVENT, _MANAGED_CONFIG, _STANDALONE_BITRATE
+    _STANDALONE_BITRATE = parse_bitrate(args.bitrate)
     loop = asyncio.get_running_loop()
     _STOP_EVENT = asyncio.Event()
 
@@ -425,7 +431,7 @@ async def main_async(args):
 
     if _MANAGED_TICKET:
         origins = json.loads(os.environ["CANOE_BRIDGE_ORIGINS"])
-        _MANAGED_CONFIG = {"interface": args.interface, "channel": args.channel, "bitrate": int(args.bitrate)}
+        _MANAGED_CONFIG = {"interface": args.interface, "channel": args.channel, "bitrate": args.bitrate}
         def expire_unclaimed():
             if _OWNER is None:
                 _STOP_EVENT.set()
@@ -448,7 +454,7 @@ def main():
     ap.add_argument("--allow-origin", action="append", default=[], help="额外允许的浏览器页面来源（独立运行时）")
     ap.add_argument("--interface", default="", help="pcan / kvaser / slcan / vector / socketcan / demo")
     ap.add_argument("--channel", default="", help="PCAN_USBBUS1 / 0 / COM3 / can0")
-    ap.add_argument("--bitrate", default="", help="125000 / 250000 / 500000 / 1000000")
+    ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE, help="经典 CAN 波特率（bit/s，默认 250000）")
     args = ap.parse_args()
     try:
         asyncio.run(main_async(args))

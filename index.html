@@ -335,11 +335,16 @@
       <label class="modal-row"><span>波特率</span>
         <select id="liveBitrate">
           <option value="125000">125 kbit/s</option>
-          <option value="250000">250 kbit/s</option>
-          <option value="500000" selected>500 kbit/s</option>
+          <option value="250000" selected>250 kbit/s</option>
+          <option value="500000">500 kbit/s</option>
           <option value="1000000">1 Mbit/s</option>
+          <option value="custom">自定义…</option>
         </select>
       </label>
+      <label class="modal-row hidden" id="liveCustomBitrateRow"><span>自定义 (bit/s)</span>
+        <input type="text" id="liveCustomBitrate" inputmode="numeric" maxlength="7" placeholder="例如 200000" autocomplete="off">
+      </label>
+      <div class="modal-hint warn hidden" id="liveSocketcanRateHint">SocketCAN 的实际波特率由 Linux 接口配置；此处不会修改系统设置。</div>
       <label class="modal-row"><span>显示窗口</span>
         <select id="liveWindow">
           <option value="5">5 s</option>

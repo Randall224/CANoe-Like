@@ -115,6 +115,35 @@ class ManagedDemoTests(unittest.TestCase):
                 self.assertTrue(all(f["dir"] == "Rx" for f in self.read_type(ws, "frames")["items"]))
         self.wait_for(lambda: not self.poll_ping()["bridge"]["running"])
 
+    def test_default_and_custom_bit_rates_are_forwarded_without_rewriting(self):
+        self.assertTrue(self.poll_ping()["custom_bitrate"])
+        for body, expected in (({"interface": "demo"}, 250000),
+                               ({"interface": "demo", "bitrate": 400000}, 400000)):
+            status, reply, _ = self.request("/api/bridge/start", body)
+            self.assertEqual(status, 200, reply)
+            bridge = reply["bridge"]
+            self.assertEqual(bridge["bitrate"], expected)
+            try:
+                with connect(bridge["url"], origin=self.origin) as ws:
+                    self.assertIn("custom_bitrate_v1", self.read_type(ws, "hello")["capabilities"])
+                    ws.send(json.dumps({"cmd": "start", "ticket": bridge["ticket"]}))
+                    opened = self.read_type(ws, "status")
+                    self.assertEqual(opened["state"], "open")
+                    self.assertEqual(opened["bitrate"], expected)
+            finally:
+                self.request("/api/bridge/stop", {"ticket": bridge["ticket"]})
+            self.wait_for(lambda: not self.poll_ping()["bridge"]["running"])
+
+    def test_bitrate_endpoints_reject_bad_input_instead_of_defaulting(self):
+        for value in (0, -1, True, 500000.5, 1000001, None, "", "250K"):
+            with self.subTest(value=value):
+                status, reply, _ = self.request("/api/bridge/start", {"interface": "demo", "bitrate": value})
+                self.assertEqual(status, 400)
+                self.assertIn("bit/s", reply["error"])
+        for value in ("", "0", "250000.5", "250K"):
+            self.assertEqual(self.request("/api/devices?bitrate="+value)[0], 400)
+        self.assertFalse(self.poll_ping()["bridge"]["running"])
+
     def test_manager_denies_an_unrecognized_origin(self):
         status, _, headers = self.request("/api/bridge/start", {"interface": "demo"},
                                            origin="https://unrecognized.example")
