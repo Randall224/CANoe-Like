@@ -569,3 +569,49 @@ test('non-mux DLC mismatch displays raw data only across Receive, card and plot'
   assert.equal(P.buildSeries([frame], m.signals)[0].points.length, 0);
   assert.equal(P.activeSignals(m, [0x42,0], false).length, 1);
 });
+
+test('length-agnostic SYM decodes only complete fields from six received bytes without changing TX', () => {
+  const sym = [
+    'FormatVersion=6.0', '{SENDRECEIVE}',
+    '[Variable]', 'ID=123h', 'Type=Standard',
+    'Var=First unsigned 0,8', 'Var=Sixth unsigned 40,8',
+    'Var=CrossesEnd unsigned 44,8', 'Var=Seventh unsigned 48,8',
+    'Var=MotorolaCrossesEnd unsigned 40,9 -m',
+    '[Fixed]', 'ID=124h', 'Len=8', 'Var=First unsigned 0,8',
+  ].join('\n');
+  const db = P.parseDatabase(sym, 'length.sym');
+  const [variable, fixed] = db.messages;
+  assert.equal(db.issues.length, 0);
+  assert.equal(variable.dlc, 8); // Preserve the pre-existing transmit length.
+  assert.equal(variable.variableRxLength, true);
+  const six = [1, 2, 3, 4, 5, 6], eight = six.concat(7, 8);
+  assert.equal(P.messageRxLengthMatches(variable, six, false), true);
+  assert.equal(P.messageRxLengthMatches(fixed, six, false), false);
+  assert.equal(P.activeSignals(variable, six.concat(7, 8, 9), false).length, 0);
+  assert.equal(P.activeSignals(variable, six, true).length, 0);
+  assert.equal(P.activeSignals(fixed, six, false).length, 0);
+  assert.equal(P.activeSignals(fixed, eight, false).length, 1);
+  const sigs = P.activeSignals(variable, six, false);
+  assert.deepEqual(Array.from(sigs, sig => P.decodeSignal(sig, six)), [1, 6, NaN, NaN, NaN]);
+  assert.equal(P.signalActive(sigs[1], six, false), true);
+  assert.equal(P.formatValue(sigs[2], P.decodeSignal(sigs[2], six)), '--');
+  const series = P.buildSeries([{id:0x123,time:0,data:six},{id:0x123,time:1,data:eight},
+    {id:0x124,time:2,data:six}], db.signals);
+  assert.deepEqual(Array.from(series, sr => Array.from(sr.points, p => p.t)), [[0,1],[0,1],[1],[1],[1],[]]);
+  const { api } = appHarness();
+  api.state.msgById.set(0x123, variable);
+  assert.throws(() => api.txFrame(row('0x123', '01 02 03 04 05 06')), /DLC/);
+  assert.equal(api.txFrame(row('0x123', '01 02 03 04 05 06 07 08')).data.length, 8);
+});
+
+test('commented-out SYM length is variable, malformed length does not silently become variable', () => {
+  const sym = [
+    'FormatVersion=5.0', '{RECEIVE}',
+    '[Any]', 'ID=201h', '// DLC=8', 'Var=Value unsigned 0,8',
+    '[Unknown]', 'ID=202h', 'Len=invalid', 'Var=Value unsigned 0,8',
+  ].join('\n');
+  const db = P.parseDatabase(sym, 'length.sym');
+  assert.equal(db.messages[0].variableRxLength, true);
+  assert.equal(db.messages[1].variableRxLength, false);
+  assert.equal(P.activeSignals(db.messages[1], [1], false).length, 0);
+});

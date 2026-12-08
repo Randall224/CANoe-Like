@@ -314,7 +314,7 @@
       sig.messageId = msg.id;
       sig.messageName = msg.name;
       if (msg.fd != null) sig.messageFd = !!msg.fd;
-      if (!msg.mux) sig.messageDlc = msg.dlc;
+      if (!msg.mux) sig.messageDlc = msg.variableRxLength ? null : msg.dlc;
       signals.push(sig);
     });
   }
@@ -341,15 +341,21 @@
     encodeSignal(msg.mux.selector, branch.value, data);
     return data;
   }
+  function rxLengthMatches(dlc, data, fd) {
+    return !!data && (dlc == null ? data.length <= (fd ? 64 : 8) : dlc === data.length);
+  }
+  function messageRxLengthMatches(msg, data, fd) {
+    return rxLengthMatches(msg.variableRxLength ? null : msg.dlc, data, fd);
+  }
   function signalActive(sig, data, fd) {
     if (!data || (sig.messageFd != null && sig.messageFd !== !!fd)) return false;
-    if (!sig.muxShape) return sig.messageDlc == null || sig.messageDlc === data.length;
+    if (!sig.muxShape) return rxLengthMatches(sig.messageDlc, data, fd);
     var key = muxValue(sig.muxShape, data);
     return sig.muxShape.lengths.get(key) === data.length && (sig.muxValue == null || sig.muxValue === key);
   }
   function activeSignals(msg, data, fd) {
     if (!msg || msg.blocked || !data || (msg.fd != null && msg.fd !== !!fd)) return [];
-    if (!msg.mux) return msg.dlc === data.length ? msg.signals : [];
+    if (!msg.mux) return messageRxLengthMatches(msg, data, fd) ? msg.signals : [];
     var branch = muxBranch(msg, data);
     return branch ? [msg.mux.displaySelector].concat(branch.signals) : [];
   }
@@ -740,6 +746,10 @@
         current.dynamicLen = /(?:^|\s)-v(?:\s|$)/i.test(line);
         continue;
       }
+      if (/^(?:DLC|Len)\s*=/i.test(line)) {
+        current.unrecognizedLen = true;
+        continue;
+      }
 
       // PCAN Var=<name> [type] <startBit>[,<length>] [-m|-i] [/u:...] [/f:...] [/o:...] [/min:...] [/max:...] [/e:...]
       var vm = line.match(/^Var\s*=\s*(?:"([^"]+)"|(\S+))\s+(?:(unsigned|signed|bit|float|double|raw|string)\s+)?(\d+)(?:\s*[,\.]\s*(\d+))?(?:\s+(.*))?$/i);
@@ -838,6 +848,11 @@
           msg.mux = built.mux;
         } catch (e) { msg.blocked = msg.blocked || e.message; }
       } else if (group.length !== 1) msg.blocked = 'SYM 报文定义重复';
+      else {
+        // PCAN's “Valid for all Data Lengths” omits the fixed length.
+        // Keep msg.dlc unchanged: the legacy TX length policy is independent.
+        msg.variableRxLength = !msg.unrecognizedLen && (!msg.explicitLen || msg.dynamicLen === true);
+      }
       if (!msg.blocked && !msg.mux && msg.signals.some(function (v) { return !validSignalLayout(v, msg.dlc); })) {
         msg.blocked = 'SYM 信号位置、长度或缩放无法安全解析';
       }
@@ -1016,7 +1031,7 @@
         var sig = sr.sig;
         if (sig.messageFd != null && sig.messageFd !== fd) return;
         if (shape ? (sig.muxValue != null && sig.muxValue !== key) :
-            (sig.messageDlc != null && sig.messageDlc !== data.length)) return;
+            !rxLengthMatches(sig.messageDlc, data, fd)) return;
         var v = decodeSignal(sig, data);
         if (isFinite(v)) sr.points.push({ t: f.time, v: v });
       });
@@ -1030,6 +1045,7 @@
     frameKey: frameKey,
     signalActive: signalActive,
     activeSignals: activeSignals,
+    messageRxLengthMatches: messageRxLengthMatches,
     muxBranch: muxBranch,
     selectMuxPayload: selectMuxPayload,
     idText: idText,

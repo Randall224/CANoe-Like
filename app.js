@@ -171,7 +171,7 @@
     if (!msgs.length) { body.innerHTML = '<div class="frame-empty">没有匹配的报文或信号</div>'; return; }
     var html = [], ctx = null, maxNameW = 0;
     msgs.forEach(function (m, i) {
-      var matched = state.signalMatches.get(m.id), lengthLabel = m.mux ? '按分支' : m.dlc;
+      var matched = state.signalMatches.get(m.id), lengthLabel = m.mux ? '按分支' : m.variableRxLength ? '可变' : m.dlc;
       var expanded = state.expandedMsgs.has(m.id) || !!matched;
       var cls = 'frame-row' + (i === state.selectedIndex ? ' viewed' : '');
       var msgTip = hexId(m.id) + ' · ' + m.name + ' · DLC ' + lengthLabel + (m.blocked ? ' · ' + m.blocked : '') +
@@ -1937,8 +1937,9 @@
   function rxFrameName(msg, f) {
     if (!msg) return f.fd ? 'CAN FD' : '';
     if (msg.blocked) return msg.name + ' ⚠';
-    if (msg.fd != null && msg.fd !== !!(f.fd || f.bus === 'CAN FD')) return msg.name + ' · 帧格式不匹配';
-    if (!msg.mux) return msg.name + (msg.dlc !== f.data.length ? ' · 数据长度不匹配' : '');
+    var fd = !!(f.fd || f.bus === 'CAN FD');
+    if (msg.fd != null && msg.fd !== fd) return msg.name + ' · 帧格式不匹配';
+    if (!msg.mux) return msg.name + (Parsers.messageRxLengthMatches(msg, f.data, fd) ? '' : ' · 数据长度不匹配');
     var b = Parsers.muxBranch(msg, f.data);
     return msg.name + (b ? ' · ' + b.label + ' [Mux ' + b.value + ']' : ' · 复用值或长度未知');
   }
