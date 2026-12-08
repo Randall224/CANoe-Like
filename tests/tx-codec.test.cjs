@@ -80,7 +80,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, rxIdOrderStyle, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -614,4 +614,22 @@ test('commented-out SYM length is variable, malformed length does not silently b
   assert.equal(db.messages[0].variableRxLength, true);
   assert.equal(db.messages[1].variableRxLength, false);
   assert.equal(P.activeSignals(db.messages[1], [1], false).length, 0);
+});
+
+
+test('Receive display ranks actual numeric IDs, not the extension flag or hex text', () => {
+  const { api } = appHarness();
+  const frames = [
+    { id: 0x20, extended: true, name: 'low extended' },
+    { id: 0x123, extended: false, name: 'first standard' },
+    { id: 0x20, extended: false, name: 'low standard' },
+    { id: 0x1fffffff, extended: true, name: 'largest extended' },
+    { id: 0x123, extended: false, name: 'second standard' },
+  ];
+  const orders = f => api.rxIdOrderStyle(P.frameKey(f)).split(';').map(kv => Number(kv.split(':')[1]));
+  const byDirection = axis => frames.slice().sort((a, b) => orders(a)[axis] - orders(b)[axis]).map(f => f.name);
+  assert.deepEqual(byDirection(0), ['low standard','low extended','first standard','second standard','largest extended']);
+  assert.deepEqual(byDirection(1), ['largest extended','first standard','second standard','low standard','low extended']);
+  assert.equal(frames[0].name, 'low extended');
+  assert.deepEqual(orders({id:0,extended:false}), [0,0]);
 });

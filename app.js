@@ -1741,7 +1741,7 @@
 
   /* ---------- right side: Image / Receive / Transmit ---------- */
   var rxIds = new WeakMap(), rxFrameById = new Map(), rxNextId = 1, rxExpanded = new Set(), rxLastRender = 0;
-  var rxOverwrite = true, rxIdExpanded = new Set();
+  var rxOverwrite = true, rxIdExpanded = new Set(), rxIdSort = null;
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
   var rxChronEnd = 0, rxChronSource = null;
   var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
@@ -1943,14 +1943,31 @@
     var b = Parsers.muxBranch(msg, f.data);
     return msg.name + (b ? ' · ' + b.label + ' [Mux ' + b.value + ']' : ' · 复用值或长度未知');
   }
+  function rxIdOrderStyle(key) {
+    // The key's high bit marks an extended frame. Sort by the actual numeric ID,
+    // putting standard before extended for equal IDs in either direction.
+    var id = (key % 0x80000000) * 2, extended = key >= 0x80000000 ? 1 : 0;
+    return '--rx-asc:' + (id + extended) + ';--rx-desc:' + (-id + extended);
+  }
+  function toggleRxIdSort() {
+    rxIdSort = rxIdSort === null ? 'asc' : rxIdSort === 'asc' ? 'desc' : null;
+    var list = $('rxList'), button = $('rxSortId');
+    if (rxIdSort) list.dataset.idSort = rxIdSort;
+    else delete list.dataset.idSort;
+    button.classList.toggle('active', !!rxIdSort);
+    button.textContent = rxIdSort === 'asc' ? 'ID ▲' : rxIdSort === 'desc' ? 'ID ▼' : 'ID';
+    var description = rxIdSort === 'asc' ? '升序' : rxIdSort === 'desc' ? '降序' : '原顺序';
+    button.setAttribute('aria-label', 'ID：当前为' + description + '，点击切换排序');
+  }
   function rxRowHtml(f) {
-    var msg = state.msgById.get(Parsers.frameKey(f)), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
+    var key = Parsers.frameKey(f), msg = state.msgById.get(key);
+    var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
-    var html = '<div class="rx-row" data-rid="' + rid + '">' +
+    var html = '<div class="rx-row" data-rid="' + rid + '" style="' + rxIdOrderStyle(key) + '">' +
       '<div class="rx-main"><span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
       (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-time">' + f.time.toFixed(3) + '</span>' +
-      '<span class="rx-id">' + hexId(Parsers.frameKey(f)) + '</span>' +
+      '<span class="rx-id">' + hexId(key) + '</span>' +
       '<span class="rx-name">' + escapeHtml(rxFrameName(msg, f)) + '</span>' +
       '<span class="rx-data">' + txBytesText(f.data || []) + '</span></div>';
     if (open) html += '<div class="rx-sigs">' + rxSigsHtml(f, sigs) + '</div>';
@@ -2019,7 +2036,7 @@
     $('rxMeta').textContent = shown + ' / ' + end + ' frames';
     if (!shown) {
       list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
-    } else if ($('rxFollow').checked) {
+    } else if (!rxIdSort && $('rxFollow').checked) {
       list.scrollTop = list.scrollHeight;
     }
   }
@@ -2053,6 +2070,7 @@
         row = document.createElement('div');
         row.className = 'rx-row';
         row.dataset.rxId = id;
+        row.style.cssText = rxIdOrderStyle(id);
         row.innerHTML = '<div class="rx-main"><span class="rx-toggle"></span><span class="rx-time"></span>' +
           '<span class="rx-id">' + hexId(id) + '</span><span class="rx-name"></span><span class="rx-data"></span></div>';
         list.appendChild(row);
@@ -2087,7 +2105,7 @@
         }
       }
     });
-    if ($('rxFollow').checked) list.scrollTop = list.scrollHeight;
+    if (!rxIdSort && $('rxFollow').checked) list.scrollTop = list.scrollHeight;
   }
 
   function renderReceiveThrottled() {
@@ -2626,6 +2644,7 @@
     bindColResizers();
     bindFontControls();
     applyRightLayout();
+    $('rxSortId').onclick = toggleRxIdSort;
     $('rxFollow').onchange = function () { renderReceive(); };
     $('rxList').onclick = function (e) {
       var tog = e.target.closest && e.target.closest('.rx-toggle');
