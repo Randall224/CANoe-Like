@@ -452,16 +452,18 @@ body.drawer-signals #selectedPanel {
 .rx-body[data-dataw] .rx-head span:nth-child(5) { flex: 0 0 var(--rx-data-w); width: var(--rx-data-w); min-width: 0; overflow: hidden; }
 .rx-body[data-dataw] .rx-data { flex: 0 0 var(--rx-data-w); width: var(--rx-data-w); }
 /* CSS order changes only the visual list, never the chronological DOM/receive buffers. */
-.rx-id-sort {
+.rx-sort {
   display: block; width: 100%; border: 0; padding: 0; background: transparent;
   font: inherit; color: inherit; text-align: left; cursor: pointer;
 }
-.rx-id-sort:hover, .rx-id-sort.active { color: var(--accent); }
-.rx-id-sort.active { font-weight: 600; }
-.rx-list[data-id-sort] { display: flex; flex-direction: column; reading-flow: flex-visual; }
-.rx-list[data-id-sort] > .rx-row { flex: none; }
-.rx-list[data-id-sort="asc"] > .rx-row { order: var(--rx-asc); }
-.rx-list[data-id-sort="desc"] > .rx-row { order: var(--rx-desc); }
+.rx-sort:hover, .rx-sort.active { color: var(--accent); }
+.rx-sort.active { font-weight: 600; }
+.rx-list[data-rx-sort] { display: flex; flex-direction: column; reading-flow: flex-visual; }
+.rx-list[data-rx-sort] > .rx-row { flex: none; }
+.rx-list[data-rx-sort="id-asc"] > .rx-row { order: var(--rx-asc); }
+.rx-list[data-rx-sort="id-desc"] > .rx-row { order: var(--rx-desc); }
+.rx-list[data-rx-sort="name-asc"] > .rx-row { order: var(--rx-name-asc, 2147483647); }
+.rx-list[data-rx-sort="name-desc"] > .rx-row { order: var(--rx-name-desc, 2147483647); }
 .rx-row { border-bottom: 1px solid #f1f1f1; font-size: var(--vfs); font-family: var(--mono); }
 .rx-main { display: flex; align-items: center; gap: 4px; padding: calc(var(--vfs) * 0.18) 6px; white-space: nowrap; }
 .rx-main:hover { background: transparent; }

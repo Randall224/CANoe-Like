@@ -605,6 +605,7 @@
     state.msgById = new Map();
     state.filteredMsgs = state.db ? state.db.messages.slice() : [];
     if (state.db) state.db.messages.forEach(function (m) { state.msgById.set(m.id, m); });
+    rxNameRanks = buildRxNameRanks(state.msgById.values());
   }
   function buildFrameIndex() {
     state.framesById = new Map();
@@ -1741,7 +1742,7 @@
 
   /* ---------- right side: Image / Receive / Transmit ---------- */
   var rxIds = new WeakMap(), rxFrameById = new Map(), rxNextId = 1, rxExpanded = new Set(), rxLastRender = 0;
-  var rxOverwrite = true, rxIdExpanded = new Set(), rxIdSort = null;
+  var rxOverwrite = true, rxIdExpanded = new Set(), rxSort = '', rxNameRanks = new Map();
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
   var rxChronEnd = 0, rxChronSource = null;
   var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
@@ -1949,21 +1950,44 @@
     var id = (key % 0x80000000) * 2, extended = key >= 0x80000000 ? 1 : 0;
     return '--rx-asc:' + (id + extended) + ';--rx-desc:' + (-id + extended);
   }
-  function toggleRxIdSort() {
-    rxIdSort = rxIdSort === null ? 'asc' : rxIdSort === 'asc' ? 'desc' : null;
-    var list = $('rxList'), button = $('rxSortId');
-    if (rxIdSort) list.dataset.idSort = rxIdSort;
-    else delete list.dataset.idSort;
-    button.classList.toggle('active', !!rxIdSort);
-    button.textContent = rxIdSort === 'asc' ? 'ID ▲' : rxIdSort === 'desc' ? 'ID ▼' : 'ID';
-    var description = rxIdSort === 'asc' ? '升序' : rxIdSort === 'desc' ? '降序' : '原顺序';
-    button.setAttribute('aria-label', 'ID：当前为' + description + '，点击切换排序');
+  function buildRxNameRanks(messages) {
+    var names = Array.from(new Set(Array.from(messages, function (msg) { return msg.name; })
+      .filter(function (name) { return typeof name === 'string' && name.trim(); })));
+    var compare = new Intl.Collator('zh-CN', { numeric: true, sensitivity: 'base' }).compare;
+    names.sort(compare);
+    var ranks = new Map(), rank = 0;
+    names.forEach(function (name, i) {
+      // Equal names share a rank, so the browser keeps their original arrival order.
+      if (i && compare(names[i - 1], name) !== 0) rank++;
+      ranks.set(name, rank);
+    });
+    return ranks;
+  }
+  function rxRowOrderStyle(key, msg) {
+    var rank = msg && rxNameRanks.get(msg.name);
+    return rxIdOrderStyle(key) + (rank != null ? ';--rx-name-asc:' + rank + ';--rx-name-desc:' + (-rank) : '');
+  }
+  function nextRxSort(mode, column) {
+    return mode === column + '-asc' ? column + '-desc' : mode === column + '-desc' ? '' : column + '-asc';
+  }
+  function toggleRxSort(column) {
+    rxSort = nextRxSort(rxSort, column);
+    var list = $('rxList');
+    if (rxSort) list.dataset.rxSort = rxSort;
+    else delete list.dataset.rxSort;
+    [['Id', 'ID'], ['Name', 'Name']].forEach(function (pair) {
+      var button = $('rxSort' + pair[0]), key = pair[0].toLowerCase();
+      var asc = rxSort === key + '-asc', desc = rxSort === key + '-desc';
+      button.classList.toggle('active', asc || desc);
+      button.textContent = pair[1] + (asc ? ' ▲' : desc ? ' ▼' : '');
+      button.setAttribute('aria-label', pair[1] + '：' + (asc ? '升序' : desc ? '降序' : '未排序') + '，点击切换排序');
+    });
   }
   function rxRowHtml(f) {
     var key = Parsers.frameKey(f), msg = state.msgById.get(key);
     var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
-    var html = '<div class="rx-row" data-rid="' + rid + '" style="' + rxIdOrderStyle(key) + '">' +
+    var html = '<div class="rx-row" data-rid="' + rid + '" style="' + rxRowOrderStyle(key, msg) + '">' +
       '<div class="rx-main"><span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
       (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-time">' + f.time.toFixed(3) + '</span>' +
@@ -2036,7 +2060,7 @@
     $('rxMeta').textContent = shown + ' / ' + end + ' frames';
     if (!shown) {
       list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
-    } else if (!rxIdSort && $('rxFollow').checked) {
+    } else if (!rxSort && $('rxFollow').checked) {
       list.scrollTop = list.scrollHeight;
     }
   }
@@ -2070,7 +2094,7 @@
         row = document.createElement('div');
         row.className = 'rx-row';
         row.dataset.rxId = id;
-        row.style.cssText = rxIdOrderStyle(id);
+        row.style.cssText = rxRowOrderStyle(id, msg);
         row.innerHTML = '<div class="rx-main"><span class="rx-toggle"></span><span class="rx-time"></span>' +
           '<span class="rx-id">' + hexId(id) + '</span><span class="rx-name"></span><span class="rx-data"></span></div>';
         list.appendChild(row);
@@ -2105,7 +2129,7 @@
         }
       }
     });
-    if (!rxIdSort && $('rxFollow').checked) list.scrollTop = list.scrollHeight;
+    if (!rxSort && $('rxFollow').checked) list.scrollTop = list.scrollHeight;
   }
 
   function renderReceiveThrottled() {
@@ -2644,7 +2668,8 @@
     bindColResizers();
     bindFontControls();
     applyRightLayout();
-    $('rxSortId').onclick = toggleRxIdSort;
+    $('rxSortId').onclick = function () { toggleRxSort('id'); };
+    $('rxSortName').onclick = function () { toggleRxSort('name'); };
     $('rxFollow').onchange = function () { renderReceive(); };
     $('rxList').onclick = function (e) {
       var tog = e.target.closest && e.target.closest('.rx-toggle');

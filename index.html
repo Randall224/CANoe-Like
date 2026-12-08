@@ -227,7 +227,7 @@
                 <span class="view-action-sep"></span>
                 <label class="inline" title="逐帧模式最多保留多少行报文（默认 2000；过大可能卡顿）">报文容量 <input type="number" id="rxLimit" value="2000" min="100" max="10000" step="100"></label>
                 <span class="view-action-sep"></span>
-                <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID）；取消后可停在任意位置查看旧数据；按 ID 排序时暂不自动滚动，不影响接收或播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
+                <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID）；取消后可停在任意位置查看旧数据；按 ID 或名称排序时暂不自动滚动，不影响接收或播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
                 <span class="view-action-sep"></span>
                 <button class="view-btn rx-clear" id="rxClear" title="清空 Receive 列表：已停发的报文行一并清掉，还在收发的随新帧重新出现">Clear</button>
                 <span class="view-action-sep"></span>
@@ -241,7 +241,7 @@
               </span>
             </div>
             <div class="view-body rx-body" id="rxBody">
-              <div class="rx-head"><span></span><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="id"><button type="button" id="rxSortId" class="rx-id-sort" title="按 ID 升序、降序、原顺序切换（仅改变显示）" aria-label="ID：当前为原顺序">ID</button><i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>
+              <div class="rx-head"><span></span><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="id"><button type="button" id="rxSortId" class="rx-sort" title="按 ID 升序、降序、原顺序切换（仅改变显示）" aria-label="ID：当前为原顺序">ID</button><i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name"><button type="button" id="rxSortName" class="rx-sort" title="按名称升序、降序、原顺序切换（仅改变显示）" aria-label="Name：当前为原顺序">Name</button><i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>
               <div class="rx-list" id="rxList"></div>
             </div>
           </div>

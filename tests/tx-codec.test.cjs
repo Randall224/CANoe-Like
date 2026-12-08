@@ -80,7 +80,7 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, rxIdOrderStyle, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, step(time) {
     now = time;
@@ -632,4 +632,31 @@ test('Receive display ranks actual numeric IDs, not the extension flag or hex te
   assert.deepEqual(byDirection(1), ['largest extended','first standard','second standard','low standard','low extended']);
   assert.equal(frames[0].name, 'low extended');
   assert.deepEqual(orders({id:0,extended:false}), [0,0]);
+});
+
+
+test('Receive name order follows the active database, sorting numeric suffixes and keeping equal names tied', () => {
+  const { api } = appHarness();
+  const msg = (id, name) => ({ id, name });
+  const [ten, two, equal, alpha, missing] = [
+    msg(291, 'Frame10'), msg(292, 'Frame2'), msg(293, 'frame2'), msg(294, 'Alpha'), msg(295, ''),
+  ];
+  api.state.db = { messages: [ten,two,equal,alpha,missing] };
+  api.buildMsgMap();
+  const rankOf = m => api.rxRowOrderStyle(m.id, m).split(';').slice(2);
+  assert.deepEqual(rankOf(alpha), ['--rx-name-asc:0','--rx-name-desc:0']);
+  assert.deepEqual(rankOf(equal), rankOf(two));
+  assert.deepEqual(rankOf(ten), ['--rx-name-asc:2','--rx-name-desc:-2']);
+  assert.deepEqual(rankOf(missing), []);
+  api.state.db = { messages: [ten,alpha] };
+  api.buildMsgMap();
+  assert.deepEqual(rankOf(ten), ['--rx-name-asc:1','--rx-name-desc:-1']);
+});
+
+test('Receive toggles one sort at a time, and switching columns starts ascending', () => {
+  const { api } = appHarness();
+  let mode = '';
+  const clicks = ['id','id','name','name','name','id'];
+  assert.deepEqual(clicks.map(c => mode = api.nextRxSort(mode,c)),
+    ['id-asc','id-desc','name-asc','name-desc','','id-asc']);
 });
