@@ -20,7 +20,6 @@
     tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
     live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '' },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
-    rxSigNameW: null, txSigNameW: null,   // 展开区信号名列宽（手动拖过则固定）
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
     tx: { rows: [], cycle: null }
   };
@@ -1322,12 +1321,12 @@
     { cat: 'Display', title: '纵轴含义', body: '打开后，枚举型离散信号的纵轴显示 <code>Level 1 (1)</code> 这类含义标签；连续量仍然显示数值刻度。这类通道不做 Y 向缩放，保证「一值一刻度」。' },
 
     { cat: 'Receive', title: '按 ID 覆盖 / 逐帧', body: '标题栏 <b>按 ID 覆盖</b>（默认）：同一 ID 只占一行，新帧原地更新，适合盯值变化。取消后是<b>逐帧</b>：按时间一条条列出，默认最近 2000 帧，可在标题栏「报文容量」调 100~10000。' },
-    { cat: 'Receive', title: '展开解码与分隔线', body: 'ID 在 DBC 中有定义时，行首 <code>+</code> 可展开该帧解码出的全部信号与值；信号名与值之间有一条可拖动分隔线，双击恢复自适应。「跟随」让列表自动滚到最新内容。' },
+    { cat: 'Receive', title: '展开查看信号', body: 'ID 在 DBC 中有定义时，行首 <code>+</code> 可展开该帧解码出的全部信号与值；信号从 Name 列左侧开始，按 <code>信号名 = 值</code> 显示。「跟随」让列表自动滚到最新内容。' },
     { cat: 'Receive', title: '列表与播放位置的关系', body: '导入日志后先铺满整份；按 Start 从头回放时列表回到跟随播放位置、随播放重新积累（All data 一次铺满）。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚展开的行被新帧顶掉。' },
     { cat: 'Receive', title: '列表字号', body: 'Receive 与 Transmit 标题栏各有 <b>A− / 自 / A+</b>：A−、A+ 手动增减一档，中间的「自」恢复成<b>随窗口宽度自适应</b>（默认）。手动调过之后「自」会高亮，点一下回到自适应，列宽与行高都会跟着字号走。' },
 
     { cat: 'Transmit', title: '发送列表', body: '每行含使能、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms；可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
-    { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，可按信号名赋值（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
+    { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，以 <code>信号名 = 输入框</code> 显示（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
 
     { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
     { cat: 'Real Bus', title: '实时模式的行为', body: 'Image 按「显示窗口」（5 / 10 / 30 / 60 s）滚动，回放按钮禁用；游标、区域放大、纵轴含义照常可用；Transmit 可单次 / 周期真实发送；Receive 显示实时帧，展开同样能解码信号。断开后这段数据会留成「实时会话」快照。' },
@@ -1991,9 +1990,9 @@
     return sigs.map(function (sig) {
       var v = Parsers.decodeSignal(sig, frame.data);
       return '<div class="rx-sig"><span class="rx-sig-name">' + escapeHtml(sig.name) +
-        '</span><span class="rx-sig-val">' + escapeHtml(Parsers.formatValue(sig, v)) + '</span></div>';
-    }).join('') +
-      '<div class="sig-split" data-sig-split="rx" title="拖动调整信号名列宽（双击恢复自适应）"></div>';
+        '</span><span class="sig-equals">=</span><span class="rx-sig-val">' +
+        escapeHtml(Parsers.formatValue(sig, v)) + '</span></div>';
+    }).join('');
   }
   function rxFrameName(msg, f) {
     if (!msg) return f.fd ? 'CAN FD' : '';
@@ -2078,7 +2077,6 @@
       rxFrameById.clear(); rxExpanded.clear();
       renderReceiveOverwrite(list, all, end);
     } else renderReceiveFrames(list, all, end);
-    applySigNameWidth('rx');
   }
 
   function renderReceiveFrames(list, all, end) {
@@ -2309,9 +2307,10 @@
   }
   function txSigInputHtml(sig, value) {
     var name = escapeHtml(signalToken(sig));
+    var label = ' aria-label="' + escapeHtml(sig.name + (sig.unit ? '（' + sig.unit + '）' : '')) + '"';
     if (sig.enum) {
       var keys = Object.keys(sig.enum), sel = value;
-      return '<select class="tx-sig-input" data-sig="' + name + '" title="按信号名赋值">' +
+      return '<select class="tx-sig-input" data-sig="' + name + '"' + label + ' title="按信号名赋值">' +
         (keys.some(function (k) { return k === sel; }) ? '' : '<option value="" selected disabled>—</option>') +
         keys.map(function (k) {
           return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' +
@@ -2320,14 +2319,13 @@
     }
     var v = escapeHtml(value);
     return '<input type="number" step="any" class="tx-sig-input" data-sig="' + name +
-      '" value="' + v + '" title="按信号名赋值' + (sig.unit ? '（' + escapeHtml(sig.unit) + '）' : '') + '">';
+      '"' + label + ' value="' + v + '" title="按信号名赋值' + (sig.unit ? '（' + escapeHtml(sig.unit) + '）' : '') + '">';
   }
   function renderTx() {
     var list = $('txList'), rows = state.tx.rows;
     $('txMeta').textContent = rows.length + ' messages';
     if (!rows.length) {
       list.innerHTML = '<div class="tx-empty">还没有发送报文。<br>点「添加」新建一行，填 ID / Data / 周期；ID 在 DBC 中时可展开按信号名赋值。</div>';
-      applySigNameWidth('tx');
       return;
     }
     list.innerHTML = rows.map(function (row, i) {
@@ -2350,8 +2348,8 @@
       if (open) {
         var muxHtml = '';
         if (msg.mux) {
-          muxHtml = '<div class="tx-sig-row"><span class="tx-sig-name">复用分支</span>' +
-            '<select class="tx-sig-input tx-mux-select" data-tx-mux title="切换分支会停本条，核对 Data 后重新勾选">' +
+          muxHtml = '<div class="tx-sig-row"><span class="tx-sig-name">复用分支</span><span class="sig-equals">=</span>' +
+            '<select class="tx-sig-input tx-mux-select" data-tx-mux aria-label="复用分支" title="切换分支会停本条，核对 Data 后重新勾选">' +
             '<option value="" disabled' + (row.muxSelection == null ? ' selected' : '') + '>请选择分支</option>' +
             Array.from(msg.mux.branches.values(), function (b) {
               return '<option value="' + escapeHtml(b.value) + '"' + (b.value === row.muxSelection ? ' selected' : '') +
@@ -2362,14 +2360,12 @@
           var v = txSignalText(sig, data);
           return '<div class="tx-sig-row"><span class="tx-sig-name" title="' + escapeHtml(sig.name) +
             (sig.unit ? ' / ' + escapeHtml(sig.unit) : '') + '">' + escapeHtml(sig.name) +
-            (sig.unit ? ' <span class="tx-sig-unit">' + escapeHtml(sig.unit) + '</span>' : '') +
-            '</span>' + txSigInputHtml(sig, v) + '</div>';
-        }).join('') +
-          '<div class="sig-split" data-sig-split="tx" title="拖动调整信号名列宽（双击恢复自适应）"></div></div>';
+            '</span><span class="sig-equals">=</span>' + txSigInputHtml(sig, v) +
+            (sig.unit ? '<span class="tx-sig-unit">' + escapeHtml(sig.unit) + '</span>' : '') + '</div>';
+        }).join('') + '</div>';
       }
       return html;
     }).join('');
-    applySigNameWidth('tx');
   }
   function refreshTxSigInputs(rid, row) {
     var panel = document.querySelector('.tx-sigs[data-rid="' + rid + '"]');
@@ -2507,15 +2503,6 @@
     renderTx();
     if (accepted) toast('已请求桥接停止周期发送');
   }
-  function viewFontPx(kind) {
-    var body = $(kind === 'rx' ? 'rxBody' : 'txBody');
-    return (body && parseFloat(body.dataset.fs)) || 11;
-  }
-  /* 信号名右侧要给"值"留的宽度：Transmit 是输入框（宽度随字号），Receive 是数值文本 */
-  function sigReserve(kind) {
-    var fs = viewFontPx(kind);
-    return kind === 'tx' ? Math.round(fs * 7.8 + 24) : Math.round(fs * 5 + 20);
-  }
   /* 视图字号：默认随面板宽度自适应，A− / A+ 手动覆盖，中间按钮恢复自适应 */
   function autoViewFont(w) {
     // 360px 宽 → 10px；之后每宽 200px 加 1px；上限 15px
@@ -2551,7 +2538,6 @@
       state.uiFont[kind] = clampNum(cur + (act === '+' ? 1 : -1), 9, 20);
     }
     applyViewFont(kind);
-    applySigNameWidth(kind);
   }
   function bindFontControls() {
     document.addEventListener('click', function (e) {
@@ -2565,91 +2551,11 @@
         entries.forEach(function (en) {
           var kind = en.target.id === 'rxBody' ? 'rx' : 'tx';
           applyViewFont(kind);
-          applySigNameWidth(kind);
         });
       });
       ['rxBody', 'txBody'].forEach(function (id) { var el = $(id); if (el) ro.observe(el); });
     }
     applyViewFont('rx'); applyViewFont('tx');
-  }
-
-  /* 展开的信号块与 ID 列左对齐（再往右 4px），因为 ID 列宽/Time 列宽都可拖拽，得实测 */
-  function alignSigIndent(kind) {
-    var panels = document.querySelectorAll(kind === 'rx' ? '.rx-sigs' : '.tx-sigs');
-    Array.prototype.forEach.call(panels, function (panel) {
-      var row = panel.parentElement;
-      if (!row) return;
-      var anchor = kind === 'rx'
-        ? row.querySelector('.rx-main .rx-id')
-        : row.querySelector('.tx-id-in');
-      if (!anchor) return;
-      var pr = panel.getBoundingClientRect(), ar = anchor.getBoundingClientRect();
-      var left = Math.max(10, Math.round(ar.left - pr.left) + 4);
-      if (panel.style.paddingLeft !== left + 'px') panel.style.paddingLeft = left + 'px';
-    });
-  }
-  function applySigNameWidth(kind) {
-    alignSigIndent(kind);
-    var panels = document.querySelectorAll(kind === 'rx' ? '.rx-sigs' : '.tx-sigs');
-    var nameSel = kind === 'rx' ? '.rx-sig-name' : '.tx-sig-name';
-    Array.prototype.forEach.call(panels, function (panel) {
-      var names = panel.querySelectorAll(nameSel);
-      var pad = parseFloat(getComputedStyle(panel).paddingLeft) || 0;
-      // 值紧贴分隔线，reserve 只需覆盖值本身的宽度（随字号变化）
-      var reserve = sigReserve(kind);
-      var max = Math.max(40, panel.clientWidth - reserve - pad);
-      var w = state[kind + 'SigNameW'];
-      // 名字文字与右侧留白（列宽按 border-box 算，文字宽度要单独量）
-      var pr = names.length ? (parseFloat(getComputedStyle(names[0]).paddingRight) || 12) : 12;
-      if (w == null) {
-        // 用 Range 量纯文字宽度：scrollWidth 不含 padding，且会被 ellipsis 裁剪影响
-        var rng = document.createRange();
-        w = 0;
-        Array.prototype.forEach.call(names, function (n) {
-          rng.selectNodeContents(n);
-          var tw = rng.getBoundingClientRect().width;
-          if (tw > w) w = tw;
-        });
-        w = Math.max(40, Math.ceil(w) + pr);
-      }
-      w = clampNum(w, 40, max);
-      panel.style.setProperty('--sig-name-w', w + 'px');
-      var sp = panel.querySelector('.sig-split');
-      if (sp) {
-        // 线落在"名字文字右缘 → 值左缘"这段留白的中点，两侧各约 6px，不压文字
-        sp.style.left = (pad + w - pr / 2) + 'px';
-      }
-    });
-  }
-  function bindSigNameSplitters() {
-    document.addEventListener('mousedown', function (e) {
-      var sp = e.target.closest && e.target.closest('.sig-split');
-      if (!sp) return;
-      e.preventDefault();
-      var kind = sp.dataset.sigSplit, panel = sp.parentElement;
-      var pad = parseFloat(getComputedStyle(panel).paddingLeft) || 0;
-      var max = Math.max(40, panel.clientWidth - sigReserve(kind) - pad);
-      var startW = parseFloat(panel.style.getPropertyValue('--sig-name-w')) || 40;
-      var x0 = e.clientX;
-      sp.classList.add('active');
-      function move(ev) {
-        state[kind + 'SigNameW'] = clampNum(startW + ev.clientX - x0, 40, max);
-        applySigNameWidth(kind);
-      }
-      function up() {
-        sp.classList.remove('active');
-        document.removeEventListener('mousemove', move);
-        document.removeEventListener('mouseup', up);
-      }
-      document.addEventListener('mousemove', move);
-      document.addEventListener('mouseup', up);
-    });
-    document.addEventListener('dblclick', function (e) {
-      var sp = e.target.closest && e.target.closest('.sig-split');
-      if (!sp) return;
-      state[sp.dataset.sigSplit + 'SigNameW'] = null;
-      applySigNameWidth(sp.dataset.sigSplit);
-    });
   }
 
   // 表头列的当前实际宽度（列宽变量是 calc()，取计算值不可靠，直接量表头格子）
@@ -2698,7 +2604,6 @@
         var w = clampNum(cur + (ev.clientX - x0) * spec.dir, spec.min, spec.max);
         body.style.setProperty(spec.css, Math.round(w) + 'px');
         if (spec.attr) body.setAttribute(spec.attr, '');
-        applySigNameWidth(spec.body === 'rxBody' ? 'rx' : 'tx');
       }
       function up() {
         h.classList.remove('active');
@@ -2717,14 +2622,12 @@
       if (spec && body) {
         body.style.removeProperty(spec.css);
         if (spec.attr) body.removeAttribute(spec.attr);
-        applySigNameWidth(spec.body === 'rxBody' ? 'rx' : 'tx');
       }
     });
   }
 
   function bindRightViews() {
     bindRightLayout();
-    bindSigNameSplitters();
     bindColResizers();
     bindFontControls();
     applyRightLayout();
@@ -2762,7 +2665,6 @@
         panel.remove();
       }
       tog.textContent = open ? '−' : '+';
-      applySigNameWidth('rx');
     };
     $('rxOverwrite').onchange = function () {
       rxOverwrite = this.checked;
@@ -2905,9 +2807,7 @@
     }
   });
   bind(); bindTooltips(); bindRightViews();
-  window.addEventListener('resize', function () {
-    positionSigSplitter(); applySigNameWidth('rx'); applySigNameWidth('tx');
-  });
+  window.addEventListener('resize', positionSigSplitter);
   renderMsgList(); renderSelected(); updatePlot(false);
   window.__cl = { state: state, get view() { return view; } };
 })();
