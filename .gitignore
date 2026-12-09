@@ -1,14 +1,17 @@
-# 数据文件（体积大 / 含项目原始数据，不上传）
-*.dbc
-*.sym
-*.asc
-*.trc
-*.blf
-*.log
+# CAN 项目数据库与抓包（兼容大写扩展名）
+*.[dD][bB][cC]
+*.[sS][yY][mM]
+*.[aA][sS][cC]
+*.[tT][rR][cC]
+*.[bB][lL][fF]
+*.[lL][oO][gG]
+
+# 本地导入文件（尤其是通用扩展名的 CSV / TXT）请放这里
+/local-data/
 
 # 本地工具/工作区缓存
 .workbuddy/
 __pycache__/
-*.pyc
+*.py[co]
 .DS_Store
 Thumbs.db
