@@ -627,7 +627,7 @@
     var lines = text.split(/\r?\n/);
 
     function flushEnum(buf) {
-      var em = buf.match(/^enum\s+([^\s(]+)\s*\(([\s\S]*)\)/i);
+      var em = buf.match(/^enum(?:\s+|=)\s*([^\s(=]+)\s*\(([\s\S]*)\)/i);
       if (!em) return;
       var map = {}, re = /(-?\d+|0x[0-9A-Fa-f]+)\s*=\s*"((?:[^"\\]|\\.)*)"/g, pm;
       while ((pm = re.exec(em[2])) !== null) {
@@ -653,7 +653,7 @@
         continue;
       }
 
-      if (/^enum\s+/i.test(line)) {
+      if (/^enum(?:\s+|=)/i.test(line)) {
         if (line.indexOf(')') >= 0) flushEnum(line);
         else enumBuf = line;
         continue;
