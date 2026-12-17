@@ -573,6 +573,8 @@ body.drawer-signals #selectedPanel {
   font-size: var(--vfs); color: #333; cursor: pointer;
 }
 .tx-enum-opt:hover { background: var(--accent-bg); color: var(--accent); }
+.tx-enum-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.tx-enum-check input[type="checkbox"] { flex: none; margin: 0; cursor: pointer; }
 
 /* 图像区全屏：盖住标题栏与两侧面板，只留图像（常驻栏也收掉，见下方 focus-mode 规则） */
 .graphics-panel.focused {

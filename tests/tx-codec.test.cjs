@@ -693,5 +693,21 @@ test('enum keys beyond DBC max stay sendable; bit length still bounds entry', ()
   const sig = def.signals[0];
   assert.deepEqual(P.encodeSignal(sig, '8', [0, 0], true), [8, 0]);
   assert.deepEqual(P.encodeSignal(sig, '1024', [0, 0], true), [0, 4]);
+  // Bitfield combinations (multi-select checkboxes / free numeric entry).
+  assert.deepEqual(P.encodeSignal(sig, '5', [0, 0], true), [5, 0]);       // Bit0+Bit2
+  assert.deepEqual(P.encodeSignal(sig, '1025', [0, 0], true), [1, 4]);    // Bit0+Bit10
+  assert.equal(Number(P.decodeRawSignal(sig, [5, 0])), 5);
   assert.throws(() => P.encodeSignal(sig, '8192', [0, 0], true), /超出/);
+  // Multi-select summary / joined labels resolve through the commit path.
+  const { api } = appHarness();
+  api.state.msgById.set(291, def.messages[0]);
+  const a = row('0x123', '00 00');
+  api.txCommitSignal(a, 'Error_Code', 'IGBT+UnderVolt');
+  assert.equal(a.dataText, '05 00');
+  api.txCommitSignal(a, 'Error_Code', 'IGBT+UnderVolt (5)');
+  assert.equal(a.dataText, '05 00');
+  api.txCommitSignal(a, 'Error_Code', '3 项 (7)');
+  assert.equal(a.dataText, '07 00');
+  api.txCommitSignal(a, 'Error_Code', 'None');
+  assert.equal(a.dataText, '00 00');
 });

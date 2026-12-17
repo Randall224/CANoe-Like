@@ -2277,26 +2277,103 @@
   }
   // Enum editors accept a raw number, a label, or "label (value)"; the enum
   // table may be partial, so undefined numeric values are valid input.
+  // Bitfield enums (fault codes): key 0 plus >=2 power-of-two keys. These
+  // get a multi-select checkbox menu; ordinary enums stay single-select.
+  function txBitfieldKeys(sig) {
+    if (!sig.enum || !Object.prototype.hasOwnProperty.call(sig.enum, '0')) return null;
+    var keys = Object.keys(sig.enum).map(Number).filter(function (k) { return k > 0; });
+    // 0/1/2 alone is an ordinary enum, not a bitfield; require a key >= 4.
+    if (keys.length < 2 || Math.max.apply(null, keys) < 4) return null;
+    for (var i = 0; i < keys.length; i++) {
+      if (!Number.isInteger(keys[i]) || (keys[i] & (keys[i] - 1)) !== 0) return null;
+    }
+    return keys.sort(function (a, b) { return a - b; });
+  }
   function txResolveEnumInput(sig, value) {
     var text = String(value == null ? '' : value).trim();
     if (/^[+-]?\d+$/.test(text)) return text;
     var m = /^(.*?)\s*\(([+-]?\d+)\)$/.exec(text);
     if (m && sig.enum && Object.prototype.hasOwnProperty.call(sig.enum, m[2]) &&
         String(sig.enum[m[2]]).trim() === m[1].trim()) return m[2];
+    // Bitfield combination summary, e.g. "IGBT故障+高压欠压 (5)" / "3 项 (7)".
+    if (m && txBitfieldKeys(sig)) return m[2];
     if (sig.enum) {
       var keys = Object.keys(sig.enum);
       for (var i = 0; i < keys.length; i++) {
         if (String(sig.enum[keys[i]]).trim() === text) return keys[i];
+      }
+      // Bitfield labels joined with '+', e.g. "IGBT故障+高压欠压".
+      var bits = txBitfieldKeys(sig);
+      if (bits && text.indexOf('+') !== -1) {
+        var parts = text.split('+').map(function (t) { return t.trim(); });
+        var sum = 0, ok = parts.length > 0;
+        for (var j = 0; j < parts.length && ok; j++) {
+          var found = null;
+          for (var k = 0; k < bits.length; k++) {
+            if (String(sig.enum[bits[k]]).trim() === parts[j]) { found = bits[k]; break; }
+          }
+          if (found === null) ok = false; else sum |= found;
+        }
+        if (ok) return String(sum);
       }
     }
     throw new Error('无效的枚举值：可输入数字或选择标签');
   }
   function txSignalDisplayText(sig, data) {
     var raw = txSignalText(sig, data);
+    var bits = txBitfieldKeys(sig);
+    if (bits && /^\d+$/.test(raw)) {
+      var n = Number(raw);
+      if (n === 0) return String(sig.enum[0]).trim() + ' (0)';
+      var sel = bits.filter(function (b) { return (n & b) !== 0; });
+      var known = sel.reduce(function (a, b) { return a | b; }, 0);
+      if (sel.length && known === n) {
+        if (sel.length === 1) return String(sig.enum[sel[0]]).trim() + ' (' + raw + ')';
+        if (sel.length === 2) {
+          return sel.map(function (b) { return String(sig.enum[b]).trim(); }).join('+') + ' (' + raw + ')';
+        }
+        return sel.length + ' 项 (' + raw + ')';
+      }
+      return raw;   // Unknown bits set: show the number, checkboxes still sync.
+    }
     if (sig.enum && raw !== '' && Object.prototype.hasOwnProperty.call(sig.enum, raw)) {
       return String(sig.enum[raw]).trim() + ' (' + raw + ')';
     }
     return raw;
+  }
+  function txFindTxSig(row, name) {
+    var msg = state.msgById.get(txParseId(row.idText));
+    if (!msg) return null;
+    var branch = msg.mux ? txMuxBranch(row, msg) : null;
+    var sigs = msg.mux ? (branch ? branch.signals : []) : msg.signals;
+    for (var i = 0; i < sigs.length; i++) {
+      if (signalToken(sigs[i]) === name) return sigs[i];
+    }
+    return null;
+  }
+  // Sync bitfield checkbox states + input summary with the row's Data.
+  function txSyncEnumChecks(panel, row) {
+    if (!panel) return;
+    var msg = state.msgById.get(txParseId(row.idText));
+    if (!msg) return;
+    var data = txPayloadForSignal(row, msg);
+    Array.prototype.forEach.call(panel.querySelectorAll('.tx-enum-wrap'), function (wrap) {
+      var inp = wrap.querySelector('input[data-sig]');
+      var boxes = wrap.querySelectorAll('[data-tx-enum-bit]');
+      if (!inp || !boxes.length) return;
+      var sig = txFindTxSig(row, inp.dataset.sig);
+      if (!sig) return;
+      var raw = Number(txSignalText(sig, data)) || 0;
+      Array.prototype.forEach.call(boxes, function (box) {
+        box.checked = (raw & Number(box.dataset.txEnumBit)) !== 0;
+      });
+      if (inp !== document.activeElement) {
+        inp.value = txSignalDisplayText(sig, data);
+        var w = 2;
+        for (var i = 0; i < inp.value.length; i++) w += inp.value.charCodeAt(i) > 255 ? 2 : 1;
+        inp.style.width = Math.min(44, Math.max(12, w)) + 'ch';
+      }
+    });
   }
   function txSignalText(sig, data) {
     if (!data) return '';
@@ -2328,7 +2405,7 @@
   function txBytesText(data) {
     return data.map(function (b) { return ('0' + (b & 255).toString(16).toUpperCase()).slice(-2); }).join(' ');
   }
-  function txSigInputHtml(sig, value, rid) {
+  function txSigInputHtml(sig, value, rid, rawText) {
     var name = escapeHtml(signalToken(sig));
     var label = ' aria-label="' + escapeHtml(sig.name + (sig.unit ? '（' + sig.unit + '）' : '')) + '"';
     if (sig.enum) {
@@ -2344,15 +2421,32 @@
         for (var i = 0; i < text.length; i++) n += text.charCodeAt(i) > 255 ? 2 : 1;
         return Math.max(w, n);
       }, 0) + 2;
-      return '<span class="tx-enum-wrap"><input type="text" class="tx-sig-input tx-enum-input" data-sig="' + name + '"' + label +
-        ' value="' + escapeHtml(value) + '" autocomplete="off" style="width:' + optWidth + 'ch"' +
-        ' title="可选择标签，也可直接输入任意数字（包括枚举表未定义的值）">' +
-        '<button type="button" class="tx-enum-btn" data-tx-enum-btn aria-label="展开枚举选项" title="展开全部枚举选项">▾</button>' +
-        '<span class="tx-enum-menu" hidden>' +
-        optTexts.map(function (text) {
+      var bits = txBitfieldKeys(sig);
+      var menuHtml;
+      if (bits) {
+        // Multi-select: checkbox per fault bit, menu stays open while
+        // toggling; the 0 entry clears every bit.
+        var rawN = Number(rawText) || 0;
+        menuHtml = '<button type="button" class="tx-enum-opt" data-tx-enum-clear>' +
+          escapeHtml(String(sig.enum[0]).trim() + ' (0)') + '</button>' +
+          bits.map(function (b) {
+            var text = String(sig.enum[b]).trim() + ' (' + b + ')';
+            return '<label class="tx-enum-opt tx-enum-check">' +
+              '<input type="checkbox" data-tx-enum-bit="' + b + '"' +
+              ((rawN & b) !== 0 ? ' checked' : '') + '>' +
+              '<span>' + escapeHtml(text) + '</span></label>';
+          }).join('');
+      } else {
+        menuHtml = optTexts.map(function (text) {
           return '<button type="button" class="tx-enum-opt" data-tx-enum-opt="' + escapeHtml(text) + '">' +
             escapeHtml(text) + '</button>';
-        }).join('') + '</span></span>';
+        }).join('');
+      }
+      return '<span class="tx-enum-wrap"><input type="text" class="tx-sig-input tx-enum-input" data-sig="' + name + '"' + label +
+        ' value="' + escapeHtml(value) + '" autocomplete="off" style="width:' + optWidth + 'ch"' +
+        ' title="' + (bits ? '可勾选多个故障，也可直接输入组合数字' : '可选择标签，也可直接输入任意数字（包括枚举表未定义的值）') + '">' +
+        '<button type="button" class="tx-enum-btn" data-tx-enum-btn aria-label="展开枚举选项" title="展开全部枚举选项">▾</button>' +
+        '<span class="tx-enum-menu" hidden>' + menuHtml + '</span></span>';
     }
     var v = escapeHtml(value);
     return '<input type="number" step="any" class="tx-sig-input" data-sig="' + name +
@@ -2398,7 +2492,7 @@
           var v = txSignalDisplayText(sig, data);
           return '<div class="tx-sig-row"><span class="tx-sig-name" title="' + escapeHtml(sig.name) +
             (sig.unit ? ' / ' + escapeHtml(sig.unit) : '') + '">' + escapeHtml(sig.name) +
-            '</span><span class="sig-equals">=</span>' + txSigInputHtml(sig, v, rid) +
+            '</span><span class="sig-equals">=</span>' + txSigInputHtml(sig, v, rid, txSignalText(sig, data)) +
             (sig.unit ? '<span class="tx-sig-unit">' + escapeHtml(sig.unit) + '</span>' : '') + '</div>';
         }).join('') + '</div>';
       }
@@ -2420,6 +2514,7 @@
       if (!sig) return;
       inp.value = txSignalDisplayText(sig, data);
     });
+    txSyncEnumChecks(panel, row);
   }
 
   function txCloseEnumMenus(except) {
@@ -2886,6 +2981,22 @@
         renderTx();
         return;
       }
+      var bitBox = e.target.closest && e.target.closest('[data-tx-enum-bit]');
+      if (bitBox) {
+        var bPanel = bitBox.closest('.tx-sigs');
+        var bRow = txRowByRid(parseInt(bPanel.dataset.rid, 10));
+        var bWrap = bitBox.closest('.tx-enum-wrap');
+        var bInp = bWrap.querySelector('input[data-sig]');
+        if (!bRow || !bInp) return;
+        var bSig = txFindTxSig(bRow, bInp.dataset.sig);
+        var bMsg = state.msgById.get(txParseId(bRow.idText));
+        var cur = bSig ? (Number(txSignalText(bSig, txPayloadForSignal(bRow, bMsg))) || 0) : 0;
+        var bit = Number(bitBox.dataset.txEnumBit);
+        bInp.value = String(bitBox.checked ? (cur | bit) : (cur & ~bit));
+        bInp.dispatchEvent(new Event('change', { bubbles: true }));
+        txSyncEnumChecks(bPanel, bRow);   // menu stays open for more toggling
+        return;
+      }
       var sigInp = e.target.closest && e.target.closest('[data-sig]');
       if (sigInp) {
         var panel = sigInp.closest('.tx-sigs'), rid = parseInt(panel.dataset.rid, 10);
@@ -2917,6 +3028,17 @@
       var enumBtn = e.target.closest && e.target.closest('[data-tx-enum-btn]');
       if (enumBtn) {
         txToggleEnumMenu(enumBtn.closest('.tx-enum-wrap'));
+        return;
+      }
+      var enumClear = e.target.closest && e.target.closest('[data-tx-enum-clear]');
+      if (enumClear) {
+        var cWrap = enumClear.closest('.tx-enum-wrap');
+        var cInp = cWrap.querySelector('input[data-sig]');
+        var cPanel = enumClear.closest('.tx-sigs');
+        var cRow = cPanel && txRowByRid(parseInt(cPanel.dataset.rid, 10));
+        cInp.value = '0';
+        cInp.dispatchEvent(new Event('change', { bubbles: true }));
+        if (cRow) txSyncEnumChecks(cPanel, cRow);
         return;
       }
       var enumOpt = e.target.closest && e.target.closest('[data-tx-enum-opt]');

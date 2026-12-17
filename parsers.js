@@ -956,10 +956,19 @@
         // max=17 in the sheet, enum keys up to 1024). The enum table is the
         // more specific definition, so widen the range to cover its keys;
         // the bit-length check below still bounds free numeric entry.
-        Object.keys(sig.enum).forEach(function (k) {
-          var v = scaled(sig, Number(k));
+        var enumKeys = Object.keys(sig.enum).map(Number);
+        enumKeys.forEach(function (k) {
+          var v = scaled(sig, k);
           if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
         });
+        // Bitfield enums (0 plus power-of-two keys): combinations exceed the
+        // largest key, so widen to the OR of all keys (e.g. 1024|1 = 1025).
+        var nz = enumKeys.filter(function (k) { return k > 0; });
+        if (enumKeys.indexOf(0) !== -1 && nz.length >= 2 && Math.max.apply(null, nz) >= 4 &&
+            nz.every(function (k) { return Number.isInteger(k) && (k & (k - 1)) === 0; })) {
+          var combo = scaled(sig, nz.reduce(function (a, b) { return a | b; }, 0));
+          if (isFinite(combo) && combo > hi) hi = combo;
+        }
       }
       if (physical < lo || physical > hi) {
         throw new RangeError('信号值超出 DBC 定义范围');
