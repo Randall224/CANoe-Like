@@ -2320,6 +2320,12 @@
     }
     throw new Error('无效的枚举值：可输入数字或选择标签');
   }
+  // Reserved enum entries (e.g. bitfield "Reserve (2048)") are hidden from
+  // the dropdown only; the value stays sendable by typing the number.
+  // Word-boundary-ish match so "preserved"/"reservoir" are not hidden.
+  function txIsReservedLabel(label) {
+    return /(?:^|[^a-z])reserve[ds]?(?:[^a-z]|$)|预留|保留/i.test(String(label || ''));
+  }
   function txSignalDisplayText(sig, data) {
     var raw = txSignalText(sig, data);
     var bits = txBitfieldKeys(sig);
@@ -2327,6 +2333,9 @@
       var n = Number(raw);
       if (n === 0) return String(sig.enum[0]).trim() + ' (0)';
       var sel = bits.filter(function (b) { return (n & b) !== 0; });
+      // Reserved bits are hidden from the menu; show the plain number
+      // rather than a summary naming them. Value itself is untouched.
+      if (sel.some(function (b) { return txIsReservedLabel(sig.enum[b]); })) return raw;
       var known = sel.reduce(function (a, b) { return a | b; }, 0);
       if (sel.length && known === n) {
         if (sel.length === 1) return String(sig.enum[sel[0]]).trim() + ' (' + raw + ')';
@@ -2412,7 +2421,10 @@
     if (sig.enum) {
       // Custom menu, not <datalist>: browsers filter datalist options by the
       // input's current text, so a filled "label (value)" hides every option.
-      var optTexts = Object.keys(sig.enum).map(function (k) {
+      var visibleKeys = Object.keys(sig.enum).filter(function (k) {
+        return !txIsReservedLabel(sig.enum[k]);
+      });
+      var optTexts = visibleKeys.map(function (k) {
         return String(sig.enum[k]).trim() + ' (' + k + ')';
       });
       // Size the input to the longest option (CJK glyphs are double width)
@@ -2430,7 +2442,7 @@
         var rawN = Number(rawText) || 0;
         menuHtml = '<button type="button" class="tx-enum-opt" data-tx-enum-clear>' +
           escapeHtml(String(sig.enum[0]).trim() + ' (0)') + '</button>' +
-          bits.map(function (b) {
+          bits.filter(function (b) { return !txIsReservedLabel(sig.enum[b]); }).map(function (b) {
             var text = String(sig.enum[b]).trim() + ' (' + b + ')';
             return '<label class="tx-enum-opt tx-enum-check">' +
               '<input type="checkbox" data-tx-enum-bit="' + b + '"' +
@@ -2443,6 +2455,7 @@
             escapeHtml(text) + '</button>';
         }).join('');
       }
+      if (!menuHtml) menuHtml = '<span class="tx-enum-opt tx-enum-empty">无可选标签，可直接输入数字</span>';
       return '<span class="tx-enum-wrap"><input type="text" class="tx-sig-input tx-enum-input" data-sig="' + name + '"' + label +
         ' value="' + escapeHtml(value) + '" autocomplete="off" style="width:' + optWidth + 'ch"' +
         ' title="' + (bits ? '可勾选多个故障，也可直接输入组合数字' : '可选择标签，也可直接输入任意数字（包括枚举表未定义的值）') + '">' +
