@@ -953,8 +953,9 @@
       throw new RangeError('信号值超出 DBC 定义范围');
     }
     if (asEnum) {
-      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum ||
-          !Object.prototype.hasOwnProperty.call(sig.enum, input)) throw new RangeError('无效的枚举值');
+      // Enum tables are often partial (range/bitfield notes collapse to a few
+      // labels); any integer raw value within length/min/max is sendable.
+      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum) throw new RangeError('无效的枚举值');
       raw = BigInt(input);
     } else if (sig.float) {
       var size = sig.float === 1 ? 4 : 8, unscaled = (physical - offset) / factor;

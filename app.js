@@ -2260,7 +2260,7 @@
     if (!sig) throw new Error('当前报文或所选复用分支中找不到该信号');
     var data = txPayloadForSignal(row, msg);
     if (!data) throw new Error('请先修正 Data 或检查 DBC 的 DLC');
-    Parsers.encodeSignal(sig, value, data, !!sig.enum);
+    Parsers.encodeSignal(sig, sig.enum ? txResolveEnumInput(sig, value) : value, data, !!sig.enum);
     var dataText = txBytesText(data);
     var next = txFrame(Object.assign({}, row, { dataText: dataText }));
     var running = state.tx.cycle && state.tx.cycle.get(row);
@@ -2274,6 +2274,29 @@
     }
     row.dataText = dataText;
     return sig;
+  }
+  // Enum editors accept a raw number, a label, or "label (value)"; the enum
+  // table may be partial, so undefined numeric values are valid input.
+  function txResolveEnumInput(sig, value) {
+    var text = String(value == null ? '' : value).trim();
+    if (/^[+-]?\d+$/.test(text)) return text;
+    var m = /^(.*?)\s*\(([+-]?\d+)\)$/.exec(text);
+    if (m && sig.enum && Object.prototype.hasOwnProperty.call(sig.enum, m[2]) &&
+        String(sig.enum[m[2]]).trim() === m[1].trim()) return m[2];
+    if (sig.enum) {
+      var keys = Object.keys(sig.enum);
+      for (var i = 0; i < keys.length; i++) {
+        if (String(sig.enum[keys[i]]).trim() === text) return keys[i];
+      }
+    }
+    throw new Error('无效的枚举值：可输入数字或选择标签');
+  }
+  function txSignalDisplayText(sig, data) {
+    var raw = txSignalText(sig, data);
+    if (sig.enum && raw !== '' && Object.prototype.hasOwnProperty.call(sig.enum, raw)) {
+      return String(sig.enum[raw]).trim() + ' (' + raw + ')';
+    }
+    return raw;
   }
   function txSignalText(sig, data) {
     if (!data) return '';
@@ -2305,17 +2328,18 @@
   function txBytesText(data) {
     return data.map(function (b) { return ('0' + (b & 255).toString(16).toUpperCase()).slice(-2); }).join(' ');
   }
-  function txSigInputHtml(sig, value) {
+  function txSigInputHtml(sig, value, rid) {
     var name = escapeHtml(signalToken(sig));
     var label = ' aria-label="' + escapeHtml(sig.name + (sig.unit ? '（' + sig.unit + '）' : '')) + '"';
     if (sig.enum) {
-      var keys = Object.keys(sig.enum), sel = value;
-      return '<select class="tx-sig-input" data-sig="' + name + '"' + label + ' title="按信号名赋值">' +
-        (keys.some(function (k) { return k === sel; }) ? '' : '<option value="" selected disabled>—</option>') +
-        keys.map(function (k) {
-          return '<option value="' + k + '"' + (k === sel ? ' selected' : '') + '>' +
-            escapeHtml(sig.enum[k]) + ' (' + k + ')</option>';
-        }).join('') + '</select>';
+      var listId = 'tx-enum-' + rid + '-' + String(signalToken(sig)).replace(/[^A-Za-z0-9_-]/g, '_');
+      return '<input type="text" class="tx-sig-input" data-sig="' + name + '"' + label +
+        ' list="' + listId + '" value="' + escapeHtml(value) + '" autocomplete="off"' +
+        ' title="可选择标签，也可直接输入任意数字（包括枚举表未定义的值）">' +
+        '<datalist id="' + listId + '">' +
+        Object.keys(sig.enum).map(function (k) {
+          return '<option value="' + escapeHtml(String(sig.enum[k]).trim() + ' (' + k + ')') + '"></option>';
+        }).join('') + '</datalist>';
     }
     var v = escapeHtml(value);
     return '<input type="number" step="any" class="tx-sig-input" data-sig="' + name +
@@ -2357,10 +2381,10 @@
             }).join('') + '</select></div>';
         }
         html += '<div class="tx-sigs" data-rid="' + rid + '">' + muxHtml + sigs.map(function (sig) {
-          var v = txSignalText(sig, data);
+          var v = txSignalDisplayText(sig, data);
           return '<div class="tx-sig-row"><span class="tx-sig-name" title="' + escapeHtml(sig.name) +
             (sig.unit ? ' / ' + escapeHtml(sig.unit) : '') + '">' + escapeHtml(sig.name) +
-            '</span><span class="sig-equals">=</span>' + txSigInputHtml(sig, v) +
+            '</span><span class="sig-equals">=</span>' + txSigInputHtml(sig, v, rid) +
             (sig.unit ? '<span class="tx-sig-unit">' + escapeHtml(sig.unit) + '</span>' : '') + '</div>';
         }).join('') + '</div>';
       }
@@ -2380,8 +2404,7 @@
         if (signalToken(msg.signals[i]) === inp.dataset.sig) { sig = msg.signals[i]; break; }
       }
       if (!sig) return;
-      var v = txSignalText(sig, data);
-      inp.value = v;
+      inp.value = txSignalDisplayText(sig, data);
     });
   }
 
@@ -2766,7 +2789,7 @@
         } catch (err) {
           var msg = state.msgById.get(txParseId(row.idText));
           var sig = msg && msg.signals.find(function (s) { return signalToken(s) === sigInp.dataset.sig; });
-          var oldText = sig ? txSignalText(sig, txPayloadForSignal(row, msg)) : '';
+          var oldText = sig ? txSignalDisplayText(sig, txPayloadForSignal(row, msg)) : '';
           sigInp.value = oldText;
           toast(err.message + '，保留原 Data', true);
         }

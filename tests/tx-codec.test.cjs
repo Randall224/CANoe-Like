@@ -261,6 +261,17 @@ test('scaled enum selects and displays raw keys; DBC ranges are enforced', () =>
   assert.equal(P.formatValue(s, P.decodeSignal(s,[1,4])), 'Standby (1)');
   assert.throws(() => api.txCommitSignal(a, 'Limit', '150'), /DBC 定义范围/);
   assert.equal(a.dataText, '02 04');
+  // Partial enum tables must not block free numeric entry (e.g. range notes
+  // like "00: none / 01-64: number" collapse to a single defined label).
+  api.txCommitSignal(a, 'Mode', '5');
+  assert.equal(a.dataText, '05 04');
+  api.txCommitSignal(a, 'Mode', 'Standby (1)');
+  assert.equal(a.dataText, '01 04');
+  api.txCommitSignal(a, 'Mode', 'Active');
+  assert.equal(a.dataText, '02 04');
+  assert.throws(() => api.txCommitSignal(a, 'Mode', 'Nope'), /无效的枚举值/);
+  assert.throws(() => api.txCommitSignal(a, 'Mode', 'Standby (2)'), /无效的枚举值/);
+  assert.equal(a.dataText, '02 04');
 });
 
 test('DBC SIG_VALTYPE_ treats IEEE-754 float32 and float64 as floats in both byte orders', () => {
