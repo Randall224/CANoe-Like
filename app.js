@@ -98,6 +98,7 @@
     liveConnect: '按所选接口检测硬件并启动桥接，然后连接实时数据',
     liveDisconnect: '断开实时数据并停止桥接程序',
     txAdd: '新增一行发送报文', txRemove: '删除最后一行发送报文',
+    txClear: '清空全部发送行，并删除浏览器本地自动保存的发送配置',
     txSendOnce: '把启用的报文各发送一次（需连接 Real Bus）',
     txCycle: '按各行周期持续发送（需连接 Real Bus）',
     txStopCycle: '停止周期发送'
@@ -2412,6 +2413,70 @@
     }
     return null;
   }
+  // Transmit config auto-save: rows only (never the imported DBC/.sym), so a
+  // refresh restores ID/Data/period/signal settings without downloading a
+  // file. Cycle state is deliberately not saved: after a refresh nothing
+  // transmits until the user starts it again.
+  var TX_SAVE_KEY = 'canoe-like.tx.v1', txSaveTimer = 0;
+  function txSaveNow() {
+    clearTimeout(txSaveTimer); txSaveTimer = 0;
+    try {
+      if (!state.tx.rows.length) { localStorage.removeItem(TX_SAVE_KEY); return; }
+      var rows = state.tx.rows.map(function (row) {
+        return {
+          enabled: !!row.enabled, idText: row.idText || '', dataText: row.dataText || '',
+          period: row.period == null ? '100' : String(row.period),
+          muxSelection: row.muxSelection == null ? null : row.muxSelection,
+          boundKey: Number.isFinite(row.boundKey) ? row.boundKey : null,
+          dataByKey: row.dataByKey || null,
+          expanded: txExpanded.has(row.rid)
+        };
+      });
+      localStorage.setItem(TX_SAVE_KEY, JSON.stringify({ v: 1, rows: rows }));
+    } catch (e) { /* private mode / quota: silently keep working unsaved */ }
+  }
+  function txSaveSoon() {
+    clearTimeout(txSaveTimer);
+    txSaveTimer = setTimeout(txSaveNow, 300);
+  }
+  function txSavedText(v, max) { return typeof v === 'string' ? v.slice(0, max) : ''; }
+  function txSavedMux(v) {
+    return (typeof v === 'string' && v.length <= 32) || Number.isFinite(v) ? v : null;
+  }
+  function txRestoreSaved() {
+    var saved;
+    try { saved = JSON.parse(localStorage.getItem(TX_SAVE_KEY) || 'null'); } catch (e) { return; }
+    if (!saved || saved.v !== 1 || !Array.isArray(saved.rows)) return;
+    state.tx.rows = saved.rows.slice(0, 512).map(function (r) {
+      r = r && typeof r === 'object' ? r : {};
+      var dataByKey = null;
+      if (r.dataByKey && typeof r.dataByKey === 'object') {
+        dataByKey = {};
+        Object.keys(r.dataByKey).slice(0, 512).forEach(function (k) {
+          var entry = r.dataByKey[k];
+          if (!/^\d+$/.test(k) || !entry || typeof entry !== 'object') return;
+          dataByKey[k] = { dataText: txSavedText(entry.dataText, 512), muxSelection: txSavedMux(entry.muxSelection) };
+        });
+      }
+      var row = {
+        enabled: !!r.enabled,
+        idText: txSavedText(r.idText, 64), dataText: txSavedText(r.dataText, 512),
+        period: txSavedText(r.period, 16) || '100',
+        muxSelection: txSavedMux(r.muxSelection),
+        boundKey: Number.isFinite(r.boundKey) ? r.boundKey : null,
+        dataByKey: dataByKey
+      };
+      txEnsureRid(row);
+      if (r.expanded) txExpanded.add(row.rid);
+      return row;
+    });
+  }
+  txRestoreSaved();
+  // Flush a pending debounced save so an edit-then-refresh is not lost.
+  if (window.addEventListener) window.addEventListener('beforeunload', function () { if (txSaveTimer) txSaveNow(); });
+  if (document.addEventListener) document.addEventListener('visibilitychange', function () {
+    if (document.hidden && txSaveTimer) txSaveNow();
+  });
   function txBytesText(data) {
     return data.map(function (b) { return ('0' + (b & 255).toString(16).toUpperCase()).slice(-2); }).join(' ');
   }
@@ -2473,10 +2538,11 @@
     return /reserved|预留|保留/i.test(String(sig && sig.name || ''));
   }
   function renderTx() {
+    txSaveSoon();   // every structural change re-renders; typing hooks save too
     var list = $('txList'), rows = state.tx.rows;
     $('txMeta').textContent = rows.length + ' messages';
     if (!rows.length) {
-      list.innerHTML = '<div class="tx-empty">还没有发送报文。<br>点「添加」新建一行，填 ID / Data / 周期；ID 在 DBC 中时可展开按信号名赋值。</div>';
+      list.innerHTML = '<div class="tx-empty">还没有发送报文。<br>点「添加」新建一行，填 ID / Data / 周期；ID 在 DBC 中时可展开按信号名赋值。<br>发送配置会自动保存在本机浏览器，刷新后恢复。</div>';
       return;
     }
     list.innerHTML = rows.map(function (row, i) {
@@ -2927,6 +2993,14 @@
       txPauseForEdit();
       state.tx.rows.pop(); renderTx();
     };
+    $('txClear').onclick = function () {
+      if (!state.tx.rows.length) { txSaveNow(); return; }
+      if (!window.confirm('清空全部发送行，并删除本地自动保存的发送配置？')) return;
+      txPauseForEdit();
+      state.tx.rows = []; txExpanded.clear();
+      renderTx(); txSaveNow();   // empty list removes the saved key at once
+      toast('发送配置已清空');
+    };
     $('txSendOnce').onclick = txSendOnce;
     $('txCycle').onclick = txStartCycle;
     $('txStopCycle').onclick = txStopCycle;
@@ -2937,6 +3011,7 @@
         if (!checkedRow) return;
         check.checked = txSetRowEnabled(checkedRow, check.checked);
         check.closest('.tx-row').classList.toggle('tx-cycle-on', !!(state.tx.cycle && state.tx.cycle.has(checkedRow)));
+        txSaveSoon();
         return;
       }
       // Typing in a signal editor does not touch the scheduled payload.
@@ -2948,6 +3023,7 @@
       var i = parseInt(inp.dataset.idx, 10), row = state.tx.rows[i];
       if (!row) return;
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
+      txSaveSoon();
       if (inp.dataset.field === 'idText') {
         txShowIdMenu(inp, inp.value);
         var m2 = state.msgById.get(txParseId(inp.value));
@@ -3026,6 +3102,7 @@
         if (!row) return;
         try {
           txCommitSignal(row, sigInp.dataset.sig, sigInp.value);
+          txSaveSoon();
           var idx = state.tx.rows.indexOf(row);
           var raw = document.querySelector('.tx-data-in[data-idx="' + idx + '"]');
           if (raw) raw.value = row.dataText;

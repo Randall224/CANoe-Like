@@ -59,12 +59,18 @@ test('invalid or unsafe signal edits fail before changing the payload', () => {
   assert.ok(Number.isNaN(P.decodeSignal(signal(10), [1])));
 });
 
-function appHarness() {
-  const timers = new Map(), elements = new Map(), notices = [];
+function appHarness(savedTx) {
+  const timers = new Map(), elements = new Map(), notices = [], storage = new Map();
+  if (savedTx != null) storage.set('canoe-like.tx.v1', savedTx);
   let now = 0, nextID = 0;
   const context = {
-    window: {}, Parsers: P, performance: { now: () => now },
-    document: { querySelectorAll: () => [], getElementById: id => {
+    window: { addEventListener() {} }, Parsers: P, performance: { now: () => now },
+    localStorage: {
+      getItem: k => (storage.has(k) ? storage.get(k) : null),
+      setItem: (k, v) => storage.set(k, String(v)),
+      removeItem: k => storage.delete(k),
+    },
+    document: { addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
       if (id === "rxList") return null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
         const el = { classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
@@ -80,9 +86,9 @@ function appHarness() {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
-  return { api: context.window.testApi, notices, step(time) {
+  return { api: context.window.testApi, notices, storage, step(time) {
     now = time;
     const due = [...timers].filter(([, value]) => value.due <= now);
     for (const [id, value] of due) if (timers.delete(id)) value.fn();
@@ -727,4 +733,34 @@ test('transmit row payload is isolated per message ID and per row', () => {
   assert.equal(P.switchTxRowId(row1, k1), true);
   assert.equal(row1.dataText, '00 28 28 00 00 00 00 00');
   assert.equal(row2.dataText, '');
+});
+
+test('transmit config auto-saves to localStorage and restores without cycle', () => {
+  const key = 0x80000000 + 0x1820F3B2;
+  const saved = JSON.stringify({ v: 1, rows: [{
+    enabled: true, idText: '0x1820F3B2x', dataText: '01 02', period: '200',
+    muxSelection: null, boundKey: key, expanded: true,
+    dataByKey: { [key]: { dataText: '01 02', muxSelection: null } },
+  }] });
+  const { api, storage } = appHarness(saved);
+  assert.equal(api.state.tx.rows.length, 1);
+  const restored = api.state.tx.rows[0];
+  assert.equal(restored.idText, '0x1820F3B2x');
+  assert.equal(restored.dataText, '01 02');
+  assert.equal(restored.period, '200');
+  assert.equal(restored.enabled, true);
+  assert.equal(restored.boundKey, key);
+  assert.equal(restored.dataByKey[key].dataText, '01 02');
+  assert.equal(api.txExpanded.has(restored.rid), true);
+  // Config restores, but periodic sending never auto-resumes after refresh.
+  assert.equal(api.state.tx.cycle, null);
+  restored.dataText = '03 04';
+  api.txSaveNow();
+  assert.equal(JSON.parse(storage.get('canoe-like.tx.v1')).rows[0].dataText, '03 04');
+  // Clearing every row removes the saved config instead of leaving it behind.
+  api.state.tx.rows = [];
+  api.txSaveNow();
+  assert.equal(storage.has('canoe-like.tx.v1'), false);
+  // Corrupt saved data is ignored, not fatal.
+  assert.equal(appHarness('{broken').api.state.tx.rows.length, 0);
 });
