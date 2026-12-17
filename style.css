@@ -536,6 +536,27 @@ body.drawer-signals #selectedPanel {
 .tx-sig-unit { flex: none; color: #767676; font-size: calc(var(--vfs) - 2px); }
 .tx-sig-input { width: calc(var(--vfs) * 7.8); min-width: 4ch; height: calc(var(--vfs) + 7px); border: 1px solid #c8c8c8; border-radius: 2px; padding: 0 3px; font-size: var(--vfs); background: #fff; }
 .tx-sig-input:focus { border-color: var(--accent); outline: none; }
+.tx-enum-wrap { position: relative; display: inline-flex; align-items: stretch; }
+.tx-enum-input { border-radius: 2px 0 0 2px; }
+.tx-enum-btn {
+  flex: none; width: calc(var(--vfs) + 2px); padding: 0; cursor: pointer;
+  border: 1px solid #c8c8c8; border-left: none; border-radius: 0 2px 2px 0;
+  background: #f7f7f7; color: #555; font-size: calc(var(--vfs) - 2px); line-height: 1;
+}
+.tx-enum-btn:hover { background: var(--accent-bg); color: var(--accent); }
+.tx-enum-menu {
+  position: absolute; top: calc(100% + 1px); left: 0; z-index: 60;
+  min-width: 100%; max-height: calc(var(--vfs) * 10); overflow-y: auto;
+  background: #fff; border: 1px solid #c8c8c8; border-radius: 2px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); padding: 2px 0;
+}
+.tx-enum-menu[hidden] { display: none; }
+.tx-enum-opt {
+  display: block; width: 100%; padding: calc(var(--vfs) * 0.18) 8px;
+  border: none; background: none; text-align: left; white-space: nowrap;
+  font-size: var(--vfs); color: #333; cursor: pointer;
+}
+.tx-enum-opt:hover { background: var(--accent-bg); color: var(--accent); }
 
 /* 图像区全屏：盖住标题栏与两侧面板，只留图像（常驻栏也收掉，见下方 focus-mode 规则） */
 .graphics-panel.focused {

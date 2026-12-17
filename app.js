@@ -2332,14 +2332,18 @@
     var name = escapeHtml(signalToken(sig));
     var label = ' aria-label="' + escapeHtml(sig.name + (sig.unit ? '（' + sig.unit + '）' : '')) + '"';
     if (sig.enum) {
-      var listId = 'tx-enum-' + rid + '-' + String(signalToken(sig)).replace(/[^A-Za-z0-9_-]/g, '_');
-      return '<input type="text" class="tx-sig-input" data-sig="' + name + '"' + label +
-        ' list="' + listId + '" value="' + escapeHtml(value) + '" autocomplete="off"' +
+      // Custom menu, not <datalist>: browsers filter datalist options by the
+      // input's current text, so a filled "label (value)" hides every option.
+      return '<span class="tx-enum-wrap"><input type="text" class="tx-sig-input tx-enum-input" data-sig="' + name + '"' + label +
+        ' value="' + escapeHtml(value) + '" autocomplete="off"' +
         ' title="可选择标签，也可直接输入任意数字（包括枚举表未定义的值）">' +
-        '<datalist id="' + listId + '">' +
+        '<button type="button" class="tx-enum-btn" data-tx-enum-btn aria-label="展开枚举选项" title="展开全部枚举选项">▾</button>' +
+        '<span class="tx-enum-menu" hidden>' +
         Object.keys(sig.enum).map(function (k) {
-          return '<option value="' + escapeHtml(String(sig.enum[k]).trim() + ' (' + k + ')') + '"></option>';
-        }).join('') + '</datalist>';
+          var text = String(sig.enum[k]).trim() + ' (' + k + ')';
+          return '<button type="button" class="tx-enum-opt" data-tx-enum-opt="' + escapeHtml(text) + '">' +
+            escapeHtml(text) + '</button>';
+        }).join('') + '</span></span>';
     }
     var v = escapeHtml(value);
     return '<input type="number" step="any" class="tx-sig-input" data-sig="' + name +
@@ -2406,6 +2410,20 @@
       if (!sig) return;
       inp.value = txSignalDisplayText(sig, data);
     });
+  }
+
+  function txCloseEnumMenus(except) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tx-enum-menu'), function (menu) {
+      if (menu !== except) menu.hidden = true;
+    });
+  }
+  function txToggleEnumMenu(wrap, forceOpen) {
+    if (!wrap) return;
+    var menu = wrap.querySelector('.tx-enum-menu');
+    if (!menu) return;
+    var open = forceOpen ? true : menu.hidden;
+    txCloseEnumMenus(menu);
+    menu.hidden = !open;
   }
 
   function txSendFrame(frame) {
@@ -2758,9 +2776,15 @@
     });
     $('txList').addEventListener('keydown', function (e) {
       var inp = e.target.closest && e.target.closest('input[data-sig]');
-      if (inp && e.key === 'Enter' && !e.isComposing) {
+      if (!inp) return;
+      if (e.key === 'Enter' && !e.isComposing) {
         e.preventDefault();
         inp.blur();   // Native change event commits numeric input exactly once.
+      } else if (e.key === 'ArrowDown' && inp.classList.contains('tx-enum-input')) {
+        e.preventDefault();
+        txToggleEnumMenu(inp.closest('.tx-enum-wrap'), true);
+      } else if (e.key === 'Escape') {
+        txCloseEnumMenus();
       }
     });
     $('txList').addEventListener('change', function (e) {
@@ -2803,6 +2827,20 @@
       if (rawMsg && rawMsg.mux) setTimeout(renderTx, 0);   // ID 变化会改变是否有 DBC 信号，重建 +/- 按钮（避开 blur 期间改 DOM）
     });
     $('txList').addEventListener('click', function (e) {
+      var enumBtn = e.target.closest && e.target.closest('[data-tx-enum-btn]');
+      if (enumBtn) {
+        txToggleEnumMenu(enumBtn.closest('.tx-enum-wrap'));
+        return;
+      }
+      var enumOpt = e.target.closest && e.target.closest('[data-tx-enum-opt]');
+      if (enumOpt) {
+        var wrap = enumOpt.closest('.tx-enum-wrap');
+        var einp = wrap.querySelector('input[data-sig]');
+        einp.value = enumOpt.dataset.txEnumOpt;
+        txCloseEnumMenus();
+        einp.dispatchEvent(new Event('change', { bubbles: true }));
+        return;
+      }
       var tog = e.target.closest && e.target.closest('[data-tx-toggle]');
       if (tog) {
         var trid = parseInt(tog.dataset.txToggle, 10);
@@ -2815,6 +2853,9 @@
       txPauseForEdit();
       state.tx.rows.splice(parseInt(btn.dataset.del, 10), 1);
       renderTx();
+    });
+    document.addEventListener('click', function (e) {
+      if (!(e.target.closest && e.target.closest('.tx-enum-wrap'))) txCloseEnumMenus();
     });
     updateTxUI(); renderReceive(); renderTx();
   }
