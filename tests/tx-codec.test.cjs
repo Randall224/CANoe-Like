@@ -711,3 +711,20 @@ test('enum keys beyond DBC max stay sendable; bit length still bounds entry', ()
   api.txCommitSignal(a, 'Error_Code', 'None');
   assert.equal(a.dataText, '00 00');
 });
+
+test('transmit row payload is isolated per message ID and per row', () => {
+  const k1 = P.messageKey(0x1820F3B2, true), k2 = P.messageKey(0x1821F3B2, true);
+  const row1 = { idText: '0x1820F3B2', dataText: '', muxSelection: null };
+  const row2 = { idText: '0x1821F3B2', dataText: '', muxSelection: null };
+  P.switchTxRowId(row1, k1); P.switchTxRowId(row2, k2);
+  row1.dataText = '00 28 28 00 00 00 00 00';
+  // Switching row1 to the second message starts blank, not with row1 settings.
+  assert.equal(P.switchTxRowId(row1, k2), true);
+  assert.equal(row1.dataText, '');
+  assert.equal(row2.dataText, '');
+  row1.dataText = '01 02 03 04 05 06 07 08';
+  // Switching back restores the first message's own settings.
+  assert.equal(P.switchTxRowId(row1, k1), true);
+  assert.equal(row1.dataText, '00 28 28 00 00 00 00 00');
+  assert.equal(row2.dataText, '');
+});

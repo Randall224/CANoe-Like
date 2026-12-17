@@ -2253,6 +2253,7 @@
   }
   // Commit a complete payload at once. Keep the existing cycle deadline.
   function txCommitSignal(row, name, value) {
+    Parsers.switchTxRowId(row, txParseId(row.idText));
     var msg = state.msgById.get(txParseId(row.idText));
     var branch = msg && msg.mux ? txMuxBranch(row, msg) : null;
     var options = msg && msg.mux ? (branch ? branch.signals : []) : (msg ? msg.signals : []);
@@ -2927,7 +2928,6 @@
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
       if (inp.dataset.field === 'idText') {
         txShowIdMenu(inp, inp.value);
-        row.muxSelection = null;
         var m2 = state.msgById.get(txParseId(inp.value));
         var nm = inp.closest('.tx-row').querySelector('.tx-name');
         if (nm) nm.textContent = m2 ? m2.name : '';
@@ -3018,7 +3018,11 @@
         return;
       }
       var inp = e.target.closest && e.target.closest('[data-field="idText"]');
-      if (inp) setTimeout(function () { renderTx(); }, 0);
+      if (inp) {
+        var idRow = state.tx.rows[Number(inp.dataset.idx)];
+        if (idRow) Parsers.switchTxRowId(idRow, txParseId(idRow.idText));
+        setTimeout(function () { renderTx(); }, 0);
+      }
       var rawInp = e.target.closest && e.target.closest('[data-field="dataText"]');
       var rawRow = rawInp && state.tx.rows[Number(rawInp.dataset.idx)];
       var rawMsg = rawRow && state.msgById.get(txParseId(rawRow.idText));

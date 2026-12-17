@@ -9,6 +9,23 @@
   function frameKey(frame) { return messageKey(frame.id, !!frame.extended); }
   function idText(id) { return '0x' + (id % EXT_FLAG).toString(16).toUpperCase().padStart(3, '0') + (id >= EXT_FLAG ? 'x' : ''); }
 
+  // A Transmit row keeps its payload per message ID: switching the ID to a
+  // different message must not carry the previous message's settings over
+  // (PTC_Tx_1 configured, PTC_Tx_2 untouched yet identical). Stash the old
+  // payload under its ID and restore this ID's own, or start blank.
+  function switchTxRowId(row, key) {
+    if (!row || !Number.isFinite(key)) return false;
+    if (row.boundKey === key) return false;
+    if (row.boundKey == null) { row.boundKey = key; return false; }
+    if (!row.dataByKey) row.dataByKey = {};
+    row.dataByKey[row.boundKey] = { dataText: row.dataText, muxSelection: row.muxSelection };
+    var saved = row.dataByKey[key];
+    row.dataText = saved ? saved.dataText : '';
+    row.muxSelection = saved ? saved.muxSelection : null;
+    row.boundKey = key;
+    return true;
+  }
+
   function logId(text, base) {
     var m = base === 10 ? /^(\d{1,9})(x)?$/i.exec(text) : /^(?:0x)?([0-9a-f]{1,8})(x|h)?$/i.exec(text);
     if (!m) return null;
@@ -1072,6 +1089,7 @@
     muxBranch: muxBranch,
     selectMuxPayload: selectMuxPayload,
     idText: idText,
+    switchTxRowId: switchTxRowId,
     enumText: enumText,
     parseTrace: parseTrace,
     parseDatabase: parseDatabase,
