@@ -2368,7 +2368,8 @@
           ? '<button class="tx-toggle" data-tx-toggle="' + rid + '" title="展开 / 收起信号赋值">' + (open ? '−' : '+') + '</button>'
           : '<span class="tx-toggle-space"></span>') +
         '<input type="checkbox" data-field="enabled" data-idx="' + i + '"' + (row.enabled ? ' checked' : '') + ' title="启用此报文">' +
-        '<input type="text" class="tx-id-in" data-field="idText" data-idx="' + i + '" value="' + escapeHtml(row.idText) + '" title="ID：0x123 或 291；扩展帧可写 0x123x">' +
+        '<span class="tx-id-wrap"><input type="text" class="tx-id-in" data-field="idText" data-idx="' + i + '" value="' + escapeHtml(row.idText) + '" autocomplete="off" title="ID：0x123 或 291；扩展帧可写 0x123x；可从已导入报文补全">' +
+        '<span class="tx-id-menu" hidden></span></span>' +
         '<span class="tx-name" title="' + escapeHtml(msg ? (msg.blocked || msg.name) : 'DBC 中无此 ID') + '">' + escapeHtml(msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '') + '</span>' +
         '<input type="text" class="tx-data-in" data-field="dataText" data-idx="' + i + '" value="' + escapeHtml(row.dataText) + '" title="数据字节（十六进制）；有 DBC 时信号赋值会自动写回这里">' +
         '<input type="text" class="tx-period-in" data-field="period" data-idx="' + i + '" value="' + escapeHtml(row.period) + '" title="发送周期（ms），0 = 不周期发送">' +
@@ -2424,6 +2425,61 @@
     var open = forceOpen ? true : menu.hidden;
     txCloseEnumMenus(menu);
     menu.hidden = !open;
+  }
+
+  // ID autocomplete from imported DBC/.sym messages; free-form IDs stay valid.
+  function txIdCandidates(query) {
+    var q = String(query || '').trim().toLowerCase();
+    var qHex = q.replace(/^0x/, '').replace(/x$/, '');
+    var out = [];
+    state.msgById.forEach(function (msg) {
+      if (out.length >= 50) return;
+      var rawId = msg.id % 0x80000000;
+      var hex = rawId.toString(16);
+      if (!q || hex.indexOf(qHex) !== -1 || String(rawId).indexOf(q) !== -1 ||
+          String(msg.name || '').toLowerCase().indexOf(q) !== -1) {
+        out.push({ text: Parsers.idText(msg.id), name: msg.name || '' });
+      }
+    });
+    return out;
+  }
+  function txCloseIdMenus(except) {
+    Array.prototype.forEach.call(document.querySelectorAll('.tx-id-menu'), function (menu) {
+      if (menu !== except) { menu.hidden = true; menu.innerHTML = ''; }
+    });
+  }
+  function txShowIdMenu(inp, query) {
+    var wrap = inp.closest('.tx-id-wrap');
+    var menu = wrap && wrap.querySelector('.tx-id-menu');
+    if (!menu) return;
+    var cands = txIdCandidates(query);
+    txCloseIdMenus(menu);
+    txCloseEnumMenus();
+    if (!cands.length) { menu.hidden = true; menu.innerHTML = ''; return; }
+    menu.innerHTML = cands.map(function (c) {
+      return '<button type="button" class="tx-id-opt" data-tx-id-opt="' + escapeHtml(c.text) + '">' +
+        escapeHtml(c.text) + (c.name ? '  ' + escapeHtml(c.name) : '') + '</button>';
+    }).join('');
+    menu.hidden = false;
+  }
+  function txMoveIdActive(inp, delta) {
+    var wrap = inp.closest('.tx-id-wrap');
+    var menu = wrap && wrap.querySelector('.tx-id-menu');
+    if (!menu || menu.hidden) { txShowIdMenu(inp, inp.value); return; }
+    var opts = menu.querySelectorAll('.tx-id-opt');
+    if (!opts.length) return;
+    var cur = -1;
+    for (var i = 0; i < opts.length; i++) if (opts[i].classList.contains('tx-id-opt-active')) cur = i;
+    var next = cur < 0 ? (delta > 0 ? 0 : opts.length - 1)
+      : Math.max(0, Math.min(opts.length - 1, cur + delta));
+    for (var j = 0; j < opts.length; j++) opts[j].classList.toggle('tx-id-opt-active', j === next);
+    opts[next].scrollIntoView({ block: 'nearest' });
+  }
+  function txPickId(inp, text) {
+    inp.value = text;
+    txCloseIdMenus();
+    inp.dispatchEvent(new Event('input', { bubbles: true }));
+    inp.dispatchEvent(new Event('change', { bubbles: true }));
   }
 
   function txSendFrame(frame) {
@@ -2766,6 +2822,7 @@
       if (!row) return;
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
       if (inp.dataset.field === 'idText') {
+        txShowIdMenu(inp, inp.value);
         row.muxSelection = null;
         var m2 = state.msgById.get(txParseId(inp.value));
         var nm = inp.closest('.tx-row').querySelector('.tx-name');
@@ -2774,7 +2831,28 @@
         refreshTxSigInputs(row.rid, row);
       }
     });
+    $('txList').addEventListener('focusin', function (e) {
+      var idInp = e.target.closest && e.target.closest('.tx-id-in');
+      if (idInp) txShowIdMenu(idInp, '');
+    });
     $('txList').addEventListener('keydown', function (e) {
+      var idInp = e.target.closest && e.target.closest('.tx-id-in');
+      if (idInp && !e.isComposing) {
+        var idMenu = idInp.closest('.tx-id-wrap').querySelector('.tx-id-menu');
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          txMoveIdActive(idInp, e.key === 'ArrowDown' ? 1 : -1);
+          return;
+        }
+        if (e.key === 'Enter') {
+          var active = idMenu && !idMenu.hidden && idMenu.querySelector('.tx-id-opt-active');
+          e.preventDefault();
+          if (active) txPickId(idInp, active.dataset.txIdOpt);
+          else { txCloseIdMenus(); idInp.blur(); }
+          return;
+        }
+        if (e.key === 'Escape') { txCloseIdMenus(); return; }
+      }
       var inp = e.target.closest && e.target.closest('input[data-sig]');
       if (!inp) return;
       if (e.key === 'Enter' && !e.isComposing) {
@@ -2854,8 +2932,16 @@
       state.tx.rows.splice(parseInt(btn.dataset.del, 10), 1);
       renderTx();
     });
+    $('txList').addEventListener('mousedown', function (e) {
+      var idOpt = e.target.closest && e.target.closest('[data-tx-id-opt]');
+      if (!idOpt) return;
+      e.preventDefault();
+      var idInp = idOpt.closest('.tx-id-wrap').querySelector('.tx-id-in');
+      txPickId(idInp, idOpt.dataset.txIdOpt);
+    });
     document.addEventListener('click', function (e) {
       if (!(e.target.closest && e.target.closest('.tx-enum-wrap'))) txCloseEnumMenus();
+      if (!(e.target.closest && e.target.closest('.tx-id-wrap'))) txCloseIdMenus();
     });
     updateTxUI(); renderReceive(); renderTx();
   }

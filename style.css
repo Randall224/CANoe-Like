@@ -519,6 +519,21 @@ body.drawer-signals #selectedPanel {
 .tx-row input[type="checkbox"] { width: var(--tx-enable-w); flex: 0 0 var(--tx-enable-w); margin: 0; }
 .tx-row input[type="text"] { height: calc(var(--vfs) + 8px); border: 1px solid #ddd; border-radius: 2px; padding: 0 3px; font-family: var(--mono); font-size: var(--vfs); }
 .tx-id-in { width: var(--tx-id-w); flex: 0 0 var(--tx-id-w); min-width: 0; }
+.tx-id-wrap { position: relative; display: inline-flex; flex: 0 0 var(--tx-id-w); min-width: 0; }
+.tx-id-wrap .tx-id-in { flex: 1 1 auto; width: 100%; }
+.tx-id-menu {
+  position: absolute; top: calc(100% + 1px); left: 0; z-index: 60;
+  min-width: max-content; max-width: 320px; max-height: calc(var(--vfs) * 12); overflow-y: auto;
+  background: #fff; border: 1px solid #c8c8c8; border-radius: 2px;
+  box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); padding: 2px 0;
+}
+.tx-id-menu[hidden] { display: none; }
+.tx-id-opt {
+  display: block; width: 100%; padding: calc(var(--vfs) * 0.18) 8px;
+  border: none; background: none; text-align: left; white-space: nowrap;
+  font-family: var(--mono); font-size: var(--vfs); color: #333; cursor: pointer;
+}
+.tx-id-opt:hover, .tx-id-opt-active { background: var(--accent-bg); color: var(--accent); }
 .tx-name { width: var(--tx-name-w); flex: 0 0 var(--tx-name-w); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #666; font-family: inherit; }
 .tx-data-in { flex: 1; min-width: 50px; }
 .tx-period-in { width: var(--tx-period-w); flex: 0 0 var(--tx-period-w); min-width: 0; }
