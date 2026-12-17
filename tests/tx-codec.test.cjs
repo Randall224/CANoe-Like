@@ -682,3 +682,16 @@ test('Real Bus rates are integer bit/s and malformed custom input never falls ba
     assert.throws(() => api.parseLiveBitrate(invalid), /整数/);
   }
 });
+
+test('enum keys beyond DBC max stay sendable; bit length still bounds entry', () => {
+  // Bitfield fault code: sheet max=17 but Bit10 gives enum key 1024 (12-bit).
+  const def = P.parseDatabase([
+    'BO_ 291 Status: 2 ECU',
+    ' SG_ Error_Code : 0|12@1+ (1,0) [0|17] "" ECU',
+    'VAL_ 291 Error_Code 0 "None" 1 "IGBT" 2 "OverVolt" 4 "UnderVolt" 8 "TempSensor" 1024 "Comm" ;',
+  ].join('\n'), 'err.dbc');
+  const sig = def.signals[0];
+  assert.deepEqual(P.encodeSignal(sig, '8', [0, 0], true), [8, 0]);
+  assert.deepEqual(P.encodeSignal(sig, '1024', [0, 0], true), [0, 4]);
+  assert.throws(() => P.encodeSignal(sig, '8192', [0, 0], true), /超出/);
+});

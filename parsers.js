@@ -949,8 +949,21 @@
       throw new RangeError('无效的信号值或比例系数');
     }
     var physical = !asEnum ? Number(input) : scaled(sig, Number(input));
-    if (sig.min < sig.max && (physical < sig.min || physical > sig.max)) {
-      throw new RangeError('信号值超出 DBC 定义范围');
+    if (sig.min < sig.max) {
+      var lo = sig.min, hi = sig.max;
+      if (asEnum && sig.enum) {
+        // DBC min/max can contradict the enum table (bitfield fault codes:
+        // max=17 in the sheet, enum keys up to 1024). The enum table is the
+        // more specific definition, so widen the range to cover its keys;
+        // the bit-length check below still bounds free numeric entry.
+        Object.keys(sig.enum).forEach(function (k) {
+          var v = scaled(sig, Number(k));
+          if (isFinite(v)) { if (v < lo) lo = v; if (v > hi) hi = v; }
+        });
+      }
+      if (physical < lo || physical > hi) {
+        throw new RangeError('信号值超出 DBC 定义范围');
+      }
     }
     if (asEnum) {
       // Enum tables are often partial (range/bitfield notes collapse to a few

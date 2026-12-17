@@ -2334,13 +2334,22 @@
     if (sig.enum) {
       // Custom menu, not <datalist>: browsers filter datalist options by the
       // input's current text, so a filled "label (value)" hides every option.
+      var optTexts = Object.keys(sig.enum).map(function (k) {
+        return String(sig.enum[k]).trim() + ' (' + k + ')';
+      });
+      // Size the input to the longest option (CJK glyphs are double width)
+      // so "label (value)" is never truncated; CSS clamps min/max.
+      var optWidth = optTexts.concat([String(value)]).reduce(function (w, text) {
+        var n = 0;
+        for (var i = 0; i < text.length; i++) n += text.charCodeAt(i) > 255 ? 2 : 1;
+        return Math.max(w, n);
+      }, 0) + 2;
       return '<span class="tx-enum-wrap"><input type="text" class="tx-sig-input tx-enum-input" data-sig="' + name + '"' + label +
-        ' value="' + escapeHtml(value) + '" autocomplete="off"' +
+        ' value="' + escapeHtml(value) + '" autocomplete="off" style="width:' + optWidth + 'ch"' +
         ' title="可选择标签，也可直接输入任意数字（包括枚举表未定义的值）">' +
         '<button type="button" class="tx-enum-btn" data-tx-enum-btn aria-label="展开枚举选项" title="展开全部枚举选项">▾</button>' +
         '<span class="tx-enum-menu" hidden>' +
-        Object.keys(sig.enum).map(function (k) {
-          var text = String(sig.enum[k]).trim() + ' (' + k + ')';
+        optTexts.map(function (text) {
           return '<button type="button" class="tx-enum-opt" data-tx-enum-opt="' + escapeHtml(text) + '">' +
             escapeHtml(text) + '</button>';
         }).join('') + '</span></span>';

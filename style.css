@@ -523,7 +523,7 @@ body.drawer-signals #selectedPanel {
 .tx-id-wrap .tx-id-in { flex: 1 1 auto; width: 100%; }
 .tx-id-menu {
   position: absolute; top: calc(100% + 1px); left: 0; z-index: 60;
-  min-width: max-content; max-width: 320px; max-height: calc(var(--vfs) * 12); overflow-y: auto;
+  width: max-content; min-width: 100%; max-width: min(90vw, 480px); max-height: calc(var(--vfs) * 12); overflow: auto;
   background: #fff; border: 1px solid #c8c8c8; border-radius: 2px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); padding: 2px 0;
 }
@@ -552,7 +552,7 @@ body.drawer-signals #selectedPanel {
 .tx-sig-input { width: calc(var(--vfs) * 7.8); min-width: 4ch; height: calc(var(--vfs) + 7px); border: 1px solid #c8c8c8; border-radius: 2px; padding: 0 3px; font-size: var(--vfs); background: #fff; }
 .tx-sig-input:focus { border-color: var(--accent); outline: none; }
 .tx-enum-wrap { position: relative; display: inline-flex; align-items: stretch; }
-.tx-enum-input { border-radius: 2px 0 0 2px; }
+.tx-enum-input { border-radius: 2px 0 0 2px; min-width: 12ch; max-width: min(70vw, 44ch); }
 .tx-enum-btn {
   flex: none; width: calc(var(--vfs) + 2px); padding: 0; cursor: pointer;
   border: 1px solid #c8c8c8; border-left: none; border-radius: 0 2px 2px 0;
@@ -561,7 +561,8 @@ body.drawer-signals #selectedPanel {
 .tx-enum-btn:hover { background: var(--accent-bg); color: var(--accent); }
 .tx-enum-menu {
   position: absolute; top: calc(100% + 1px); left: 0; z-index: 60;
-  min-width: 100%; max-height: calc(var(--vfs) * 10); overflow-y: auto;
+  width: max-content; min-width: 100%; max-width: min(90vw, 480px);
+  max-height: calc(var(--vfs) * 12); overflow: auto;
   background: #fff; border: 1px solid #c8c8c8; border-radius: 2px;
   box-shadow: 0 4px 14px rgba(0, 0, 0, 0.16); padding: 2px 0;
 }
