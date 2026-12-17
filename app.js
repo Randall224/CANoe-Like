@@ -99,6 +99,8 @@
     liveDisconnect: '断开实时数据并停止桥接程序',
     txAdd: '新增一行发送报文', txRemove: '删除最后一行发送报文',
     txClear: '清空全部发送行，并删除浏览器本地自动保存的发送配置',
+    txExport: '把发送配置下载为 JSON 文件，可备份或带到另一台电脑',
+    txImport: '从 JSON 文件导入发送配置，覆盖当前发送列表',
     txSendOnce: '把启用的报文各发送一次（需连接 Real Bus）',
     txCycle: '按各行周期持续发送（需连接 Real Bus）',
     txStopCycle: '停止周期发送'
@@ -2418,21 +2420,25 @@
   // file. Cycle state is deliberately not saved: after a refresh nothing
   // transmits until the user starts it again.
   var TX_SAVE_KEY = 'canoe-like.tx.v1', txSaveTimer = 0;
+  // One serialization for both localStorage auto-save and file export, so an
+  // exported file imports back through exactly the restore validation.
+  function txConfigObject() {
+    return { v: 1, rows: state.tx.rows.map(function (row) {
+      return {
+        enabled: !!row.enabled, idText: row.idText || '', dataText: row.dataText || '',
+        period: row.period == null ? '100' : String(row.period),
+        muxSelection: row.muxSelection == null ? null : row.muxSelection,
+        boundKey: Number.isFinite(row.boundKey) ? row.boundKey : null,
+        dataByKey: row.dataByKey || null,
+        expanded: txExpanded.has(row.rid)
+      };
+    }) };
+  }
   function txSaveNow() {
     clearTimeout(txSaveTimer); txSaveTimer = 0;
     try {
       if (!state.tx.rows.length) { localStorage.removeItem(TX_SAVE_KEY); return; }
-      var rows = state.tx.rows.map(function (row) {
-        return {
-          enabled: !!row.enabled, idText: row.idText || '', dataText: row.dataText || '',
-          period: row.period == null ? '100' : String(row.period),
-          muxSelection: row.muxSelection == null ? null : row.muxSelection,
-          boundKey: Number.isFinite(row.boundKey) ? row.boundKey : null,
-          dataByKey: row.dataByKey || null,
-          expanded: txExpanded.has(row.rid)
-        };
-      });
-      localStorage.setItem(TX_SAVE_KEY, JSON.stringify({ v: 1, rows: rows }));
+      localStorage.setItem(TX_SAVE_KEY, JSON.stringify(txConfigObject()));
     } catch (e) { /* private mode / quota: silently keep working unsaved */ }
   }
   function txSaveSoon() {
@@ -2443,12 +2449,12 @@
   function txSavedMux(v) {
     return (typeof v === 'string' && v.length <= 32) || Number.isFinite(v) ? v : null;
   }
-  function txRestoreSaved() {
-    var saved;
-    try { saved = JSON.parse(localStorage.getItem(TX_SAVE_KEY) || 'null'); } catch (e) { return; }
-    if (!saved || saved.v !== 1 || !Array.isArray(saved.rows)) return;
-    state.tx.rows = saved.rows.slice(0, 512).map(function (r) {
-      r = r && typeof r === 'object' ? r : {};
+  // Validate + sanitize a config object; null when the shape is wrong, so a
+  // bad import file is rejected before touching the current rows.
+  function txRowsFromConfig(saved) {
+    if (!saved || typeof saved !== 'object' || saved.v !== 1 || !Array.isArray(saved.rows)) return null;
+    if (saved.rows.some(function (r) { return !r || typeof r !== 'object' || Array.isArray(r); })) return null;
+    return saved.rows.slice(0, 512).map(function (r) {
       var dataByKey = null;
       if (r.dataByKey && typeof r.dataByKey === 'object') {
         dataByKey = {};
@@ -2467,11 +2473,50 @@
         dataByKey: dataByKey
       };
       txEnsureRid(row);
-      if (r.expanded) txExpanded.add(row.rid);
+      row.expandedSaved = !!r.expanded;
       return row;
     });
   }
+  function txApplyConfigRows(rows) {
+    state.tx.rows = rows;
+    txExpanded.clear();
+    rows.forEach(function (row) { if (row.expandedSaved) txExpanded.add(row.rid); });
+  }
+  function txParseConfigText(text) {
+    var saved;
+    try { saved = JSON.parse(text); } catch (e) { return null; }
+    return txRowsFromConfig(saved);
+  }
+  function txRestoreSaved() {
+    var rows = null;
+    try { rows = txRowsFromConfig(JSON.parse(localStorage.getItem(TX_SAVE_KEY) || 'null')); } catch (e) { return; }
+    if (rows) txApplyConfigRows(rows);
+  }
   txRestoreSaved();
+  // File export/import of the same config, for backup or another computer.
+  // Import replaces rows and re-saves locally; cycle never auto-starts.
+  function txExportConfig() {
+    if (!state.tx.rows.length) { toast('发送列表为空，没有可导出的配置', true); return; }
+    var d = new Date(), pad = function (n) { return ('0' + n).slice(-2); };
+    var name = 'canoe-like-tx-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.json';
+    var url = URL.createObjectURL(new Blob([JSON.stringify(txConfigObject(), null, 2)], { type: 'application/json' }));
+    var a = document.createElement('a');
+    a.href = url; a.download = name;
+    document.body.appendChild(a); a.click(); a.remove();
+    setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
+    toast('发送配置已导出 ' + name);
+  }
+  function txImportConfigFile(file) {
+    readFile(file, function (text) {
+      var rows = txParseConfigText(text);
+      if (!rows) { toast('导入失败：不是有效的发送配置 JSON，当前配置未改动', true); return; }
+      if (state.tx.rows.length && !window.confirm('导入将覆盖当前 ' + state.tx.rows.length + ' 条发送行，继续？')) return;
+      txPauseForEdit();
+      txApplyConfigRows(rows);
+      renderTx(); txSaveNow();
+      toast('已导入 ' + rows.length + ' 条发送配置');
+    });
+  }
   // Flush a pending debounced save so an edit-then-refresh is not lost.
   if (window.addEventListener) window.addEventListener('beforeunload', function () { if (txSaveTimer) txSaveNow(); });
   if (document.addEventListener) document.addEventListener('visibilitychange', function () {
@@ -3000,6 +3045,13 @@
       state.tx.rows = []; txExpanded.clear();
       renderTx(); txSaveNow();   // empty list removes the saved key at once
       toast('发送配置已清空');
+    };
+    $('txExport').onclick = txExportConfig;
+    $('txImport').onclick = function () { $('txImportFile').click(); };
+    $('txImportFile').onchange = function () {
+      var file = this.files && this.files[0];
+      this.value = '';   // allow re-importing the same file
+      if (file) txImportConfigFile(file);
     };
     $('txSendOnce').onclick = txSendOnce;
     $('txCycle').onclick = txStartCycle;

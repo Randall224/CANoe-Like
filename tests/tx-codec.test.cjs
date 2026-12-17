@@ -86,7 +86,7 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, step(time) {
     now = time;
@@ -763,4 +763,34 @@ test('transmit config auto-saves to localStorage and restores without cycle', ()
   assert.equal(storage.has('canoe-like.tx.v1'), false);
   // Corrupt saved data is ignored, not fatal.
   assert.equal(appHarness('{broken').api.state.tx.rows.length, 0);
+});
+
+test('transmit config export/import round-trips and rejects bad files', () => {
+  const { api, storage } = appHarness();
+  api.state.tx.rows = [
+    { enabled: true, idText: '0x1820F3B2x', dataText: '01 02', period: '200', muxSelection: null, boundKey: 0x80000000 + 0x1820F3B2, dataByKey: null },
+    { enabled: false, idText: '0x123', dataText: 'AA', period: '100', muxSelection: null, boundKey: null, dataByKey: null },
+  ];
+  api.state.tx.rows.forEach((r, i) => { r.rid = 100 + i; });
+  api.txExpanded.add(100);
+  const exported = JSON.stringify(api.txConfigObject());
+  assert.equal(JSON.parse(exported).v, 1);
+  // Import into a fresh app: rows and expanded state come back, cycle stays off.
+  const other = appHarness();
+  const rows = other.api.txParseConfigText(exported);
+  assert.equal(rows.length, 2);
+  other.api.txApplyConfigRows(rows);
+  other.api.txSaveNow();
+  assert.equal(other.api.state.tx.rows[0].idText, '0x1820F3B2x');
+  assert.equal(other.api.state.tx.rows[0].dataText, '01 02');
+  assert.equal(other.api.state.tx.rows[1].enabled, false);
+  assert.equal(other.api.txExpanded.has(other.api.state.tx.rows[0].rid), true);
+  assert.equal(other.api.state.tx.cycle, null);
+  assert.equal(JSON.parse(other.storage.get('canoe-like.tx.v1')).rows.length, 2);
+  // Bad files are rejected whole, leaving current rows untouched.
+  for (const bad of ['{broken', 'null', '{"v":2,"rows":[]}', '{"v":1}', '{"v":1,"rows":[42]}', '[]']) {
+    assert.equal(other.api.txParseConfigText(bad), null, bad);
+  }
+  assert.equal(other.api.state.tx.rows.length, 2);
+  assert.equal(storage.has('canoe-like.tx.v1'), false);
 });
