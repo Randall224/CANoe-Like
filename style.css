@@ -505,6 +505,7 @@ body.drawer-signals #selectedPanel {
 .sig-equals { flex: none; color: #666; }
 .rx-sig-val { color: #0a7a48; font-weight: 600; }
 .rx-empty, .tx-empty { padding: 12px; color: #999; font-size: calc(var(--vfs) + 1px); line-height: 1.6; }
+.tx-sig-empty { color: #999; }
 .tx-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px 6px; background: #fafafa; border-bottom: 1px solid var(--border); }
 .tx-hint { font-size: calc(var(--vfs) - 1px); color: #999; }
 .tx-tools .play-btn { font-size: calc(var(--vfs) - 1px); padding: 2px 6px; }

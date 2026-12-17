@@ -2453,6 +2453,12 @@
     return '<input type="number" step="any" class="tx-sig-input" data-sig="' + name +
       '"' + label + ' value="' + v + '" title="按信号名赋值' + (sig.unit ? '（' + escapeHtml(sig.unit) + '）' : '') + '">';
   }
+  // Reserved signals have no editing value in Transmit; hide them from the
+  // expanded editor only (receive parsing / signal selection unaffected).
+  // Their bits stay as-is in Data since nothing rewrites them.
+  function txIsReservedSignal(sig) {
+    return /reserved|预留|保留/i.test(String(sig && sig.name || ''));
+  }
   function renderTx() {
     var list = $('txList'), rows = state.tx.rows;
     $('txMeta').textContent = rows.length + ' messages';
@@ -2489,7 +2495,10 @@
                 '>' + escapeHtml(b.label + ' [Mux ' + b.value + ' · ' + b.dlc + ' B]') + '</option>';
             }).join('') + '</select></div>';
         }
-        html += '<div class="tx-sigs" data-rid="' + rid + '">' + muxHtml + sigs.map(function (sig) {
+        var visibleSigs = sigs.filter(function (sig) { return !txIsReservedSignal(sig); });
+        html += '<div class="tx-sigs" data-rid="' + rid + '">' + muxHtml +
+          (visibleSigs.length ? '' : '<div class="tx-sig-row tx-sig-empty">无可编辑信号（均为预留位）</div>') +
+          visibleSigs.map(function (sig) {
           var v = txSignalDisplayText(sig, data);
           return '<div class="tx-sig-row"><span class="tx-sig-name" title="' + escapeHtml(sig.name) +
             (sig.unit ? ' / ' + escapeHtml(sig.unit) : '') + '">' + escapeHtml(sig.name) +
