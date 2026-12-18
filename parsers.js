@@ -648,7 +648,7 @@
       if (!em) return;
       var map = {}, re = /(-?\d+|0x[0-9A-Fa-f]+)\s*=\s*"((?:[^"\\]|\\.)*)"/g, pm;
       while ((pm = re.exec(em[2])) !== null) {
-        var key = /^0x/i.test(pm[1]) ? parseInt(pm[1], 16) : parseInt(pm[1], 10);
+        var key = BigInt(pm[1]);
         map[String(key)] = pm[2].replace(/\\"/g, '"').trim();
       }
       enums.set(em[1], map);
@@ -954,6 +954,15 @@
       (isFinite(sig.offset) ? sig.offset : 0);
   }
 
+  // Keep masks exact through the editor and validation, including bit 63.
+  function bitfieldKeys(sig) {
+    if (!sig.enum || !Object.prototype.hasOwnProperty.call(sig.enum, '0')) return null;
+    var keys = Object.keys(sig.enum).filter(function (k) { return /^[1-9]\d*$/.test(k); }).map(BigInt);
+    if (keys.length < 2 || !keys.some(function (k) { return k >= 4n; })) return null;
+    if (keys.some(function (k) { return (k & (k - 1n)) !== 0n; })) return null;
+    return keys.sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+  }
+
   // Only mutate existing payload bytes after validating the complete edit.
   function encodeSignal(sig, value, data, asEnum) {
     if (!Array.isArray(data)) throw new TypeError('无效的报文数据');
@@ -980,11 +989,10 @@
         });
         // Bitfield enums (0 plus power-of-two keys): combinations exceed the
         // largest key, so widen to the OR of all keys (e.g. 1024|1 = 1025).
-        var nz = enumKeys.filter(function (k) { return k > 0; });
-        if (enumKeys.indexOf(0) !== -1 && nz.length >= 2 && Math.max.apply(null, nz) >= 4 &&
-            nz.every(function (k) { return Number.isInteger(k) && (k & (k - 1)) === 0; })) {
-          var combo = scaled(sig, nz.reduce(function (a, b) { return a | b; }, 0));
-          if (isFinite(combo) && combo > hi) hi = combo;
+        var nz = bitfieldKeys(sig);
+        if (nz) {
+          var combo = scaled(sig, Number(nz.reduce(function (a, b) { return a | b; }, 0n)));
+          if (isFinite(combo)) { hi = Math.max(hi, combo); lo = Math.min(lo, combo); }
         }
       }
       if (physical < lo || physical > hi) {
@@ -1095,6 +1103,7 @@
     parseDatabase: parseDatabase,
     decodeSignal: decodeSignal,
     decodeRawSignal: decodeRawSignal,
+    bitfieldKeys: bitfieldKeys,
     encodeSignal: encodeSignal,
     formatValue: formatValue,
     buildSeries: buildSeries

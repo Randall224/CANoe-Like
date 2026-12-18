@@ -2894,16 +2894,6 @@
   // table may be partial, so undefined numeric values are valid input.
   // Bitfield enums (fault codes): key 0 plus >=2 power-of-two keys. These
   // get a multi-select checkbox menu; ordinary enums stay single-select.
-  function txBitfieldKeys(sig) {
-    if (!sig.enum || !Object.prototype.hasOwnProperty.call(sig.enum, '0')) return null;
-    var keys = Object.keys(sig.enum).map(Number).filter(function (k) { return k > 0; });
-    // 0/1/2 alone is an ordinary enum, not a bitfield; require a key >= 4.
-    if (keys.length < 2 || Math.max.apply(null, keys) < 4) return null;
-    for (var i = 0; i < keys.length; i++) {
-      if (!Number.isInteger(keys[i]) || (keys[i] & (keys[i] - 1)) !== 0) return null;
-    }
-    return keys.sort(function (a, b) { return a - b; });
-  }
   function txResolveEnumInput(sig, value) {
     var text = String(value == null ? '' : value).trim();
     if (/^[+-]?\d+$/.test(text)) return text;
@@ -2911,17 +2901,17 @@
     if (m && sig.enum && Object.prototype.hasOwnProperty.call(sig.enum, m[2]) &&
         String(sig.enum[m[2]]).trim() === m[1].trim()) return m[2];
     // Bitfield combination summary, e.g. "IGBT故障+高压欠压 (5)" / "3 项 (7)".
-    if (m && txBitfieldKeys(sig)) return m[2];
+    if (m && Parsers.bitfieldKeys(sig)) return m[2];
     if (sig.enum) {
       var keys = Object.keys(sig.enum);
       for (var i = 0; i < keys.length; i++) {
         if (String(sig.enum[keys[i]]).trim() === text) return keys[i];
       }
       // Bitfield labels joined with '+', e.g. "IGBT故障+高压欠压".
-      var bits = txBitfieldKeys(sig);
+      var bits = Parsers.bitfieldKeys(sig);
       if (bits && text.indexOf('+') !== -1) {
         var parts = text.split('+').map(function (t) { return t.trim(); });
-        var sum = 0, ok = parts.length > 0;
+        var sum = 0n, ok = parts.length > 0;
         for (var j = 0; j < parts.length && ok; j++) {
           var found = null;
           for (var k = 0; k < bits.length; k++) {
@@ -2942,15 +2932,15 @@
   }
   function txSignalDisplayText(sig, data) {
     var raw = txSignalText(sig, data);
-    var bits = txBitfieldKeys(sig);
+    var bits = Parsers.bitfieldKeys(sig);
     if (bits && /^\d+$/.test(raw)) {
-      var n = Number(raw);
-      if (n === 0) return String(sig.enum[0]).trim() + ' (0)';
-      var sel = bits.filter(function (b) { return (n & b) !== 0; });
+      var n = BigInt(raw);
+      if (n === 0n) return String(sig.enum[0]).trim() + ' (0)';
+      var sel = bits.filter(function (b) { return (n & b) !== 0n; });
       // Reserved bits are hidden from the menu; show the plain number
       // rather than a summary naming them. Value itself is untouched.
       if (sel.some(function (b) { return txIsReservedLabel(sig.enum[b]); })) return raw;
-      var known = sel.reduce(function (a, b) { return a | b; }, 0);
+      var known = sel.reduce(function (a, b) { return a | b; }, 0n);
       if (sel.length && known === n) {
         if (sel.length === 1) return String(sig.enum[sel[0]]).trim() + ' (' + raw + ')';
         if (sel.length === 2) {
@@ -2987,9 +2977,9 @@
       if (!inp || !boxes.length) return;
       var sig = txFindTxSig(row, inp.dataset.sig);
       if (!sig) return;
-      var raw = Number(txSignalText(sig, data)) || 0;
+      var raw = BigInt(txSignalText(sig, data) || 0);
       Array.prototype.forEach.call(boxes, function (box) {
-        box.checked = (raw & Number(box.dataset.txEnumBit)) !== 0;
+        box.checked = (raw & BigInt(box.dataset.txEnumBit)) !== 0n;
       });
       if (inp !== document.activeElement) {
         inp.value = txSignalDisplayText(sig, data);
@@ -3155,19 +3145,19 @@
         for (var i = 0; i < text.length; i++) n += text.charCodeAt(i) > 255 ? 2 : 1;
         return Math.max(w, n);
       }, 0) + 2;
-      var bits = txBitfieldKeys(sig);
+      var bits = Parsers.bitfieldKeys(sig);
       var menuHtml;
       if (bits) {
         // Multi-select: checkbox per fault bit, menu stays open while
         // toggling; the 0 entry clears every bit.
-        var rawN = Number(rawText) || 0;
+        var rawN = BigInt(rawText || 0);
         menuHtml = '<button type="button" class="tx-enum-opt" data-tx-enum-clear>' +
           escapeHtml(String(sig.enum[0]).trim() + ' (0)') + '</button>' +
           bits.filter(function (b) { return !txIsReservedLabel(sig.enum[b]); }).map(function (b) {
             var text = String(sig.enum[b]).trim() + ' (' + b + ')';
             return '<label class="tx-enum-opt tx-enum-check">' +
               '<input type="checkbox" data-tx-enum-bit="' + b + '"' +
-              ((rawN & b) !== 0 ? ' checked' : '') + '>' +
+              ((rawN & b) !== 0n ? ' checked' : '') + '>' +
               '<span>' + escapeHtml(text) + '</span></label>';
           }).join('');
       } else {
@@ -4172,8 +4162,9 @@
         if (!bRow || !bInp) return;
         var bSig = txFindTxSig(bRow, bInp.dataset.sig);
         var bMsg = state.msgById.get(txParseId(bRow.idText));
-        var cur = bSig ? (Number(txSignalText(bSig, txPayloadForSignal(bRow, bMsg))) || 0) : 0;
-        var bit = Number(bitBox.dataset.txEnumBit);
+        if (!bSig) return;
+        var cur = BigInt(txSignalText(bSig, txPayloadForSignal(bRow, bMsg)) || 0);
+        var bit = BigInt(bitBox.dataset.txEnumBit);
         bInp.value = String(bitBox.checked ? (cur | bit) : (cur & ~bit));
         bInp.dispatchEvent(new Event('change', { bubbles: true }));
         txSyncEnumChecks(bPanel, bRow);   // menu stays open for more toggling

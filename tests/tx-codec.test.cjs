@@ -1049,3 +1049,27 @@ test('final counters fill the stopped tail once, even before rapid restart', () 
   report(1,6,true);
   assert.equal(a.txStat.count,7);
 });
+
+test('wide bitfields survive label edits, range checks and periodic updates', () => {
+  for (const n of [31n,32n,63n]) {
+    const hi = 1n<<n;
+    const def = P.parseDatabase('BO_ 291 Test: 8 ECU\n SG_ Flags : 0|64@1+ (1,0) [0|17] "" ECU\n' +
+      'VAL_ 291 Flags 0 "None" 1 "Low" '+hi+' "High" ;','flags.dbc');
+    const {api}=appHarness(), commands=mockCycle(api);
+    api.state.msgById.set(291,def.messages[0]);
+    const a=row('0x123','00 00 00 00 00 00 00 00');
+    api.state.tx.rows=[a];
+    api.txStartCycle();
+    api.txCommitSignal(a,'Flags','Low+High');
+    assert.equal(Buffer.from(commands[1].payload.row.frame.data).readBigUInt64LE(),hi+1n);
+    assert.equal(P.decodeRawSignal(def.signals[0],P.encodeSignal(def.signals[0],String(hi+1n),Array(8).fill(0),true)), hi+1n);
+  }
+});
+
+test('SYM labels distinguish adjacent integer enum keys above 2^53', () => {
+  const def=P.parseDatabase(['FormatVersion=6.0','{ENUMS}',
+    'enum States(9007199254740992="A",0x20000000000001="B")',
+    '{SENDRECEIVE}','[Test]','ID=123h','Len=8','Var=Code unsigned 0,64 /e:States'].join('\n'),'wide.sym');
+  assert.equal(def.signals[0].enum['9007199254740993'],'B');
+  assert.equal(def.signals[0].enum['9007199254740992'],'A');
+});
