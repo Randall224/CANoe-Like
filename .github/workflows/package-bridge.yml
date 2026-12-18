@@ -77,5 +77,5 @@ jobs:
           git config user.email "github-actions[bot]@users.noreply.github.com"
           git add bridge.zip
           if git diff --cached --quiet; then exit 0; fi
-          git commit -m "chore: repackage bridge.zip [skip ci]"
+          git commit -m "chore: repackage bridge.zip"
           git push origin HEAD:main
