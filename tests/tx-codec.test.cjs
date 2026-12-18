@@ -86,7 +86,7 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -1083,4 +1083,30 @@ test('relative ASC accumulates across channels and timestamped skipped events', 
   assert.equal(parsed.meta.unsupported,1);
   const abs=P.parseTrace('base dec timestamps absolute\n0.2 1 291 Rx d 1 10\n0.1 1 291 Rx d 1 20','a.asc');
   assert.deepEqual(Array.from(abs.frames,f=>f.data[0]),[20,10]);
+});
+
+test('same-ID live signal and cursor follow the selected source, keeping both raw rows', () => {
+  const {api} = appHarness(), s=api.state, l=s.live;
+  l.on = true;
+  l.channels = api.normalizeLiveChannels([{},{}]);
+  s.frames = l.frames;
+  s.selectedSigs.set('x',{sig:{...signal(8),messageId:291,messageDlc:1}});
+  api.liveOnFrames([0,1].map(ch=>({t:ch,id:291,data:[ch+1],dlc:1,ch,channel_key:l.channels[ch].key})));
+  for (const [filter,value] of [['all',1],['demo|demo2',2],['demo|demo1',1]]) {
+    l.rxFilter=filter;
+    api.buildFrameIndex();
+    api.rebuildSeries();
+    assert.equal(api.frameForMsg(291,2).data[0],value);
+    assert.deepEqual(Array.from(s.allSeries[0].points,p=>p.v),[value]);
+    assert.equal(s.frames.length,2);
+  }
+});
+
+test('unknown channels are visible as rejected, never stamped CAN1', () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true; l.channels=api.normalizeLiveChannels([{},{}]);
+  api.liveOnFrames([{t:0,id:1,channel_key:'stale',ch:0},{t:1,id:1,ch:7},{t:2,id:1,ch:1}]);
+  assert.equal(l.session.length,1);
+  assert.equal(l.session[0].channel,2);
+  assert.equal(l.rejected,2);
 });

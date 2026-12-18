@@ -18,7 +18,7 @@
     sigNameW: null,                                // 信号名列宽（拖拽后固定，null = 按内容自适应）
     uiFont: { rx: null, tx: null },                // Receive / Transmit 字号（null = 随窗口自适应）
     tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
-    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0, channels: [], channelStats: [], rxFilter: 'all',
+    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0, channels: [], channelStats: [], rxFilter: 'all', rejected: 0,
       // 总线观测（桥接 stats + 前端本地计数）
       totalRx: 0, loadPct: null, busErrors: 0, recvErrors: 0,
       queue: 0, queuePeak: 0, queueMax: 0,
@@ -350,10 +350,21 @@
   }
 
   /* ---------- plot: parse all DBC signals, draw selected ones ---------- */
+  // Receive can show every bus, but a signal trace has one source.
+  function analysisChannel() {
+    if (state.live.on) {
+      var ch = liveChannelByKey(state.live.rxFilter) || state.live.channels[0];
+      return ch ? ch.index + 1 : null;
+    }
+    return state.traceAll ? state.traceChannel : null;
+  }
   function rebuildSeries() {
     var signals = state.db ? state.db.signals : [];
     if (state.live.on) signals = Array.from(state.selectedSigs.values(), function (item) { return item.sig; });
-    state.allSeries = Parsers.buildSeries(state.frames, signals);
+    var channel = analysisChannel();
+    var frames = channel == null || !signals.length ? state.frames :
+      state.frames.filter(function (f) { return f.channel === channel; });
+    state.allSeries = Parsers.buildSeries(frames, signals);
   }
   function updatePlot(keepView) {
     state.activeSeries = state.allSeries.filter(function (sr) {
@@ -619,7 +630,9 @@
   function buildFrameIndex() {
     state.framesById = new Map();
     state.frameOrdinal = state.live.on ? null : new WeakMap();
+    var channel = analysisChannel();
     state.frames.forEach(function (f, i) {
+      if (channel != null && f.channel !== channel) return;
       if (state.frameOrdinal) state.frameOrdinal.set(f, i);
       var key = Parsers.frameKey(f), arr = state.framesById.get(key);
       if (!arr) { arr = []; state.framesById.set(key, arr); }
@@ -1369,6 +1382,7 @@
         if (ch.state === 'error') seg += ' · 已断开';
         return seg;
       });
+      if (L.rejected) segments.push('未知通道拒收 ' + L.rejected);
       if (L.queueMax) segments.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
       if (L.trimmedSession) segments.push('会话截断 ' + L.trimmedSession);
       if (age0 > 1) segments.push('距上帧 ' + age0.toFixed(1) + 's');
@@ -1382,7 +1396,7 @@
           '，队列峰 ' + (c.queue_peak || 0);
       }).join('\n') + '\n总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
         '\n缓冲：窗口 ' + L.frames.length + ' 帧 / 会话 ' + L.session.length + ' 帧';
-      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.busErrors || age0 > 3 ||
+      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || age0 > 3 ||
         (L.loadPct != null && L.loadPct >= 70) ||
         L.channels.some(function (ch) { return ch.state === 'error'; })));
       return;
@@ -1394,6 +1408,7 @@
     if (L.txDropped) parts.push('Tx 记录丢 ' + L.txDropped);
     if (L.busErrors) parts.push('错误帧 ' + L.busErrors);
     if (L.recvErrors) parts.push('recv异常 ' + L.recvErrors);
+    if (L.rejected) parts.push('未知通道拒收 ' + L.rejected);
     if (L.queueMax) parts.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
     if (L.trimmedSession) parts.push('会话截断 ' + L.trimmedSession);
     var age = L.lastFrameWall ? (performance.now() - L.lastFrameWall) / 1000 : 0;
@@ -1406,7 +1421,7 @@
       '\n缓冲：窗口 ' + L.frames.length + ' 帧（滚动截断 ' + L.trimmedWindow +
       '，正常）/ 会话 ' + L.session.length + ' 帧（上限截断 ' + L.trimmedSession + '）' +
       (oldBridge ? '\n桥接版本旧，无负载/错误帧统计，请重新下载 bridge.zip 并重启桥接' : '');
-    el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.busErrors || age > 3 ||
+    el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || age > 3 ||
       (L.loadPct != null && L.loadPct >= 70)));
   }
 
@@ -1420,6 +1435,7 @@
     });
     state.live.channelStats = [];
     state.live.txDropped = 0;
+    state.live.rejected = 0;
     state.tx.rows.forEach(function (r) {
       var st = txStat(r);
       st.generation = null;
@@ -1482,7 +1498,14 @@
     if (!frames.length) return false;
     var d = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
     var name = '实时会话 ' + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
-    var entry = { name: name, frames: frames, meta: { format: 'live' }, detail: frames.length + ' frames · LIVE' };
+    // Reader threads timestamp before enqueueing. Restore chronological
+    // order for playback; stable sort preserves equal-time arrival order.
+    frames.sort(function (a, b) { return a.time - b.time; });
+    var selected = liveChannelByKey(state.live.rxFilter);
+    var trimmed = state.live.trimmedSession;
+    var entry = { name: name, frames: frames,
+      meta: { format: 'live', selected: selected ? selected.index + 1 : null, trimmed: trimmed },
+      detail: frames.length + ' frames · LIVE' + (trimmed ? ' · 会话截断 ' + trimmed : '') };
     state.traces.push(entry);
     state.traceIndex = state.traces.length - 1;
     state.live.session = [];
@@ -1535,8 +1558,13 @@
       // New bridges emit each confirmed send as src:'tx'; a driver
       // own-echo of the same frame (dir Tx without src) would double it.
       if (f.dir === 'Tx' && !f.src && state.live.link && state.live.link.supportsTxStats) continue;
-      var chan = liveChannelByKey(f.channel_key) ||
-        state.live.channels[f.ch || 0] || state.live.channels[0] ||
+      var chan = f.channel_key != null ? liveChannelByKey(f.channel_key) :
+        state.live.channels[f.ch == null ? 0 : f.ch];
+      if (!chan && state.live.channels.length) {
+        state.live.rejected++;
+        continue;
+      }
+      chan = chan ||
         { key: channelKeyFor(state.live.interface, state.live.channel), index: 0,
           interface: state.live.interface, channel: state.live.channel,
           bitrate: state.live.bitrate, label: shortChannelLabel(state.live.channel) };
@@ -1659,7 +1687,7 @@
       if (sel && sel.replaceChildren && document.createElement) {
         sel.replaceChildren();
         var allOpt = document.createElement('option');
-        allOpt.value = 'all'; allOpt.textContent = '全部';
+        allOpt.value = 'all'; allOpt.textContent = '全部（信号 ' + liveChans[0].label + '）';
         allOpt.selected = state.live.rxFilter === 'all';
         sel.appendChild(allOpt);
         liveChans.forEach(function (c) {
@@ -1685,27 +1713,38 @@
       return false;
     });
     if (!label) label = shortChannelLabel(state.traceChannel, channels.indexOf(state.traceChannel));
-    info.textContent = '通道：' + label +
+    info.textContent = (state.traceAll ? '全部 · 信号：' : '通道：') + label +
       (channels.length > 1 ? '（共 ' + channels.length + ' 个通道）' : '');
     if (wrap && wrap.classList) wrap.classList.toggle('hidden', channels.length <= 1);
     if (sel && sel.replaceChildren && document.createElement) {
       sel.replaceChildren();
+      addAllChannelsOption(sel, channels);
       channels.forEach(function (ch, i) {
         var opt = document.createElement('option');
         opt.value = String(i);
         opt.textContent = shortChannelLabel(ch, i);
-        opt.selected = ch === state.traceChannel;
+        opt.selected = !state.traceAll && ch === state.traceChannel;
         sel.appendChild(opt);
       });
     }
+  }
+  function addAllChannelsOption(sel, channels) {
+    if (!state.frozenMeta || channels.length < 2) return;
+    var opt = document.createElement('option');
+    opt.value = '-1';
+    opt.textContent = '全部（信号 ' + shortChannelLabel(channels[0], 0) + '）';
+    opt.selected = state.traceAll;
+    sel.appendChild(opt);
   }
   function switchTraceChannelByIndex(index) {
     if (state.live.on) return;
     var selector = $('traceChannel');
     var channels = [];
     try { channels = JSON.parse(selector.dataset.channels || '[]'); } catch (e) { /* keep empty */ }
-    if (!channels.length || channels[index] == null) return;
-    state.traceChannel = channels[index];
+    var all = index === -1 && !!state.frozenMeta;
+    if (!channels.length || (!all && channels[index] == null)) return;
+    state.traceAll = all;
+    state.traceChannel = channels[all ? 0 : index];
     stopPlayback(false);
     view.clearCursors();
     setFrames(state.traceFrames, {}, true);
@@ -1715,13 +1754,18 @@
     state.traceFrames = frames;
     var channels = Array.from(new Set(frames.map(function (f) { return f.channel == null ? 1 : f.channel; })));
     channels.sort(function (a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true }); });
-    if (!preserve || !channels.includes(state.traceChannel)) state.traceChannel = channels[0] ?? null;
+    if (!preserve) {
+      state.traceAll = !!state.frozenMeta && channels.length > 1 && state.frozenMeta.selected == null;
+      state.traceChannel = state.frozenMeta ? state.frozenMeta.selected : null;
+    }
+    if (!channels.includes(state.traceChannel)) state.traceChannel = channels[0] ?? null;
     var selector = $('traceChannel');
     selector.replaceChildren();
+    addAllChannelsOption(selector, channels);
     channels.forEach(function (ch, i) {
       var opt = document.createElement('option');
       opt.value = String(i); opt.textContent = shortChannelLabel(ch, i);
-      opt.selected = ch === state.traceChannel;
+      opt.selected = !state.traceAll && ch === state.traceChannel;
       selector.appendChild(opt);
     });
     selector.dataset.channels = JSON.stringify(channels);
@@ -1731,8 +1775,9 @@
   }
 
   function setFrames(frames, meta, preserveChannel) {
+    if (!preserveChannel) state.frozenMeta = meta && meta.format === 'live' ? meta : null;
     var channels = setTraceChannels(frames, preserveChannel);
-    if (channels.length > 1 && !(meta && meta.format === 'live')) frames = frames.filter(function (f) { return (f.channel == null ? 1 : f.channel) === state.traceChannel; });
+    if (channels.length > 1 && !state.traceAll) frames = frames.filter(function (f) { return (f.channel == null ? 1 : f.channel) === state.traceChannel; });
     state.frames = frames; buildFrameIndex();
     state.firstTime = frames.length ? frames[0].time : 0;
     state.lastTime = frames.length ? frames[frames.length - 1].time : 0;
@@ -1743,7 +1788,10 @@
     $('beginInfo').textContent = 'Begin: ' + state.firstTime.toFixed(6);
     $('endInfo').textContent = 'End: ' + state.lastTime.toFixed(6);
     $('divInfo').textContent = 'Div: ' + ((state.lastTime - state.firstTime) / 10).toFixed(3) + ' s';
-    $('statusFrames').textContent = 'Frames: ' + frames.length;
+    $('statusFrames').textContent = 'Frames: ' + frames.length +
+      (state.frozenMeta && state.frozenMeta.trimmed ? ' · 会话截断 ' + state.frozenMeta.trimmed : '');
+    $('statusFrames').title = '';
+    $('statusFrames').classList.toggle('status-warn', !!(state.frozenMeta && state.frozenMeta.trimmed));
     $('statusMessages').textContent = 'DBC msgs: ' + (state.db ? state.db.messages.length : 0);
     $('statusRange').textContent = 'Range: ' + state.firstTime.toFixed(2) + ' – ' + state.lastTime.toFixed(2) + ' s';
   }
@@ -3968,6 +4016,7 @@
     $('rxChannelFilter').onchange = function () {
       if (state.live.on) {
         state.live.rxFilter = this.value;
+        liveTick();
         renderReceive(true);
       } else {
         switchTraceChannelByIndex(Number(this.value));
