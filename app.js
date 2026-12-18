@@ -1722,7 +1722,7 @@
       channels.forEach(function (ch, i) {
         var opt = document.createElement('option');
         opt.value = String(i);
-        opt.textContent = shortChannelLabel(ch, i);
+        opt.textContent = state.traceLabels.get(ch);
         opt.selected = !state.traceAll && ch === state.traceChannel;
         sel.appendChild(opt);
       });
@@ -1732,7 +1732,7 @@
     if (!state.frozenMeta || channels.length < 2) return;
     var opt = document.createElement('option');
     opt.value = '-1';
-    opt.textContent = '全部（信号 ' + shortChannelLabel(channels[0], 0) + '）';
+    opt.textContent = '全部（信号 ' + state.traceLabels.get(channels[0]) + '）';
     opt.selected = state.traceAll;
     sel.appendChild(opt);
   }
@@ -1752,7 +1752,12 @@
   }
   function setTraceChannels(frames, preserve) {
     state.traceFrames = frames;
-    var channels = Array.from(new Set(frames.map(function (f) { return f.channel == null ? 1 : f.channel; })));
+    var labels = state.traceLabels = new Map();
+    frames.forEach(function (f) {
+      var ch = f.channel == null ? 1 : f.channel;
+      if (!labels.has(ch)) labels.set(ch, f.channelLabel ? rxChannelLabel(f) : shortChannelLabel(ch));
+    });
+    var channels = Array.from(labels.keys());
     channels.sort(function (a, b) { return String(a).localeCompare(String(b), undefined, { numeric: true }); });
     if (!preserve) {
       state.traceAll = !!state.frozenMeta && channels.length > 1 && state.frozenMeta.selected == null;
@@ -1764,7 +1769,7 @@
     addAllChannelsOption(selector, channels);
     channels.forEach(function (ch, i) {
       var opt = document.createElement('option');
-      opt.value = String(i); opt.textContent = shortChannelLabel(ch, i);
+      opt.value = String(i); opt.textContent = state.traceLabels.get(ch);
       opt.selected = !state.traceAll && ch === state.traceChannel;
       selector.appendChild(opt);
     });

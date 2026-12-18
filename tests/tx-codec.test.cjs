@@ -70,10 +70,11 @@ function appHarness(savedTx) {
       setItem: (k, v) => storage.set(k, String(v)),
       removeItem: k => storage.delete(k),
     },
-    document: { addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
+    document: { createElement: () => ({}), addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
       if (id === "rxList") return null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
-        const el = { classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
+        const el = { dataset:{}, options:[], appendChild(opt){ this.options.push(opt); },
+          replaceChildren(){ this.options=[]; }, classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
         if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text) });
         elements.set(id, el);
       }
@@ -86,7 +87,7 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -1109,4 +1110,13 @@ test('unknown channels are visible as rejected, never stamped CAN1', () => {
   assert.equal(l.session.length,1);
   assert.equal(l.session[0].channel,2);
   assert.equal(l.rejected,2);
+});
+
+test('frozen dropdown labels follow actual bus names even in reversed connection order', () => {
+  const {api,elements}=appHarness();
+  api.state.frozenMeta={format:'live'};
+  api.setTraceChannels([{channel:1,channelLabel:'CAN2'},{channel:2,channelLabel:'CAN1'}]);
+  for (const selector of ['traceChannel','rxChannelFilter']) {
+    assert.deepEqual(elements.get(selector).options.map(o=>o.textContent),['全部（信号 CAN2）','CAN2','CAN1']);
+  }
 });
