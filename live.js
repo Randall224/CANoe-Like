@@ -8,6 +8,7 @@
     this.cfg = null;
     this.state = 'idle';
     this.supportsCycle = false;
+    this.supportsTxStats = false;
     this.cycleRequestId = 0;
     this.helloTimer = null;
   }
@@ -52,6 +53,7 @@
           return;
         }
         self.supportsCycle = msg.capabilities.includes('tx_cycle_v1');
+        self.supportsTxStats = msg.capabilities.includes('tx_stats_v1');
         if (self.h.onHello) self.h.onHello(msg);
         if (self.cfg) self.start(self.cfg);
       }
@@ -64,6 +66,7 @@
       self.helloTimer = null;
       self.ws = null;
       self.supportsCycle = false;
+      self.supportsTxStats = false;
       self.state = 'closed';
       if (self.h.onClose) self.h.onClose();
     };
@@ -89,11 +92,16 @@
   LiveLink.prototype.sendFrame = function (frame) {
     if (!this.ws || this.ws.readyState !== 1) return false;
     try {
-      this.ws.send(JSON.stringify({
+      var msg = {
         cmd: 'tx', id: frame.id, ext: !!frame.ext,
         data: frame.data || [], channel: frame.channel || 0,
         fd: frame.fd === true, brs: frame.brs === true
-      }));
+      };
+      // Row key rides along so the ack can be credited to the exact
+      // Transmit row even when two rows share one CAN ID. Old bridges
+      // ignore the extra field and ack without it (page falls back FIFO).
+      if (frame.key != null) msg.key = frame.key;
+      this.ws.send(JSON.stringify(msg));
       return true;
     } catch (err) {
       return false;
@@ -121,6 +129,7 @@
       this.ws = null;
     }
     this.supportsCycle = false;
+    this.supportsTxStats = false;
     this.state = 'closed';
   };
 

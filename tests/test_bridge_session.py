@@ -88,7 +88,9 @@ class ManagedDemoTests(unittest.TestCase):
         bridge = self.start()
         self.addCleanup(lambda: self.request("/api/bridge/stop", {"ticket": bridge["ticket"]}))
         with connect(bridge["url"], origin=self.origin) as ws:
-            self.assertIn("session_owner_v1", self.read_type(ws, "hello")["capabilities"])
+            hello = self.read_type(ws, "hello")
+            self.assertIn("session_owner_v1", hello["capabilities"])
+            self.assertIn("tx_stats_v1", hello["capabilities"])
             ws.send(json.dumps({"cmd": "start", "interface": "demo", "ticket": bridge["ticket"]}))
             self.assertEqual(self.read_type(ws, "status")["state"], "open")
             self.assertNotIn("ticket", self.request("/api/bridge/status")[1]["bridge"])
@@ -98,10 +100,19 @@ class ManagedDemoTests(unittest.TestCase):
                 {"key": 1, "period_ms": 50, "frame": {"id": 0x234, "ext": False, "data": [0xAB]}}
             ]}))
             self.assertTrue(self.read_type(ws, "tx_cycle")["ok"])
+            ws.send(json.dumps({"cmd": "tx", "id": 0x234, "ext": False,
+                                "data": [0xCD], "key": 7}))
+            ack = self.read_type(ws, "tx")
+            self.assertTrue(ack["ok"])
+            self.assertEqual(ack["key"], 7)
+            stats = self.read_type(ws, "stats")
+            self.assertEqual(stats["tx_cycle"][0]["key"], 1)
+            self.assertGreaterEqual(stats["tx_cycle"][0]["sent"], 1)
             end = time.monotonic() + 4
             while time.monotonic() < end:
                 batch = self.read_type(ws, "frames")["items"]
-                if any(f["id"] == 0x234 and f["data"] == [0xAB] and f["dir"] == "Tx" for f in batch):
+                if any(f["id"] == 0x234 and f["data"] == [0xAB] and f["dir"] == "Tx"
+                       and f.get("src") == "tx" for f in batch):
                     break
             else:
                 self.fail("Owner's periodic send stopped")

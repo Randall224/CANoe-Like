@@ -4,6 +4,7 @@ from dataclasses import dataclass
 import time
 
 CAPABILITY = "tx_cycle_v1"
+STATS_CAPABILITY = "tx_stats_v1"
 MAX_ROWS = 256
 COMMANDS = {"tx_cycle_replace", "tx_cycle_upsert", "tx_cycle_remove", "tx_cycle_stop"}
 
@@ -33,13 +34,19 @@ class Entry:
     frame: dict
     period_ns: int
     due_ns: int
+    # Observability only: frames the driver/demo actually accepted for this
+    # entry, and when the last one went out (epoch seconds). A cancelled
+    # in-flight frame (edit/remove raced the send) is never counted.
+    sent: int = 0
+    last_sent_at: float = None
 
 
 class PeriodicTx:
-    def __init__(self, transmit, on_error, clock=time.monotonic_ns):
+    def __init__(self, transmit, on_error, clock=time.monotonic_ns, wall_clock=time.time):
         self._transmit = transmit
         self._on_error = on_error
         self._clock = clock
+        self._wall_clock = wall_clock
         self._changed = asyncio.Event()
         self._rows = {}
 
@@ -58,7 +65,20 @@ class PeriodicTx:
             raise ValueError("周期必须为 50 ms 至 2147483647 ms 的整数")
         period = ms * 1_000_000
         due = previous.due_ns if previous and previous.period_ns == period else now + period
-        return key, Entry(checked_frame(row.get("frame")), period, due)
+        entry = Entry(checked_frame(row.get("frame")), period, due)
+        if previous is not None:
+            # An upsert (e.g. signal edit while cycling) keeps the row's
+            # sent count; a fresh replace starts from zero and the page
+            # treats the drop as a new bridge-side counter.
+            entry.sent = previous.sent
+            entry.last_sent_at = previous.last_sent_at
+        return key, entry
+
+    def stats(self):
+        return [{"key": key, "sent": entry.sent,
+                 "last_sent_at": entry.last_sent_at,
+                 "period_ms": entry.period_ns // 1_000_000}
+                for key, entry in sorted(self._rows.items())]
 
     def clear(self):
         self._rows.clear()
@@ -116,12 +136,18 @@ class PeriodicTx:
             # Advance before waiting on the driver so an in-flight edit inherits the next deadline.
             entry.due_ns = next_due(deadline, self._clock(), entry.period_ns)
             try:
-                await self._transmit(entry.frame, current=is_current)
+                result = await self._transmit(entry.frame, current=is_current)
             except Exception as exc:
                 # An adapter error stops all schedules for this connection; never auto-retry TX.
                 self.clear()
                 await self._on_error(str(exc))
                 continue
+            if result != "cancelled":
+                # Count on the live entry: an upsert during the send swapped
+                # in a successor that inherited the count, so credit that one.
+                live = self._rows.get(key, entry)
+                live.sent += 1
+                live.last_sent_at = self._wall_clock()
             active = self._rows.get(key)
             if active is not None and active.period_ns == entry.period_ns and active.due_ns == entry.due_ns:
                 active.due_ns = next_due(deadline, self._clock(), entry.period_ns)

@@ -33,9 +33,9 @@
     服务端 → 客户端
         {"type":"hello","version":"1.1","python_can":true}
         {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
-        {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}
-        {"type":"stats","fps":123.4,"total":4567}
-        {"type":"tx","ok":true,"id":256}
+        {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}  # dir Tx + src:"tx" = 本机已确认发送
+        {"type":"stats","fps":123.4,"total":4567,"tx_cycle":[{"key":1,"sent":10,"last_sent_at":1700000000.0,"period_ms":100}]}  # total 只计接收
+        {"type":"tx","ok":true,"id":256,"key":1,"target":"bus"}
 """
 
 import argparse
@@ -82,9 +82,9 @@ except Exception:
         return "unknown", ""
 
 try:
-    from .periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
+    from .periodic_tx import CAPABILITY, COMMANDS, STATS_CAPABILITY, PeriodicTx, checked_frame
 except ImportError:
-    from periodic_tx import CAPABILITY, COMMANDS, PeriodicTx, checked_frame
+    from periodic_tx import CAPABILITY, COMMANDS, STATS_CAPABILITY, PeriodicTx, checked_frame
 
 from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
 
@@ -142,13 +142,20 @@ class Session:
                 continue
             if getattr(msg, "is_error_frame", False):
                 continue
+            # Own-echo frames (is_rx False) are not counted as receive
+            # traffic; the confirmed-send emit in tx() is their record.
             self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
                        list(msg.data), msg.channel, bool(msg.is_rx),
-                       bool(msg.is_fd), bool(msg.bitrate_switch))
+                       bool(msg.is_fd), bool(msg.bitrate_switch),
+                       count=bool(msg.is_rx))
 
-    def _emit(self, can_id, ext, dlc, data, ch, is_rx, fd=False, brs=False):
-        self.total += 1
-        self._push({
+    def _emit(self, can_id, ext, dlc, data, ch, is_rx, fd=False, brs=False,
+              count=True, src=None):
+        # total/fps are receive statistics: confirmed TX frames shown in
+        # the trace do not inflate them.
+        if count:
+            self.total += 1
+        item = {
             "type": "frame",
             "t": round(time.monotonic() - self.t0, 6),
             "id": int(can_id),
@@ -159,7 +166,10 @@ class Session:
             "data": [int(b) for b in data],
             "ch": ch if isinstance(ch, int) else 0,
             "dir": "Rx" if is_rx else "Tx",
-        })
+        }
+        if src:
+            item["src"] = src
+        self._push(item)
 
     # ---------- 演示信号（无硬件时用） ----------
     def _demo_loop(self, rate):
@@ -256,7 +266,8 @@ class Session:
         if self.cfg.get("interface") == "demo":
             if current is not None and not current():
                 return "cancelled"
-            self._emit(can_id, ext, len(data), data, 0, False)
+            self._emit(can_id, ext, len(data), data, 0, False,
+                       count=False, src="tx")
             return "demo"
         if can is None:
             raise RuntimeError("未安装 python-can，无法发送真实报文")
@@ -272,14 +283,24 @@ class Session:
                 self.bus.send(message, timeout=0.05)
                 return "bus"
 
-        return await self.loop.run_in_executor(None, do_send)
+        result = await self.loop.run_in_executor(None, do_send)
+        if result == "bus":
+            # Show every confirmed send (single + each periodic frame) in
+            # the trace as a Tx frame with its real timestamp/channel.
+            # Failed sends raise before this and never appear.
+            self._emit(can_id, ext, len(data), data, 0, False,
+                       count=False, src="tx")
+        return result
 
     # ---------- 推送循环 ----------
     async def pump(self):
         last_stat = time.monotonic()
         stat_total = 0
         while True:
-            batch = [await self.queue.get()]
+            try:
+                batch = [await asyncio.wait_for(self.queue.get(), timeout=0.5)]
+            except asyncio.TimeoutError:
+                batch = []
             deadline = time.monotonic() + SEND_INTERVAL
             while len(batch) < SEND_BATCH and time.monotonic() < deadline:
                 try:
@@ -301,12 +322,15 @@ class Session:
                 await self.ws.send(json.dumps({"type": "frames", "items": frames}))
 
             now = time.monotonic()
-            if now - last_stat >= 1.0:
+            if now - last_stat >= 0.5:
                 fps = (self.total - stat_total) / (now - last_stat)
                 stat_total = self.total
                 last_stat = now
+                # tx_cycle carries the bridge-side per-row sent counts, so the
+                # page can show real periodic progress instead of guessing.
                 await self.ws.send(json.dumps({"type": "stats", "fps": round(fps, 1),
-                                               "total": self.total, "dropped": self.dropped}))
+                                               "total": self.total, "dropped": self.dropped,
+                                               "tx_cycle": self.cycle.stats()}))
 
 
 _STOP_EVENT = None
@@ -324,7 +348,7 @@ async def handler(ws, *args):
     try:
         await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
                                   "python_can": can is not None,
-                                  "capabilities": [CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
+                                  "capabilities": [CAPABILITY, STATS_CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
                                   "tx_frame_formats": ["classic"]}))
         async for raw in ws:
             try:
@@ -389,9 +413,11 @@ async def handler(ws, *args):
                 try:
                     target = await sess.tx(msg)
                     await ws.send(json.dumps({"type": "tx", "ok": True,
-                                              "id": msg.get("id"), "target": target}))
+                                              "id": msg.get("id"), "ext": bool(msg.get("ext")),
+                                              "key": msg.get("key"), "target": target}))
                 except Exception as exc:
                     await ws.send(json.dumps({"type": "tx", "ok": False,
+                                              "id": msg.get("id"), "key": msg.get("key"),
                                               "message": str(exc)}))
     except Exception:
         pass

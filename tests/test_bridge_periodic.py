@@ -93,6 +93,36 @@ class PeriodicLoopTests(unittest.IsolatedAsyncioTestCase):
         with self.assertRaises(asyncio.TimeoutError):
             await asyncio.wait_for(self.sent.get(),0.17)
 
+    async def test_stats_count_accepted_frames_and_survive_upsert(self):
+        self.cycle.command("tx_cycle_replace", {"rows":[row(1)]})
+        await self.receive_id(0x123)
+        await self.receive_id(0x123)
+        stats = self.cycle.stats()
+        self.assertEqual(len(stats), 1)
+        self.assertGreaterEqual(stats[0]["sent"], 2)
+        self.assertIsNotNone(stats[0]["last_sent_at"])
+        self.assertEqual(stats[0]["period_ms"], 50)
+        sent_before = stats[0]["sent"]
+        self.cycle.command("tx_cycle_upsert", {"row":row(1,data=[9])})
+        self.assertEqual(self.cycle.stats()[0]["sent"], sent_before)
+
+    async def test_cancelled_frames_are_not_counted(self):
+        async def cancelled(frame, current):
+            return "cancelled"
+        async def on_error(detail):
+            pass
+        cycle = PeriodicTx(cancelled, on_error)
+        worker = asyncio.create_task(cycle.run())
+        try:
+            cycle.command("tx_cycle_replace", {"rows":[row(1)]})
+            await asyncio.sleep(0.16)
+            self.assertEqual(cycle.stats()[0]["sent"], 0)
+            self.assertIsNone(cycle.stats()[0]["last_sent_at"])
+        finally:
+            worker.cancel()
+            with contextlib.suppress(asyncio.CancelledError):
+                await worker
+
     async def test_driver_failure_clears_other_pending_rows_without_retry(self):
         self.fail_next = True
         self.cycle.command("tx_cycle_replace", {"rows":[row(1),row(2,0x234)]})

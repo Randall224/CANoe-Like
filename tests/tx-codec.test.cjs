@@ -86,7 +86,7 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, rxChannelLabel, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, step(time) {
     now = time;
@@ -122,6 +122,54 @@ test('single sends validate the full batch and report only submitted frames', ()
   api.state.live.link.sendFrame = () => false;
   api.txSendOnce();
   assert.match(notices.at(-1), /已提交 0 \/ 1 帧/);
+});
+
+test('single-send acks credit the exact row, failures land on the row, bus is named', () => {
+  const { api, notices } = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.interface = 'pcan';
+  api.state.live.channel = 'PCAN_USBBUS1';
+  api.state.live.bitrate = 250000;
+  api.state.live.link = { sendFrame: f => (sent.push(f), true) };
+  assert.equal(api.txBusLabel(), 'pcan / PCAN_USBBUS1 @ 250 kbit/s');
+  const a = row('0x123', 'AA'), b = row('0x123', 'BB');   // same ID, two rows
+  api.state.tx.rows = [a, b];
+  api.txSendOnce();
+  assert.equal(sent.length, 2);
+  assert.match(api.txStatusInfo(a).text, /等待确认/);
+  api.txHandleTxAck({ ok: true, id: 0x123, key: b.rid, target: 'bus' });
+  assert.equal(b.txStat.count, 1);
+  assert.equal(a.txStat.count, 0);
+  api.txHandleTxAck({ ok: true, id: 0x123, key: a.rid, target: 'bus' });
+  assert.match(api.txStatusInfo(a).text, /已发 1 帧/);
+  assert.match(api.txStatusInfo(a).title, /PCAN_USBBUS1/);
+  assert.match(notices.at(-1), /已确认发送到 pcan \/ PCAN_USBBUS1/);
+  api.txSendOnce();
+  api.txHandleTxAck({ ok: false, id: 0x123, key: a.rid, message: '总线未打开' });
+  assert.match(api.txStatusInfo(a).text, /失败：总线未打开/);
+  assert.equal(api.rxChannelLabel({ channel: 2 }), 'CAN2');
+  assert.equal(api.rxChannelLabel({ channel: 1, channelLabel: 'PCAN_USBBUS1' }), 'PCAN_USBBUS1');
+});
+
+test('cycle status shows bridge counts cumulatively and clears on stop', () => {
+  const { api } = appHarness();
+  mockCycle(api);
+  api.state.live.interface = 'pcan';
+  api.state.live.channel = 'PCAN_USBBUS1';
+  api.state.live.bitrate = 500000;
+  const a = row('0x123', 'AA', '100');
+  api.state.tx.rows = [a];
+  api.txStartCycle();
+  assert.match(api.txStatusInfo(a).text, /● 周期 100ms · 等待桥接计数/);
+  api.txHandleCycleStats([{ key: a.rid, sent: 3, last_sent_at: 1700000000, period_ms: 100 }]);
+  assert.match(api.txStatusInfo(a).text, /● 周期 100ms · 已发 3 帧/);
+  api.txHandleCycleStats([{ key: a.rid, sent: 5, last_sent_at: 1700000001, period_ms: 100 }]);
+  assert.equal(a.txStat.count, 5);
+  // Bridge counter restarted (replace/reconnect): credit the new count only.
+  api.txHandleCycleStats([{ key: a.rid, sent: 2, last_sent_at: 1700000002, period_ms: 100 }]);
+  assert.equal(a.txStat.count, 7);
+  api.txCancelCycle();
+  assert.match(api.txStatusInfo(a).text, /已停 · 已发 7 帧/);
 });
 
 function mockCycle(api) {

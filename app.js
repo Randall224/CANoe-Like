@@ -18,7 +18,7 @@
     sigNameW: null,                                // 信号名列宽（拖拽后固定，null = 按内容自适应）
     uiFont: { rx: null, tx: null },                // Receive / Transmit 字号（null = 随窗口自适应）
     tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
-    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '' },
+    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0 },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
     tx: { rows: [], cycle: null }
@@ -915,26 +915,31 @@
           }
         },
         onFrames: liveOnFrames,
-        onTx: function (ack) {
-          if (ack.ok) return;
-          if (state.tx.cycle) { txCancelCycle(); renderTx(); }
-          toast('桥接端发送失败：' + (ack.message || '未知错误'), true);
-        },
+        onTx: function (ack) { txHandleTxAck(ack); },
         onCycleAck: function (ack) {
-          if (!ack.ok) { txCycleConnectionLost('桥接拒绝周期配置：' + (ack.message || '未知错误')); return; }
-          if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) toast('桥接已启动周期发送');
+          if (!ack.ok) {
+            txMarkCycleRowsError('桥接拒绝周期配置：' + (ack.message || '未知错误'));
+            txCycleConnectionLost('桥接拒绝周期配置：' + (ack.message || '未知错误'));
+            return;
+          }
+          if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) {
+            state.tx.cycle.forEach(function (entry, row) { txStat(row).error = ''; txRefreshRowStatus(row); });
+            toast('桥接已启动周期发送 → ' + txBusLabel());
+          }
           if (ack.cmd === 'tx_cycle_stop' && !state.tx.cycle) toast('桥接已确认停止周期发送');
         },
         onCycleError: function (event) {
+          txMarkCycleRowsError(event.message || '发送失败');
           txCancelCycle(false);
           renderTx();
           toast('桥接已停止周期发送：' + (event.message || '发送失败'), true);
         },
         onStats: function (s) {
+          txHandleCycleStats(s.tx_cycle);
           state.live.rate = s.fps || 0;
           state.live.dropped = s.dropped || 0;
           if (state.live.on) {
-            $('statusFrames').textContent = 'Frames: ' + s.total + ' · ' + s.fps + '/s' +
+            $('statusFrames').textContent = 'Rx frames: ' + s.total + ' · ' + s.fps + '/s' +
               (s.dropped ? ' · 丢 ' + s.dropped : '');
           }
         },
@@ -1040,6 +1045,7 @@
     state.stepIndex = null;
     state.live.interface = info.interface || '';
     state.live.channel = info.channel || '';
+    state.live.bitrate = info.bitrate || 0;
     state.live.frames = [];
     state.live.session = [];   // 本次连接的完整副本，断开后作为一份数据保留
     state.live.capped = false;
@@ -1114,6 +1120,8 @@
     clearInterval(state.live.timer);
     state.live.timer = 0;
     state.live.on = false;
+    txFailPendingAcks('连接已断开，未确认是否发出');
+    state.live.interface = ''; state.live.channel = ''; state.live.bitrate = 0;
     var kept = freezeLiveSession();
     state.live.frames = [];
     if (!kept) {
@@ -1123,6 +1131,7 @@
       $('statusFrames').textContent = 'Frames: 0';
     }
     setLiveUI(false);
+    if (!kept) updateRxChannelInfo([], []);
     updateTxUI();
     refreshFileChips();
     renderSelected();
@@ -1133,8 +1142,17 @@
     var arr = state.live.frames, ses = state.live.session;
     for (var i = 0; i < items.length; i++) {
       var f = items[i];
+      // New bridges emit each confirmed send as src:'tx'; a driver
+      // own-echo of the same frame (dir Tx without src) would double it.
+      if (f.dir === 'Tx' && !f.src && state.live.link && state.live.link.supportsTxStats) continue;
       var fr = {
         time: f.t, channel: (f.ch || 0) + 1, id: f.id, extended: !!f.ext,
+        // The bridge session owns one bus; its status name (e.g.
+        // PCAN_USBBUS1) is the channel identity. f.ch alone is 0 for
+        // string-channel hardware, which would read as a bare "CAN1".
+        channelLabel: state.live.channel ||
+          (state.live.interface === 'demo' ? 'demo' : state.live.interface),
+        busLabel: txBusLabel(),
         dir: f.dir || 'Rx', dlc: f.dlc, bus: f.fd ? 'CAN FD' : 'CAN', fd: !!f.fd, brs: !!f.brs, data: f.data
       };
       arr.push(fr);
@@ -1189,6 +1207,74 @@
     $('statusRange').textContent = 'Window: ' + win + ' s';
   }
 
+  function rxChannelLabel(f) {
+    if (f && f.channelLabel) return f.channelLabel;
+    var ch = f && f.channel != null ? f.channel : 1;
+    return typeof ch === 'number' ? 'CAN' + ch : String(ch);
+  }
+  function rxDir(f) { return f && f.dir === 'Tx' ? 'Tx' : 'Rx'; }
+  function rxDirHtml(f) {
+    var dir = rxDir(f);
+    return '<span class="rx-dir' + (dir === 'Tx' ? ' rx-dir-tx' : '') + '" title="' +
+      (dir === 'Tx' ? '本机发送（已确认发出）' : '总线接收') + '">' + dir.toUpperCase() + '</span>';
+  }
+  function rxChannelTitle(f) {
+    var title = '通道：' + (f && f.busLabel ? f.busLabel : rxChannelLabel(f));
+    if (f && f.dir) title += ' · ' + f.dir;
+    return title;
+  }
+  // Receive header channel identity + multi-channel filter. The filter is
+  // the same single-channel selection as the top 日志通道 selector (analysis
+  // never mixes same-ID frames across channels); single-channel sources
+  // still name their channel here and in every row.
+  function updateRxChannelInfo(channels, frames) {
+    var info = $('rxChannelInfo'), wrap = $('rxChannelFilterWrap'), sel = $('rxChannelFilter');
+    if (!info) return;
+    if (state.live.on) {
+      info.textContent = '通道：' + txBusLabel();
+      if (wrap && wrap.classList) wrap.classList.add('hidden');
+      return;
+    }
+    if (!channels || !channels.length) {
+      info.textContent = '通道：--';
+      if (wrap && wrap.classList) wrap.classList.add('hidden');
+      return;
+    }
+    var label = null;
+    (frames || []).some(function (f) {
+      if ((f.channel == null ? 1 : f.channel) === state.traceChannel) {
+        label = rxChannelLabel(f);
+        return true;
+      }
+      return false;
+    });
+    if (!label) label = typeof state.traceChannel === 'number' ? 'CAN' + state.traceChannel : String(state.traceChannel);
+    info.textContent = '通道：' + label +
+      (channels.length > 1 ? '（共 ' + channels.length + ' 个通道）' : '');
+    if (wrap && wrap.classList) wrap.classList.toggle('hidden', channels.length <= 1);
+    if (sel && sel.replaceChildren && document.createElement) {
+      sel.replaceChildren();
+      channels.forEach(function (ch, i) {
+        var opt = document.createElement('option');
+        opt.value = String(i);
+        opt.textContent = typeof ch === 'number' ? 'CAN' + ch : String(ch);
+        opt.selected = ch === state.traceChannel;
+        sel.appendChild(opt);
+      });
+    }
+  }
+  function switchTraceChannelByIndex(index) {
+    if (state.live.on) return;
+    var selector = $('traceChannel');
+    var channels = [];
+    try { channels = JSON.parse(selector.dataset.channels || '[]'); } catch (e) { /* keep empty */ }
+    if (!channels.length || channels[index] == null) return;
+    state.traceChannel = channels[index];
+    stopPlayback(false);
+    view.clearCursors();
+    setFrames(state.traceFrames, {}, true);
+    renderReceive(true);
+  }
   function setTraceChannels(frames, preserve) {
     state.traceFrames = frames;
     var channels = Array.from(new Set(frames.map(function (f) { return f.channel == null ? 1 : f.channel; })));
@@ -1198,12 +1284,13 @@
     selector.replaceChildren();
     channels.forEach(function (ch, i) {
       var opt = document.createElement('option');
-      opt.value = String(i); opt.textContent = String(ch);
+      opt.value = String(i); opt.textContent = typeof ch === 'number' ? 'CAN' + ch : String(ch);
       opt.selected = ch === state.traceChannel;
       selector.appendChild(opt);
     });
     selector.dataset.channels = JSON.stringify(channels);
     $('traceChannelLabel').classList.toggle('hidden', channels.length <= 1);
+    updateRxChannelInfo(channels, frames);
     return channels;
   }
 
@@ -1323,12 +1410,13 @@
     { cat: 'Display', title: 'Display ▾ 菜单', body: '位置在标题栏 <b>About 左边</b>（图像全屏时图像工具栏里也会出现一个，两处同步）：<b>显示网格</b>、<b>列表跟随播放</b>（播放时 Receive 跟着当前时间走）、<b>纵轴含义</b>。勾选 / 取消后菜单不会收起，可以连续操作，鼠标离开菜单范围才关闭。' },
     { cat: 'Display', title: '纵轴含义', body: '打开后，枚举型离散信号的纵轴显示 <code>Level 1 (1)</code> 这类含义标签；连续量仍然显示数值刻度。这类通道不做 Y 向缩放，保证「一值一刻度」。' },
 
-    { cat: 'Receive', title: '按 ID 覆盖 / 逐帧', body: '标题栏 <b>按 ID 覆盖</b>（默认）：同一 ID 只占一行，新帧原地更新，适合盯值变化。取消后是<b>逐帧</b>：按时间一条条列出，默认最近 2000 帧，可在标题栏「报文容量」调 100~10000。' },
+    { cat: 'Receive', title: '按 ID 覆盖 / 逐帧', body: '标题栏 <b>按 ID 覆盖</b>（默认）：同一通道同一 ID 只占一行，新帧原地更新，适合盯值变化。取消后是<b>逐帧</b>：按时间一条条列出，默认最近 2000 帧，可在标题栏「报文容量」调 100~10000。' },
+    { cat: 'Receive', title: '通道与方向列', body: '每行有<b>通道</b>列（日志 CAN1 / CAN2，实时总线显示实际通道名如 PCAN_USBBUS1）和<b>方向</b>列：本机发送成功的帧以蓝色 <b>TX</b> 标记进入列表（单次与周期每一帧，带时间与通道，可展开信号），接收帧为 RX；发送失败的帧不进列表，失败原因看发送行状态。TX 帧不计入接收帧数统计。多通道日志在标题栏有通道下拉切换查看（与顶部日志通道同步，分析不混通道）。' },
     { cat: 'Receive', title: '展开查看信号', body: 'ID 在 DBC 中有定义时，行首 <code>+</code> 可展开该帧解码出的全部信号与值；信号从 Name 列左侧开始，按 <code>信号名 = 值</code> 显示。「跟随」让列表自动滚到最新内容。' },
     { cat: 'Receive', title: '列表与播放位置的关系', body: '导入日志后先铺满整份；按 Start 从头回放时列表回到跟随播放位置、随播放重新积累（All data 一次铺满）。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚展开的行被新帧顶掉。' },
     { cat: 'Receive', title: '列表字号', body: 'Receive 与 Transmit 标题栏各有 <b>A− / 自 / A+</b>：A−、A+ 手动增减一档，中间的「自」恢复成<b>随窗口宽度自适应</b>（默认）。手动调过之后「自」会高亮，点一下回到自适应，列宽与行高都会跟着字号走。' },
 
-    { cat: 'Transmit', title: '发送列表', body: '每行含使能、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms；可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
+    { cat: 'Transmit', title: '发送列表', body: '每行含使能、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms 与<b>发送状态</b>（累计已确认帧数、最近发送时间、周期发送中标识、失败原因）；工具栏标明发往哪条总线（接口 / 通道 / 波特率）。可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
     { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，以 <code>信号名 = 输入框</code> 显示（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
 
     { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
@@ -1487,12 +1575,7 @@
     };
     $('chkLoop').onchange = function () { state.loop = this.checked; };
     $('traceChannel').onchange = function () {
-      if (state.live.on) return;
-      state.traceChannel = JSON.parse(this.dataset.channels)[Number(this.value)];
-      stopPlayback(false);
-      view.clearCursors();
-      setFrames(state.traceFrames, {}, true);
-      renderReceive(true);
+      switchTraceChannelByIndex(Number(this.value));
     };
     function readAnimateMs(el) {
       var v = parseInt(el.value, 10);
@@ -1806,7 +1889,7 @@
   var rxIds = new WeakMap(), rxFrameById = new Map(), rxNextId = 1, rxExpanded = new Set(), rxLastRender = 0;
   var rxOverwrite = true, rxIdExpanded = new Set(), rxSort = '', rxNameRanks = new Map();
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
-  var rxChronEnd = 0, rxChronSource = null;
+  var rxChronEnd = 0, rxChronSource = null, rxTxTotal = 0;
   var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
   function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function rightCell(id) {
@@ -2049,9 +2132,12 @@
     var key = Parsers.frameKey(f), msg = state.msgById.get(key);
     var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
-    var html = '<div class="rx-row" data-rid="' + rid + '" style="' + rxRowOrderStyle(key, msg) + '">' +
+    var html = '<div class="rx-row' + (rxDir(f) === 'Tx' ? ' rx-row-tx' : '') +
+      '" data-rid="' + rid + '" data-dir="' + rxDir(f) + '" style="' + rxRowOrderStyle(key, msg) + '">' +
       '<div class="rx-main"><span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
       (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
+      '<span class="rx-channel" title="' + escapeHtml(rxChannelTitle(f)) + '">' +
+      escapeHtml(rxChannelLabel(f)) + '</span>' + rxDirHtml(f) +
       '<span class="rx-time">' + f.time.toFixed(3) + '</span>' +
       '<span class="rx-id">' + hexId(key) + '</span>' +
       '<span class="rx-name">' + escapeHtml(rxFrameName(msg, f)) + '</span>' +
@@ -2118,7 +2204,8 @@
       }
     }
     var shown = list.children.length;
-    $('rxMeta').textContent = shown + ' / ' + end + ' frames';
+    var shownTx = list.querySelectorAll ? list.querySelectorAll('.rx-row[data-dir="Tx"]').length : 0;
+    $('rxMeta').textContent = shown + ' / ' + end + ' frames' + (shownTx ? ' · TX ' + shownTx : '');
     if (!shown) {
       list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
     } else if (!rxSort && $('rxFollow').checked) {
@@ -2129,44 +2216,57 @@
   function renderReceiveOverwrite(list, all, end) {
     if (list.dataset.mode !== 'id') { list.innerHTML = ''; list.dataset.mode = 'id'; }
     if (all !== rxSource || end < rxScanIndex) {
-      rxSource = all; rxLatest.clear(); rxOrder = [];
+      rxSource = all; rxLatest.clear(); rxOrder = []; rxTxTotal = 0;
       // Clear 过的列表不因切模式/重扫而复活：从分界下标之后开始扫
       rxScanIndex = (all === rxFloorSource) ? rxFloor : 0;
       list.innerHTML = '';
     }
     // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
     for (var i = rxScanIndex; i < end; i++) {
-      var f = all[i], id = Parsers.frameKey(f);
-      if (!rxLatest.has(id)) rxOrder.push(id);
-      rxLatest.set(id, f);
+      var f = all[i];
+      // Same ID on two channels, or RX vs own TX, is separate rows.
+      var key = rxChannelLabel(f) + '|' + rxDir(f) + '|' + Parsers.frameKey(f);
+      if (rxDir(f) === 'Tx') rxTxTotal += 1;
+      if (!rxLatest.has(key)) rxOrder.push(key);
+      rxLatest.set(key, f);
     }
     rxScanIndex = end;
-    $('rxMeta').textContent = rxOrder.length + ' IDs / ' + end + ' frames';
+    $('rxMeta').textContent = rxOrder.length + ' IDs / ' + end + ' frames' +
+      (rxTxTotal ? ' · TX ' + rxTxTotal : '');
     if (!rxOrder.length) {
       list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
       return;
     }
     var empty = list.querySelector('.rx-empty');
     if (empty) empty.remove();
-    rxOrder.forEach(function (id) {
-      var f = rxLatest.get(id), msg = state.msgById.get(id), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
-      var row = list.querySelector('.rx-row[data-rx-id="' + id + '"]');
+    rxOrder.forEach(function (key) {
+      var f = rxLatest.get(key), id = Parsers.frameKey(f);
+      var msg = state.msgById.get(id), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
+      var row = list.querySelector('.rx-row[data-rx-key="' + key + '"]');
       if (!row) {
         row = document.createElement('div');
         row.className = 'rx-row';
         row.dataset.rxId = id;
+        row.dataset.rxKey = key;
+        row.dataset.dir = rxDir(f);
+        if (rxDir(f) === 'Tx') row.classList.add('rx-row-tx');
         row.style.cssText = rxRowOrderStyle(id, msg);
-        row.innerHTML = '<div class="rx-main"><span class="rx-toggle"></span><span class="rx-time"></span>' +
+        row.innerHTML = '<div class="rx-main"><span class="rx-toggle"></span><span class="rx-channel"></span><span class="rx-dir"></span><span class="rx-time"></span>' +
           '<span class="rx-id">' + hexId(id) + '</span><span class="rx-name"></span><span class="rx-data"></span></div>';
         list.appendChild(row);
       }
       var parts = row.querySelector('.rx-main').children;
-      var open = rxIdExpanded.has(id) && sigs.length > 0;
+      var open = rxIdExpanded.has(key) && sigs.length > 0;
       parts[0].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
       parts[0].textContent = sigs.length ? (open ? '−' : '+') : '';
-      parts[1].textContent = f.time.toFixed(3);
-      parts[3].textContent = rxFrameName(msg, f);
-      parts[4].textContent = txBytesText(f.data || []);
+      parts[1].textContent = rxChannelLabel(f);
+      parts[1].title = rxChannelTitle(f);
+      parts[2].className = 'rx-dir' + (rxDir(f) === 'Tx' ? ' rx-dir-tx' : '');
+      parts[2].textContent = rxDir(f).toUpperCase();
+      parts[2].title = rxDir(f) === 'Tx' ? '本机发送（已确认发出）' : '总线接收';
+      parts[3].textContent = f.time.toFixed(3);
+      parts[5].textContent = rxFrameName(msg, f);
+      parts[6].textContent = txBytesText(f.data || []);
       var panel = row.querySelector('.rx-sigs');
       if (open) {
         if (!panel) {
@@ -2401,9 +2501,7 @@
   }
   function updateTxUI() {
     var on = !!state.live.on;
-    $('txHint').textContent = !on ? '未连接 Real Bus：发送已禁用' : state.live.interface === 'demo'
-      ? 'demo：只在软件中模拟发送，不会上物理总线' : '已连接 Real Bus：可发送到总线';
-    $('txHint').style.color = on ? 'var(--green)' : '#999';
+    txRefreshTxHint();
     ['txSendOnce', 'txCycle'].forEach(function (id) { $(id).disabled = !on; });
     if (!on && state.tx.cycle) txCancelCycle(false);
   }
@@ -2582,6 +2680,177 @@
   function txIsReservedSignal(sig) {
     return /reserved|预留|保留/i.test(String(sig && sig.name || ''));
   }
+  /* ---- Transmit observability ----
+     Per-row runtime status (never saved in the config): cumulative frames
+     the bridge confirmed, last confirmed time, cycle/error state. Single
+     sends are credited by the bridge tx ack (row key echoed; FIFO fallback
+     for old bridges). Periodic counts come from the bridge's own counters
+     in stats (tx_stats_v1); without them the row says so instead of
+     estimating. Status cells update in place, never a full re-render. */
+  var txPendingAcks = [];
+  function txStat(row) {
+    if (!row.txStat) {
+      row.txStat = { count: 0, lastAt: 0, state: '', mode: '', error: '', bridgeSent: null, bus: '' };
+    }
+    return row.txStat;
+  }
+  function txClock(ms) {
+    var d = new Date(ms), pad = function (n) { return ('0' + n).slice(-2); };
+    return pad(d.getHours()) + ':' + pad(d.getMinutes()) + ':' + pad(d.getSeconds());
+  }
+  function txBitrateText(rate) {
+    if (rate % 1000000 === 0) return (rate / 1000000) + ' Mbit/s';
+    if (rate % 1000 === 0) return (rate / 1000) + ' kbit/s';
+    return rate + ' bit/s';
+  }
+  // Which bus frames go to, from the bridge status (interface/channel/
+  // bitrate). The per-frame channel field is always 0: the session owns
+  // exactly one bus, so this label is the destination for every row.
+  function txBusLabel() {
+    if (!state.live.on) return '';
+    if (state.live.interface === 'demo') return 'demo 模拟（不上物理总线）';
+    var d = deviceById(state.live.interface);
+    var label = (d && d.label) || state.live.interface || 'Real Bus';
+    if (state.live.channel) label += ' / ' + state.live.channel;
+    if (state.live.bitrate) label += ' @ ' + txBitrateText(state.live.bitrate);
+    else if (state.live.interface === 'socketcan') label += '（波特率由系统配置）';
+    return label;
+  }
+  function txRefreshTxHint() {
+    var hint = $('txHint');
+    if (!hint) return;
+    if (!state.live.on) {
+      hint.textContent = '未连接 Real Bus：发送已禁用';
+      hint.style.color = '#999';
+      return;
+    }
+    var text = '发往：' + txBusLabel();
+    if (state.tx.cycle) {
+      text += ' · ● 周期发送中 ' + state.tx.cycle.size + ' 条';
+      if (!(state.live.link && state.live.link.supportsTxStats)) {
+        text += '（桥接版本旧，无帧数统计，更新 bridge.zip 后可见）';
+      }
+    } else {
+      text += ' · 未周期发送';
+    }
+    hint.textContent = text;
+    hint.style.color = 'var(--green)';
+  }
+  function txStatusInfo(row) {
+    var st = txStat(row);
+    var cycling = !!(state.tx.cycle && state.tx.cycle.has(row));
+    var period = cycling ? state.tx.cycle.get(row).period : 0;
+    var text, cls = '';
+    if (st.error && !cycling) {
+      text = '✗ 失败：' + st.error;
+      cls = 'tx-status-err';
+    } else if (cycling) {
+      cls = 'tx-status-cycle';
+      text = '● 周期 ' + period + 'ms' +
+        (st.bridgeSent == null ? ' · 等待桥接计数' : ' · 已发 ' + st.count + ' 帧') +
+        (st.lastAt ? ' · ' + txClock(st.lastAt) : '');
+    } else if (st.state === 'pending') {
+      cls = 'tx-status-pending';
+      text = '发送中…等待确认' + (st.count ? ' · 已发 ' + st.count + ' 帧' : '');
+    } else if (st.count) {
+      cls = 'tx-status-ok';
+      text = (st.mode === 'stopped' ? '已停 · ' : '✓ ') + '已发 ' + st.count + ' 帧' +
+        (st.lastAt ? ' · ' + txClock(st.lastAt) : '');
+    } else {
+      text = '未发送';
+    }
+    var title = cycling ? '周期发送中（' + period + ' ms）'
+      : st.error ? '发送失败' : '发送状态';
+    if (st.bus || cycling) title += '\n发往：' + (st.bus || txBusLabel());
+    title += '\n累计已确认发送：' + st.count + ' 帧';
+    if (st.lastAt) title += '\n最近一次：' + txClock(st.lastAt);
+    if (st.error) title += '\n错误：' + st.error;
+    return { text: text, cls: cls, title: title, cycling: cycling };
+  }
+  function txRefreshRowStatus(row, flash) {
+    var list = $('txList');
+    if (!list || !list.querySelector) return;
+    var el = list.querySelector('.tx-status[data-rid="' + txEnsureRid(row) + '"]');
+    if (!el) return;
+    var info = txStatusInfo(row);
+    el.textContent = info.text;
+    el.title = info.title;
+    el.className = 'tx-status' + (info.cls ? ' ' + info.cls : '');
+    if (flash && el.classList) {
+      el.classList.remove('tx-status-flash');
+      void el.offsetWidth;   // restart the flash animation
+      el.classList.add('tx-status-flash');
+    }
+    var rowEl = el.closest && el.closest('.tx-row');
+    if (rowEl && rowEl.classList) rowEl.classList.toggle('tx-cycle-on', info.cycling);
+  }
+  function txMarkError(row, message) {
+    var st = txStat(row);
+    st.error = message;
+    st.state = 'error';
+    txRefreshRowStatus(row);
+  }
+  function txMarkCycleRowsError(message) {
+    if (!state.tx.cycle) return;
+    state.tx.cycle.forEach(function (entry, row) { txMarkError(row, message); });
+  }
+  function txHandleTxAck(ack) {
+    var idx = -1;
+    if (ack.key != null) {
+      for (var i = 0; i < txPendingAcks.length; i++) {
+        if (txPendingAcks[i].key === ack.key) { idx = i; break; }
+      }
+    }
+    var pending = idx >= 0 ? txPendingAcks.splice(idx, 1)[0] : txPendingAcks.shift();
+    var row = pending && pending.row;
+    if (ack.ok) {
+      if (row) {
+        var st = txStat(row);
+        st.count += 1;
+        st.lastAt = Date.now();
+        st.state = 'ok';
+        st.mode = 'once';
+        st.error = '';
+        st.bus = ack.target === 'demo' ? 'demo 模拟（不上物理总线）' : txBusLabel();
+        txRefreshRowStatus(row, true);
+      }
+      if (!txPendingAcks.length) {
+        toast(ack.target === 'demo' ? '桥接已确认模拟发送（未上物理总线）'
+          : '桥接已确认发送到 ' + txBusLabel());
+      }
+      return;
+    }
+    var message = ack.message || '未知错误';
+    if (row) txMarkError(row, message);
+    if (state.tx.cycle) { txMarkCycleRowsError(message); txCancelCycle(); renderTx(); }
+    toast('桥接端发送失败：' + message, true);
+  }
+  function txFailPendingAcks(message) {
+    var pending = txPendingAcks;
+    txPendingAcks = [];
+    pending.forEach(function (item) { txMarkError(item.row, message); });
+  }
+  // Bridge-side periodic counters. The bridge counter resets on replace /
+  // reconnect; credit only the delta so the page total stays cumulative.
+  function txHandleCycleStats(list) {
+    if (!Array.isArray(list) || !state.tx.cycle) return;
+    list.forEach(function (item) {
+      var row = txRowByRid(item.key);
+      if (!row || !state.tx.cycle.has(row)) return;
+      var sent = Number(item.sent);
+      if (!Number.isFinite(sent) || sent < 0) return;
+      var st = txStat(row);
+      if (st.bridgeSent == null) st.count += sent;
+      else if (sent >= st.bridgeSent) st.count += sent - st.bridgeSent;
+      else st.count += sent;   // bridge counter restarted
+      st.bridgeSent = sent;
+      st.mode = 'cycle';
+      st.error = '';
+      if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
+      st.bus = txBusLabel();
+      txRefreshRowStatus(row);
+    });
+  }
   function renderTx() {
     txSaveSoon();   // every structural change re-renders; typing hooks save too
     var list = $('txList'), rows = state.tx.rows;
@@ -2607,6 +2876,11 @@
         '<span class="tx-name" title="' + escapeHtml(msg ? (msg.blocked || msg.name) : 'DBC 中无此 ID') + '">' + escapeHtml(msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '') + '</span>' +
         '<input type="text" class="tx-data-in" data-field="dataText" data-idx="' + i + '" value="' + escapeHtml(row.dataText) + '" title="数据字节（十六进制）；有 DBC 时信号赋值会自动写回这里">' +
         '<input type="text" class="tx-period-in" data-field="period" data-idx="' + i + '" value="' + escapeHtml(row.period) + '" title="发送周期（ms），0 = 不周期发送">' +
+        (function () {
+          var info = txStatusInfo(row);
+          return '<span class="tx-status' + (info.cls ? ' ' + info.cls : '') + '" data-rid="' + rid +
+            '" title="' + escapeHtml(info.title) + '">' + escapeHtml(info.text) + '</span>';
+        })() +
         '<button class="view-btn" data-del="' + i + '" title="删除此行">×</button></div>';
       if (open) {
         var muxHtml = '';
@@ -2744,7 +3018,9 @@
         var checked = txPrepareRow(row, periodic);
         if (checked) rows.push(checked);
       } catch (e) {
-        throw new Error('发送列表第 ' + (i + 1) + ' 行：' + e.message);
+        var err = new Error('发送列表第 ' + (i + 1) + ' 行：' + e.message);
+        err.txRow = row;
+        throw err;
       }
     });
     return rows;
@@ -2752,15 +3028,37 @@
   function txSendOnce() {
     var rows;
     try { rows = txPreparedRows(false); }
-    catch (e) { toast(e.message, true); return; }
+    catch (e) {
+      if (e.txRow) txMarkError(e.txRow, e.message);
+      toast(e.message, true);
+      return;
+    }
     if (!rows.length) { toast('没有启用的发送报文', true); return; }
+    if (!state.live.on) {
+      rows.forEach(function (r) { txMarkError(r.row, '未连接 Real Bus，未发送'); });
+      toast('未连接 Real Bus，发送已禁用', true);
+      return;
+    }
     var n = 0;
     for (var i = 0; i < rows.length; i++) {
-      if (!txSendFrame(rows[i].frame)) break;
+      var key = txEnsureRid(rows[i].row);
+      if (!txSendFrame(Object.assign({}, rows[i].frame, { key: key }))) {
+        for (var j = i; j < rows.length; j++) {
+          txMarkError(rows[j].row, '连接不可用，未发送');
+        }
+        break;
+      }
+      txPendingAcks.push({ row: rows[i].row, key: key });
+      var st = txStat(rows[i].row);
+      st.state = 'pending';
+      st.mode = 'once';
+      st.error = '';
+      txRefreshRowStatus(rows[i].row);
       n++;
     }
-    toast(n === rows.length ? '已提交 ' + n + ' 帧，尚未确认总线发送' :
-      '连接不可用，已提交 ' + n + ' / ' + rows.length + ' 帧', n !== rows.length);
+    toast(n === rows.length
+      ? '已提交 ' + n + ' 帧，等待桥接确认（发往 ' + txBusLabel() + '）'
+      : '连接不可用，已提交 ' + n + ' / ' + rows.length + ' 帧', n !== rows.length);
   }
   function txCycleRow(entry) {
     return { key: txEnsureRid(entry.row), period_ms: entry.period, frame: entry.frame };
@@ -2770,29 +3068,50 @@
     return !!(link && typeof link.sendCycle === 'function' && link.sendCycle(command, payload));
   }
   function txCycleConnectionLost(reason) {
+    txMarkCycleRowsError(reason);
     txCancelCycle(false);
     if (state.live.on) disconnectLive();
     renderTx();
     toast(reason, true);
   }
   function txStartCycle() {
-    if (state.tx.cycle || !state.live.on) return;
+    if (state.tx.cycle) {
+      toast('周期发送已在运行：' + state.tx.cycle.size + ' 条 → ' + txBusLabel());
+      return;
+    }
+    if (!state.live.on) { toast('未连接 Real Bus，不能周期发送', true); return; }
     if (!state.live.link || !state.live.link.supportsCycle) {
+      state.tx.rows.forEach(function (row) {
+        if (row.enabled) txMarkError(row, '桥接不支持周期发送，请更新 bridge.zip');
+      });
       toast('当前桥接不支持本机周期发送，请重新下载 bridge.zip 并重启', true);
       return;
     }
     var rows;
     try { rows = txPreparedRows(true); }
-    catch (e) { toast(e.message, true); return; }
+    catch (e) {
+      if (e.txRow) txMarkError(e.txRow, e.message);
+      toast(e.message, true);
+      return;
+    }
     if (!rows.length) { toast('没有启用周期发送的报文（周期 0 不发送）', true); return; }
     if (rows.length > 256) { toast('周期发送最多支持 256 条报文', true); return; }
     if (!txBridgeCycle('replace', { rows: rows.map(txCycleRow) })) {
+      rows.forEach(function (r) { txMarkError(r.row, '周期发送请求未能交给桥接'); });
       txCycleConnectionLost('周期发送请求未能交给桥接，连接已断开');
       return;
     }
     state.tx.cycle = new Map(rows.map(function (r) { return [r.row, r]; }));
+    rows.forEach(function (r) {
+      var st = txStat(r.row);
+      st.bridgeSent = null;   // first bridge stats report credits from zero
+      st.mode = 'cycle';
+      st.error = '';
+      st.bus = txBusLabel();
+    });
     renderTx();
-    toast('已提交周期配置，等待桥接确认');
+    txRefreshTxHint();
+    toast('已提交周期配置（' + rows.length + ' 条 → ' + txBusLabel() + '），等待桥接确认');
   }
   function txSetRowEnabled(row, enabled) {
     var cycle = state.tx.cycle;
@@ -2801,27 +3120,47 @@
     if (enabled) {
       var entry;
       try { entry = txPrepareRow(row, true); }
-      catch (e) { toast(e.message, true); return false; }
+      catch (e) { txMarkError(row, e.message); toast(e.message, true); return false; }
       if (entry) {
         if (!txBridgeCycle('upsert', { row: txCycleRow(entry) })) {
+          txMarkError(row, '无法更新周期报文，连接已断开');
           txCycleConnectionLost('无法更新周期报文，连接已断开');
           return false;
         }
         cycle.set(row, entry);
+        var st = txStat(row);
+        st.bridgeSent = null;
+        st.mode = 'cycle';
+        st.error = '';
+        st.bus = txBusLabel();
       }
     } else if (cycle.has(row)) {
       if (!txBridgeCycle('remove', { key: txEnsureRid(row) })) {
         txCycleConnectionLost('无法确认单条停发，连接已断开');
       }
       cycle.delete(row);
+      var stopped = txStat(row);
+      if (!stopped.error) stopped.mode = 'stopped';
+      stopped.bridgeSent = null;
     }
     row.enabled = enabled;
     if (!cycle.size) state.tx.cycle = null;
+    txRefreshRowStatus(row);
+    txRefreshTxHint();
     return enabled;
   }
   function txCancelCycle(notifyBridge) {
     var running = state.tx.cycle;
     state.tx.cycle = null;
+    if (running) {
+      running.forEach(function (entry, row) {
+        var st = txStat(row);
+        if (!st.error) st.mode = 'stopped';
+        st.bridgeSent = null;
+        txRefreshRowStatus(row);
+      });
+      txRefreshTxHint();
+    }
     if (!running || notifyBridge === false || !state.live.on) return true;
     if (txBridgeCycle('stop', {})) return true;
     txCycleConnectionLost('无法确认周期停发，连接已断开');
@@ -2902,6 +3241,7 @@
     };
   }
   var colSpecs = {
+    'rx:channel': { body: 'rxBody', css: '--rx-channel-w', def: 68, min: 40, max: 240, dir: 1, measure: headWidth('#viewReceive', 'channel') },
     'rx:time': { body: 'rxBody', css: '--rx-time-w', def: 62, min: 40, max: 200, dir: 1, measure: headWidth('#viewReceive', 'time') },
     'rx:id': { body: 'rxBody', css: '--rx-id-w', def: 84, min: 44, max: 240, dir: 1, measure: headWidth('#viewReceive', 'id') },
     'rx:name': { body: 'rxBody', css: '--rx-name-w', def: 110, min: 40, max: 380, dir: 1, measure: headWidth('#viewReceive', 'name') },
@@ -2966,6 +3306,9 @@
     bindColResizers();
     bindFontControls();
     applyRightLayout();
+    $('rxChannelFilter').onchange = function () {
+      switchTraceChannelByIndex(Number(this.value));
+    };
     $('rxSortId').onclick = function () { toggleRxSort('id'); };
     $('rxSortName').onclick = function () { toggleRxSort('name'); };
     $('rxFollow').onchange = function () { renderReceive(); };
@@ -2976,8 +3319,9 @@
       if (!row) return;
       if (row.dataset.rxId != null) {
         var oid = parseInt(row.dataset.rxId, 10), msg = state.msgById.get(oid);
+        var okey = row.dataset.rxKey || oid;
         if (!msg || !msg.signals.length) return;
-        if (rxIdExpanded.has(oid)) rxIdExpanded.delete(oid); else rxIdExpanded.add(oid);
+        if (rxIdExpanded.has(okey)) rxIdExpanded.delete(okey); else rxIdExpanded.add(okey);
         renderReceive(true);
         return;
       }
@@ -3012,7 +3356,7 @@
       // 还在收发的 ID 随新帧重新出现，停发的僵尸行就此消失。
       var end = rxFrameEnd();
       rxFloor = end; rxFloorSource = state.frames || [];
-      rxLatest.clear(); rxOrder = []; rxIdExpanded.clear();
+      rxLatest.clear(); rxOrder = []; rxIdExpanded.clear(); rxTxTotal = 0;
       rxSource = rxFloorSource; rxScanIndex = end;
       rxChronSource = rxFloorSource; rxChronEnd = end;
       $('rxList').innerHTML = '';
