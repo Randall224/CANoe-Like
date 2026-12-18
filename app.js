@@ -2696,7 +2696,8 @@
     if (!list || !list.querySelectorAll) return;
     var filter = state.live.on ? state.live.rxFilter : 'all';
     Array.prototype.forEach.call(list.querySelectorAll('.rx-row'), function (row) {
-      row.style.display = (filter === 'all' || row.dataset.channelKey === filter) ? '' : 'none';
+      var display = (filter === 'all' || row.dataset.channelKey === filter) ? '' : 'none';
+      if (row.style.display !== display) row.style.display = display;
     });
   }
   function renderReceive(force) {
@@ -2789,8 +2790,12 @@
     if (empty) empty.remove();
     rxOrder.forEach(function (key) {
       var f = rxLatest.get(key), id = Parsers.frameKey(f);
-      var msg = state.msgById.get(id), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
+      var msg = state.msgById.get(id), expanded = rxIdExpanded.has(key);
       var row = rxRowEls.get(key);
+      // Retain the last value of quiet IDs without rewriting their DOM every tick.
+      if (row && row.parentNode === list && row.rxFrame === f &&
+          row.rxMessage === msg && row.rxExpanded === expanded) return;
+      var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
       if (!row || row.parentNode !== list) {
         row = document.createElement('div');
         row.className = 'rx-row';
@@ -2805,8 +2810,11 @@
         list.appendChild(row);
         rxRowEls.set(key, row);
       }
+      row.rxFrame = f;
+      row.rxMessage = msg;
+      row.rxExpanded = expanded;
       var parts = row.querySelector('.rx-main').children;
-      var open = rxIdExpanded.has(key) && sigs.length > 0;
+      var open = expanded && sigs.length > 0;
       parts[0].textContent = f.time.toFixed(3);
       parts[1].textContent = rxChannelLabel(f);
       parts[1].title = rxChannelTitle(f);
