@@ -222,7 +222,7 @@ class Session:
         self.state = "closed"
         self.t0 = time.monotonic()
         self.queue_peak = 0      # 共享推送队列峰值（聚合口径，兼容旧字段）
-        self.cycle = PeriodicTx(self.tx, self._cycle_error)
+        self.cycle = PeriodicTx(self.tx, self._cycle_error, route=self._cycle_route, on_late=self._cycle_late)
 
     # Aggregate counters keep the pre-multi-channel attribute/stats shape;
     # setters land on the first channel (unit tests, legacy callers).
@@ -309,8 +309,20 @@ class Session:
     def stop_flag(self):
         return self.channels[0].stop_flag if self.channels else threading.Event()
 
+    def _cycle_route(self, frame):
+        try:
+            return self._channel_for(frame.get("channel_key", frame.get("channel")), required_open=True).key
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    async def _cycle_late(self, key, entry, error):
+        await self.ws.send(json.dumps({"type": "tx_cycle_late", "key": key,
+                                       "generation": entry.generation, "channel_key": entry.channel,
+                                       "ok": error is None, "message": error}))
+
     async def _cycle_error(self, detail):
-        await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail}))
+        await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail,
+                                       "final": self.cycle.failed_stats}))
 
     def _channel_for(self, ref=None, required_open=False):
         """Resolve a channel by stable key, index, or default (first)."""
@@ -393,6 +405,19 @@ class Session:
                 ch.pending -= 1
 
     # ---------- 总线读取 ----------
+    def _channel_failed(self, ch):
+        if ch not in self.channels or self.state != "open":
+            return
+        final = self.cycle.drop_channel(ch.key)
+        failed = all(c.state != "open" or c.stop_flag.is_set() for c in self.channels)
+        if failed:
+            self.state = "error"
+            final.extend(self.cycle.stats())
+            self.cycle.clear()
+        self._enqueue({"type": "status", "state": "error" if failed else "channel_error",
+                       "channel_key": ch.key, "interface": ch.interface,
+                       "channel": ch.channel, "message": ch.error, "final": final})
+
     def _bus_loop(self, ch):
         consecutive_errors = 0
         while not ch.stop_flag.is_set():
@@ -407,13 +432,7 @@ class Session:
                     ch.stop_flag.set()
                     ch.state = "error"
                     ch.error = str(exc)
-                    if all(c.state != "open" or c.stop_flag.is_set() for c in self.channels):
-                        self.loop.call_soon_threadsafe(self.cycle.clear)
-                        self._push({"type": "status", "state": "error", "message": str(exc)})
-                    else:
-                        self._push({"type": "status", "state": "channel_error",
-                                    "channel_key": ch.key, "interface": ch.interface,
-                                    "channel": ch.channel, "message": str(exc)})
+                    self.loop.call_soon_threadsafe(self._channel_failed, ch)
                     return
                 time.sleep(0.05)
                 continue
@@ -572,7 +591,11 @@ class Session:
             raise RuntimeError("请先连接总线再发送")
         frame = checked_frame(msg)
         ref = frame.get("channel_key", msg.get("channel_key", msg.get("channel")))
-        ch = self._channel_for(ref, required_open=True)
+        ch = self._channel_for(ref)
+        if ch.state != "open" or ch.stop_flag.is_set():
+            if current is not None:
+                return "cancelled"
+            raise RuntimeError("通道未连接或已断开：%s %s" % (ch.interface, ch.channel))
         can_id, ext, data = frame["id"], frame["ext"], frame["data"]
         if ch.interface == "demo":
             if current is not None and not current():
@@ -586,6 +609,8 @@ class Session:
         def do_send():
             with ch.tx_lock:
                 if current is not None and not current():
+                    return "cancelled"
+                if current is not None and ch.stop_flag.is_set():
                     return "cancelled"
                 if ch.bus is None or ch.stop_flag.is_set():
                     raise RuntimeError("通道未连接，无法发送：%s %s" % (ch.interface, ch.channel))
@@ -758,10 +783,25 @@ async def handler(ws, *args):
             elif isinstance(cmd, str) and cmd in COMMANDS:
                 reply = {"type": "tx_cycle", "cmd": cmd, "request_id": msg.get("request_id")}
                 try:
-                    if cmd != "tx_cycle_stop" and (sess.state != "open" or sess.stop_flag.is_set()):
+                    if cmd not in ("tx_cycle_stop", "tx_cycle_remove") and sess.state != "open":
                         raise RuntimeError("请先连接总线再发送")
+                    if cmd in ("tx_cycle_stop", "tx_cycle_remove", "tx_cycle_replace"):
+                        reply["final"] = [r for r in sess.cycle.stats()
+                                          if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
                     reply.update(ok=True, active=sess.cycle.command(cmd, msg))
-                except (ValueError, RuntimeError) as exc:
+                except RuntimeError as exc:
+                    # An unavailable target must not stop other buses. Never
+                    # leave the rejected row transmitting its old payload.
+                    if cmd == "tx_cycle_upsert" and sess.state == "open":
+                        key = msg["row"]["key"]
+                        reply["final"] = [r for r in sess.cycle.stats() if r["key"] == key]
+                        sess.cycle.command("tx_cycle_remove", {"key": key})
+                        reply.update(ok=False, key=key, message=str(exc))
+                    else:
+                        sess.cycle.clear()
+                        reply.update(ok=False, message=str(exc))
+                except ValueError as exc:
+                    reply["final"] = sess.cycle.stats()
                     sess.cycle.clear()
                     reply.update(ok=False, message=str(exc))
                 await ws.send(json.dumps(reply))

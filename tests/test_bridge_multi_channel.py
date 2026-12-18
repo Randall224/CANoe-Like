@@ -157,5 +157,40 @@ class PressureTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(s.handoff_pending, 0)
 
 
+class FaultTests(unittest.IsolatedAsyncioTestCase):
+    async def test_failed_first_channel_allows_edit_on_second(self):
+        class Commands(FakeWs):
+            async def __aiter__(self):
+                yield json.dumps(dict(cmd="start", channels=[{}, {}]))
+                first = can_bridge._OWNER.channels[0]
+                first.stop_flag.set()
+                first.state = "error"
+                yield json.dumps(dict(cmd="tx_cycle_upsert", row=dict(
+                    key=12, period_ms=50, frame=dict(id=1, data=[], ext=False, channel=1))))
+                await asyncio.sleep(.13)
+                yield json.dumps(dict(cmd="tx_cycle_stop"))
+        ws = Commands()
+        await can_bridge.handler(ws)
+        update, stop = [e for e in ws.sent if e["type"] == "tx_cycle"]
+        self.assertTrue(update["ok"])
+        self.assertGreaterEqual(stop["final"][0]["sent"], 1)
+
+    async def test_channel_failure_removes_only_its_rows(self):
+        s = can_bridge.Session(FakeWs(), asyncio.get_running_loop())
+        await s.start(dict(channels=[{}, {}]))
+        try:
+            s.cycle.command("tx_cycle_replace", dict(rows=[
+                dict(key=i+1, period_ms=100, frame=dict(id=1, ext=False, data=[], channel=i))
+                for i in range(2)]))
+            for i, ch in enumerate(s.channels):
+                ch.stop_flag.set()
+                ch.state = "error"
+                s._channel_failed(ch)
+                self.assertEqual([r["key"] for r in s.cycle.stats()], [] if i else [2])
+                self.assertEqual(s.state, "error" if i else "open")
+        finally:
+            await s.stop()
+
+
 if __name__ == "__main__":
     unittest.main()
