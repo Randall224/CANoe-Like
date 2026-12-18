@@ -1007,3 +1007,45 @@ test('multi-channel: frames keep channel attribution and stats split per bus', (
   assert.match(bar.textContent, /CAN1 Rx 100 · 50\/s · 负载 10\.5%/);
   assert.match(bar.textContent, /CAN2 Rx 200 · 80\/s · 负载 22\.5% · 丢 3 · 错误帧 1/);
 });
+
+test('an unmatched keyed ack never consumes another single send', () => {
+  const {api} = appHarness();
+  api.state.live.on = true;
+  api.state.live.link = { sendFrame: () => true };
+  const a = row('0x123','01');
+  api.state.tx.rows = [a];
+  api.txSendOnce();
+  api.txHandleTxAck({ok:true,key:777});
+  assert.equal(a.txStat.count,0);
+  api.txHandleTxAck({ok:true,key:a.rid});
+  assert.equal(a.txStat.count,1);
+});
+
+test('a legacy row with no explicit key cannot send on a failed default bus', () => {
+  const {api} = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.channels = api.normalizeLiveChannels([{state:'error'},{}]);
+  api.state.live.link = {sendFrame:f=>sent.push(f)};
+  api.state.tx.rows = [row('0x123','FF')];
+  api.txSendOnce();
+  assert.equal(sent.length,0);
+});
+
+test('final counters fill the stopped tail once, even before rapid restart', () => {
+  const {api} = appHarness();
+  mockCycle(api);
+  const a = row('0x123','AA');
+  api.state.tx.rows = [a];
+  api.txStartCycle();
+  const report = (generation,sent,final=false) =>
+    api.txHandleCycleStats([{key:a.rid,generation,sent}],final);
+  report(1,3);
+  api.txCancelCycle();
+  report(1,6,true);
+  assert.equal(a.txStat.count,6);
+  api.txStartCycle();
+  report(1,6,true);
+  report(2,1);
+  report(1,6,true);
+  assert.equal(a.txStat.count,7);
+});

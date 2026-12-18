@@ -1099,11 +1099,34 @@
     $('liveManualCustomBitrate').disabled = locked;
   }
 
+  function txRetireRow(row, reason) {
+    if (!row) return;
+    var cycle = state.tx.cycle;
+    if (cycle && cycle.delete(row) && !cycle.size) state.tx.cycle = null;
+    row.enabled = false;
+    txMarkError(row, reason);
+  }
+  function liveChannelFailed(key, detail) {
+    var ch = liveChannelByKey(key);
+    if (!ch || ch.state === 'error') return;
+    ch.state = 'error';
+    var reason = ch.label + ' 已断开' + (detail ? '：' + detail : '');
+    state.tx.rows.forEach(function (row) {
+      if ((row.channelKey || state.live.channels[0].key) === key && row.enabled) txRetireRow(row, reason);
+    });
+    toast(reason, true);
+    updateRxChannelInfo([], []);
+    updateLiveStatsBar();
+    txRefreshTxHint();
+    renderTx();
+  }
+
   function openLiveLink(url, cfg, hint) {
     if (!state.live.link) {
       state.live.link = new LiveLink({
         onNotice: function (m) { toast(m, true); },
         onStatus: function (st) {
+          txHandleCycleStats(st.final, true);
           if (st.state === 'open') {
             startLiveSession(st);
             setLiveConnecting(false);
@@ -1115,16 +1138,11 @@
             toast('实时总线已连接：' + state.live.channels.map(function (c) { return c.label; }).join(' / '));
             setTimeout(closeLiveDialog, 350);   // 连上就收起对话框，方便去左栏选信号
           } else if (st.state === 'channel_error') {
-            var dead = liveChannelByKey(st.channel_key);
-            if (dead) dead.state = 'error';
-            toast('通道 ' + (dead ? dead.label : (st.channel || '')) + ' 已断开：' +
-              (st.message || '') + '（其余通道继续接收）', true);
-            updateRxChannelInfo([], []);
-            renderTx();
+            liveChannelFailed(st.channel_key, st.message);
           } else if (st.state === 'error') {
             hint.className = 'modal-hint err';
-            hint.textContent = '打开总线失败：' + (st.message || '');
-            toast('打开总线失败：' + (st.message || ''), true);
+            hint.textContent = (state.live.on ? '总线已断开：' : '打开总线失败：') + (st.message || '');
+            toast(hint.textContent, true);
             disconnectLive();
           } else if (st.state === 'closed') {
             disconnectLive();
@@ -1134,7 +1152,20 @@
         },
         onFrames: liveOnFrames,
         onTx: function (ack) { txHandleTxAck(ack); },
+        onCycleLate: function (event) {
+          // An already submitted frame belongs to the retired configuration.
+          toast('旧周期行 ' + event.key + ' · ' + event.channel_key +
+            (event.ok ? ' 在途帧已发出' : ' 在途帧失败：' + event.message), true);
+        },
         onCycleAck: function (ack) {
+          txHandleCycleStats(ack.final, true);
+          if (!ack.ok && ack.key != null) {
+            txRetireRow(txRowByRid(ack.key), ack.message);
+            txRefreshTxHint();
+            renderTx();
+            toast(ack.message, true);
+            return;
+          }
           if (!ack.ok) {
             txMarkCycleRowsError('桥接拒绝周期配置：' + (ack.message || '未知错误'));
             txCycleConnectionLost('桥接拒绝周期配置：' + (ack.message || '未知错误'));
@@ -1147,6 +1178,7 @@
           if (ack.cmd === 'tx_cycle_stop' && !state.tx.cycle) toast('桥接已确认停止周期发送');
         },
         onCycleError: function (event) {
+          txHandleCycleStats(event.final, true);
           txMarkCycleRowsError(event.message || '发送失败');
           txCancelCycle(false);
           renderTx();
@@ -1157,6 +1189,7 @@
           var L = state.live;
           L.rate = s.fps || 0;
           L.dropped = s.dropped || 0;
+          L.txDropped = s.tx_dropped || 0;
           L.totalRx = s.total || 0;
           // 旧桥接没有这些字段：loadPct 保持 null，状态栏标明旧版，
           // 不拿估算冒充实测。
@@ -1167,7 +1200,14 @@
           L.queuePeak = s.queue_peak || 0;
           L.queueMax = s.queue_max || 0;
           L.channelStats = Array.isArray(s.channels) ? s.channels : [];
-          if (L.on) updateLiveStatsBar();
+          if (!L.on) return;
+          L.channelStats.forEach(function (c) {
+            if (c.state === 'error') liveChannelFailed(c.key);
+          });
+          if (L.channels.length && L.channels.every(function (c) { return c.state === 'error'; })) {
+            toast('全部通道已断开', true);
+            disconnectLive();
+          } else updateLiveStatsBar();
         },
         onError: function (m) {
           disconnectLive();
@@ -1323,6 +1363,7 @@
         var seg = ch.label + ' Rx ' + (c.total || 0) + ' · ' + (c.fps || 0) + '/s · 负载 ' +
           (typeof c.load_pct === 'number' ? c.load_pct + '%' : '--');
         if (c.dropped) seg += ' · 丢 ' + c.dropped;
+        if (c.tx_dropped) seg += ' · Tx 记录丢 ' + c.tx_dropped;
         if (c.errors) seg += ' · 错误帧 ' + c.errors;
         if (c.recv_errors) seg += ' · recv异常 ' + c.recv_errors;
         if (ch.state === 'error') seg += ' · 已断开';
@@ -1341,7 +1382,7 @@
           '，队列峰 ' + (c.queue_peak || 0);
       }).join('\n') + '\n总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
         '\n缓冲：窗口 ' + L.frames.length + ' 帧 / 会话 ' + L.session.length + ' 帧';
-      el.classList.toggle('status-warn', !!(L.dropped || L.busErrors || age0 > 3 ||
+      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.busErrors || age0 > 3 ||
         (L.loadPct != null && L.loadPct >= 70) ||
         L.channels.some(function (ch) { return ch.state === 'error'; })));
       return;
@@ -1350,6 +1391,7 @@
     parts.push(L.loadPct != null ? '负载 ' + L.loadPct + '%'
       : '负载 --' + (oldBridge ? '（桥接旧版）' : ''));
     if (L.dropped) parts.push('桥接丢 ' + L.dropped);
+    if (L.txDropped) parts.push('Tx 记录丢 ' + L.txDropped);
     if (L.busErrors) parts.push('错误帧 ' + L.busErrors);
     if (L.recvErrors) parts.push('recv异常 ' + L.recvErrors);
     if (L.queueMax) parts.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
@@ -1364,7 +1406,7 @@
       '\n缓冲：窗口 ' + L.frames.length + ' 帧（滚动截断 ' + L.trimmedWindow +
       '，正常）/ 会话 ' + L.session.length + ' 帧（上限截断 ' + L.trimmedSession + '）' +
       (oldBridge ? '\n桥接版本旧，无负载/错误帧统计，请重新下载 bridge.zip 并重启桥接' : '');
-    el.classList.toggle('status-warn', !!(L.dropped || L.busErrors || age > 3 ||
+    el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.busErrors || age > 3 ||
       (L.loadPct != null && L.loadPct >= 70)));
   }
 
@@ -1377,6 +1419,12 @@
       interface: info.interface || '', channel: info.channel || '', bitrate: info.bitrate || 0
     });
     state.live.channelStats = [];
+    state.live.txDropped = 0;
+    state.tx.rows.forEach(function (r) {
+      var st = txStat(r);
+      st.generation = null;
+      st.generationSent = 0;
+    });
     state.live.rxFilter = 'all';
     state.live.interface = state.live.channels[0].interface;
     state.live.channel = state.live.channels[0].channel;
@@ -3252,8 +3300,9 @@
       hint.style.color = '#999';
       return;
     }
-    var text = '已连接：' + (state.live.channels || []).map(function (c) {
-      return txBusLabel(c);
+    var failed = state.live.channels.some(function (c) { return c.state === 'error'; });
+    var text = (failed ? '通道状态：' : '已连接：') + state.live.channels.map(function (c) {
+      return txBusLabel(c) + (c.state === 'error' ? ' 已断开' : '');
     }).join('；') + '（每行可选通道）';
     if (state.tx.cycle) {
       text += ' · ● 周期发送中 ' + state.tx.cycle.size + ' 条';
@@ -3264,8 +3313,8 @@
       text += ' · 未周期发送';
     }
     hint.textContent = text;
-    hint.title = '已连接：' + (state.live.channels || []).map(function (c) { return txBusFullLabel(c); }).join('；');
-    hint.style.color = 'var(--green)';
+    hint.title = failed ? text : '已连接：' + (state.live.channels || []).map(function (c) { return txBusFullLabel(c); }).join('；');
+    hint.style.color = failed ? 'var(--red)' : 'var(--green)';
   }
   function txStatusInfo(row) {
     var st = txStat(row);
@@ -3336,6 +3385,7 @@
         if (txPendingAcks[i].key === ack.key) { idx = i; break; }
       }
     }
+    if (ack.key != null && idx < 0) return; // FIFO is only for legacy unkeyed acks
     var pending = idx >= 0 ? txPendingAcks.splice(idx, 1)[0] : txPendingAcks.shift();
     var row = pending && pending.row;
     if (ack.ok) {
@@ -3366,21 +3416,29 @@
   }
   // Bridge-side periodic counters. The bridge counter resets on replace /
   // reconnect; credit only the delta so the page total stays cumulative.
-  function txHandleCycleStats(list) {
-    if (!Array.isArray(list) || !state.tx.cycle) return;
+  function txHandleCycleStats(list, final) {
+    if (!Array.isArray(list)) return;
     list.forEach(function (item) {
       var row = txRowByRid(item.key);
-      if (!row || !state.tx.cycle.has(row)) return;
+      if (!row || (!final && !(state.tx.cycle && state.tx.cycle.has(row)))) return;
       var sent = Number(item.sent);
       if (!Number.isFinite(sent) || sent < 0) return;
       var st = txStat(row);
-      if (st.bridgeSent == null) st.count += sent;
+      if (item.generation != null) {
+        if (st.generation != null && item.generation < st.generation) return;
+        if (item.generation !== st.generation) st.generationSent = 0;
+        if (sent < st.generationSent) return;
+        st.count += sent - st.generationSent;
+        st.generationSent = sent;
+        st.generation = item.generation;
+      } else if (st.bridgeSent == null) st.count += sent;
       else if (sent >= st.bridgeSent) st.count += sent - st.bridgeSent;
       else st.count += sent;   // bridge counter restarted
+      if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
+      if (final) { txRefreshRowStatus(row); return; }
       st.bridgeSent = sent;
       st.mode = 'cycle';
       st.error = '';
-      if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
       st.bus = txChannelLabelForRow(row);
       txRefreshRowStatus(row);
     });
@@ -3584,8 +3642,8 @@
     if (state.live.on && row.channelKey && !liveChannelByKey(row.channelKey)) {
       throw new Error('通道未连接：' + row.channelKey + '，请改选已连接通道或先连接该通道');
     }
-    if (state.live.on && row.channelKey) {
-      var target = liveChannelByKey(row.channelKey);
+    if (state.live.on && state.live.channels.length) {
+      var target = liveChannelByKey(row.channelKey) || state.live.channels[0];
       if (target.state === 'error') throw new Error('通道已断开：' + target.label);
     }
     return { row: row, frame: txFrame(row), period: period };
