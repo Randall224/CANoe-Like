@@ -208,6 +208,11 @@ test('live dialog channels are a multi-select dropdown, resizable, labels do not
   assert.match(html, /id="txSelectAll"/);
   assert.match(css, /\.modal-row > span \{/);
   assert.doesNotMatch(css, /\.live-channel-name \{[^}]*ellipsis/);
+  // Channel summary carries per-channel bitrate in parentheses, spaced out.
+  const js = read('app.js');
+  assert.match(js, /channelLabelWithRate\(label, rate\)/);
+  assert.match(js, /picked\.join\(' · '\)/);
+  assert.doesNotMatch(js, /picked\.join\('\+'\)/);
   const { api } = appHarness();
   assert.deepEqual({ ...api.clampLiveDialogSize(10, 10) }, { w: 380, h: 360 });
   assert.deepEqual({ ...api.clampLiveDialogSize(560.4, 520.6) }, { w: 560, h: 521 });

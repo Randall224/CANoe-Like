@@ -391,7 +391,7 @@
     var db = state.dbs[state.dbIndex] || null;
     var tr = state.traces[state.traceIndex] || null;
     setFileChip('chipDbc', db ? db.name : '', db ? db.detail : '');
-    if (state.live.on) setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return c.label; }).join('/') + ')', 'live · WS');
+    if (state.live.on) setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + ')', 'live · WS');
     else setFileChip('chipTrace', tr ? tr.name : '', tr ? tr.detail : '');
   }
   function addDb(name, db) {
@@ -872,16 +872,24 @@
       });
     });
   }
+  function channelLabelWithRate(label, rate) {
+    return label + ' (' + (rate ? txBitrateText(rate) : '波特率未填') + ')';
+  }
   function updateLiveChannelSummary() {
     var el = $('liveChannelSummary'), box = $('liveChannelChoices');
     if (!el || !box || !box.querySelectorAll) return;
-    var picked = [];
+    var picked = [], details = [];
     Array.prototype.forEach.call(box.querySelectorAll('[data-live-channel-key]'), function (row) {
       var check = row.querySelector('input[type="checkbox"]');
-      if (check && check.checked) picked.push(row.dataset.label || row.dataset.channel || '');
+      if (!check || !check.checked) return;
+      var label = row.dataset.label || row.dataset.channel || '';
+      var rate = liveChannelRowBitrate(row);
+      picked.push(channelLabelWithRate(label, rate));
+      details.push(label + ' ' + (row.dataset.interface || '') + ' / ' +
+        (row.dataset.channel || '') + ' (' + (rate ? txBitrateText(rate) : '波特率未填') + ')');
     });
-    el.textContent = picked.length ? picked.join('+') : '未勾选（用手动通道）';
-    el.title = picked.length ? '已选通道：' + picked.join('、') : '未勾选通道，连接时使用手动通道';
+    el.textContent = picked.length ? picked.join(' · ') : '未勾选（用手动通道）';
+    el.title = picked.length ? '已选通道：' + details.join('；') : '未勾选通道，连接时使用手动通道';
   }
   function renderLiveChannelChoices() {
     var box = $('liveChannelChoices');
@@ -1134,7 +1142,7 @@
           }
           if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) {
             state.tx.cycle.forEach(function (entry, row) { txStat(row).error = ''; txRefreshRowStatus(row); });
-            toast('桥接已启动周期发送（' + (state.live.channels || []).map(function (c) { return c.label; }).join('/') + '）');
+            toast('桥接已启动周期发送（' + (state.live.channels || []).map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + '）');
           }
           if (ack.cmd === 'tx_cycle_stop' && !state.tx.cycle) toast('桥接已确认停止周期发送');
         },
@@ -1388,7 +1396,7 @@
     view.clearCursors();
     view.setData([], false);
     view.viewStart = 0; view.viewEnd = state.live.window;
-    setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return c.label; }).join('/') + ')', 'live · WS');
+    setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + ')', 'live · WS');
     setLiveUI(true);
     if (!state.db && !rightVisible('receive') && !rightVisible('transmit')) {
       state.right.selected.receive = true;
@@ -1596,7 +1604,7 @@
     if (!info) return;
     if (state.live.on) {
       var liveChans = state.live.channels || [];
-      info.textContent = '通道：' + liveChans.map(function (c) { return c.label; }).join(' / ');
+      info.textContent = '通道：' + liveChans.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ');
       info.title = '当前接收帧来自哪条 CAN 通道：' +
         liveChans.map(function (c) { return c.label + ' ' + txBusFullLabel(c); }).join('；');
       if (wrap && wrap.classList) wrap.classList.toggle('hidden', liveChans.length <= 1);
@@ -1608,7 +1616,7 @@
         sel.appendChild(allOpt);
         liveChans.forEach(function (c) {
           var opt = document.createElement('option');
-          opt.value = c.key; opt.textContent = c.label;
+          opt.value = c.key; opt.textContent = channelLabelWithRate(c.label, c.bitrate);
           opt.selected = state.live.rxFilter === c.key;
           sel.appendChild(opt);
         });
@@ -2154,6 +2162,12 @@
       if (!rate) return;
       liveLastBitrate = rate;
       if (mgrOk) detectLiveDevices({ bitrate: rate });
+    });
+    // Custom bitrate typing: refresh the summary (with rate) live, without
+    // re-probing devices on every keystroke (that stays on change/blur).
+    $('liveChannelChoices').addEventListener('input', function () {
+      syncLiveChannelSelection();
+      updateLiveChannelSummary();
     });
     $('liveChannelDropdownBtn').addEventListener('click', function () {
       var panel = $('liveChannelPanel');
@@ -3427,7 +3441,7 @@
             opts.map(function (c) {
               return '<option value="' + escapeHtml(c.key) + '"' +
                 (c.key === current ? ' selected' : '') + ' title="' +
-                escapeHtml(c.interface + ' / ' + c.channel) + '">' + escapeHtml(c.label) + '</option>';
+                escapeHtml(c.interface + ' / ' + c.channel + (c.bitrate ? ' (' + txBitrateText(c.bitrate) + ')' : '')) + '">' + escapeHtml(c.label) + '</option>';
             }).join('') + '</select>';
         })() +
         '<span class="tx-id-wrap"><input type="text" class="tx-id-in" data-field="idText" data-idx="' + i + '" value="' + escapeHtml(row.idText) + '" autocomplete="off" title="ID：0x123 或 291；扩展帧可写 0x123x；可从已导入报文补全">' +
