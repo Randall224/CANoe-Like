@@ -2156,10 +2156,10 @@
     var html = '<div class="rx-row' + (rxDir(f) === 'Tx' ? ' rx-row-tx' : '') +
       '" data-rid="' + rid + '" data-dir="' + rxDir(f) + '" style="' + rxRowOrderStyle(key, msg) + '">' +
       '<div class="rx-main"><span class="rx-time">' + f.time.toFixed(3) + '</span>' +
-      '<span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
-      (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-channel" title="' + escapeHtml(rxChannelTitle(f)) + '">' +
       escapeHtml(rxChannelLabel(f)) + '</span>' + rxDirHtml(f) +
+      '<span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
+      (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-id">' + hexId(key) + '</span>' +
       '<span class="rx-name">' + escapeHtml(rxFrameName(msg, f)) + '</span>' +
       '<span class="rx-data">' + txBytesText(f.data || []) + '</span></div>';
@@ -2274,20 +2274,20 @@
         row.dataset.dir = rxDir(f);
         if (rxDir(f) === 'Tx') row.classList.add('rx-row-tx');
         row.style.cssText = rxRowOrderStyle(id, msg);
-        row.innerHTML = '<div class="rx-main"><span class="rx-time"></span><span class="rx-toggle"></span><span class="rx-channel"></span><span class="rx-dir"></span>' +
+        row.innerHTML = '<div class="rx-main"><span class="rx-time"></span><span class="rx-channel"></span><span class="rx-dir"></span><span class="rx-toggle"></span>' +
           '<span class="rx-id">' + hexId(id) + '</span><span class="rx-name"></span><span class="rx-data"></span></div>';
         list.appendChild(row);
       }
       var parts = row.querySelector('.rx-main').children;
       var open = rxIdExpanded.has(key) && sigs.length > 0;
       parts[0].textContent = f.time.toFixed(3);
-      parts[1].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
-      parts[1].textContent = sigs.length ? (open ? '−' : '+') : '';
-      parts[2].textContent = rxChannelLabel(f);
-      parts[2].title = rxChannelTitle(f);
-      parts[3].className = 'rx-dir' + (rxDir(f) === 'Tx' ? ' rx-dir-tx' : '');
-      parts[3].textContent = rxDir(f).toUpperCase();
-      parts[3].title = rxDir(f) === 'Tx' ? '本机发送（已确认发出）' : '总线接收';
+      parts[1].textContent = rxChannelLabel(f);
+      parts[1].title = rxChannelTitle(f);
+      parts[2].className = 'rx-dir' + (rxDir(f) === 'Tx' ? ' rx-dir-tx' : '');
+      parts[2].textContent = rxDir(f).toUpperCase();
+      parts[2].title = rxDir(f) === 'Tx' ? '本机发送（已确认发出）' : '总线接收';
+      parts[3].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
+      parts[3].textContent = sigs.length ? (open ? '−' : '+') : '';
       parts[5].textContent = rxFrameName(msg, f);
       parts[6].textContent = txBytesText(f.data || []);
       var panel = row.querySelector('.rx-sigs');

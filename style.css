@@ -435,7 +435,7 @@ body.drawer-signals #selectedPanel {
 .rx-body {
   --rx-channel-w: calc(var(--vfs) * 4.2); --rx-dir-w: calc(var(--vfs) * 2.6);
   --rx-time-w: calc(var(--vfs) * 5.6); --rx-id-w: calc(var(--vfs) * 7.6); --rx-name-w: calc(var(--vfs) * 10);
-  --signal-indent: calc(var(--message-pad) + var(--rx-time-w) + var(--message-toggle-w) + var(--rx-channel-w) + var(--rx-dir-w) + var(--rx-id-w) + 5 * var(--message-gap));
+  --signal-indent: calc(var(--message-pad) + var(--rx-time-w) + var(--rx-channel-w) + var(--rx-dir-w) + var(--message-toggle-w) + var(--rx-id-w) + 5 * var(--message-gap));
 }
 .tx-body {
   --tx-id-w: calc(var(--vfs) * 7.8); --tx-name-w: calc(var(--vfs) * 8.7); --tx-period-w: calc(var(--vfs) * 4.9);
@@ -459,9 +459,9 @@ body.drawer-signals #selectedPanel {
 }
 .col-resizer:hover::after, .col-resizer.active::after { background: var(--accent); width: 2px; left: 4px; }
 .rx-head span:nth-child(1) { width: var(--rx-time-w); flex: 0 0 var(--rx-time-w); }
-.rx-head span:nth-child(2) { width: var(--message-toggle-w); flex: 0 0 var(--message-toggle-w); }
-.rx-head span:nth-child(3) { width: var(--rx-channel-w); flex: 0 0 var(--rx-channel-w); }
-.rx-head span:nth-child(4) { width: var(--rx-dir-w); flex: 0 0 var(--rx-dir-w); }
+.rx-head span:nth-child(2) { width: var(--rx-channel-w); flex: 0 0 var(--rx-channel-w); }
+.rx-head span:nth-child(3) { width: var(--rx-dir-w); flex: 0 0 var(--rx-dir-w); }
+.rx-head span:nth-child(4) { width: var(--message-toggle-w); flex: 0 0 var(--message-toggle-w); }
 .rx-head span:nth-child(5) { width: var(--rx-id-w); flex: 0 0 var(--rx-id-w); }
 .rx-head span:nth-child(6) { width: var(--rx-name-w); flex: 0 0 var(--rx-name-w); }
 .rx-head span:nth-child(7) { flex: 1; min-width: 50px; }
