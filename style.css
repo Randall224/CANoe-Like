@@ -765,6 +765,9 @@ body.focus-mode .fit-only { display: inline-flex; }
 .live-manual-channel { display: flex; align-items: center; gap: 8px; font-size: 11px; color: #888; }
 .live-manual-channel > span { flex: 0 0 auto; }
 .live-manual-channel input { flex: 1; min-width: 0; }
+.modal-row .live-manual-channel select { width: 118px; flex: 0 1 118px; min-width: 96px; }
+.modal-row .live-manual-channel .live-manual-custom-rate { flex: 0 1 118px; min-width: 88px; }
+.modal-row .live-channel-choice .live-channel-custom-rate { width: 118px; flex: 0 1 118px; min-width: 88px; }
 .live-channel-empty { color: #999; line-height: 1.5; }
 .modal-row input, .modal-row select {
   flex: 1; height: 24px; border: 1px solid #c8c8c8; border-radius: 3px; padding: 0 6px;

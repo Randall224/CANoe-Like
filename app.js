@@ -32,7 +32,8 @@
   var mgrBase = null;        // 本地桥接管理器地址
   var mgrOk = false;                 // 管理器是否可用
   var mgrLegacy = false, mgrCustomBitrate = false, mgrMultiChannel = false, liveManager = null, liveConnecting = false;
-  var liveChannelSelection = new Map();  // key -> {checked, bitrate} across device re-probes
+  var liveChannelSelection = new Map();  // key -> {checked, bitrate, custom} across device re-probes
+  var liveLastBitrate = 250000;  // last rate picked anywhere; seeds newly detected channels
   var liveDeviceProbe = null, liveProbeTail = Promise.resolve();
   var liveDevices = null;    // /api/devices 的硬件列表
   var hwResolve = null;      // “未检测到硬件”询问框的回调
@@ -851,6 +852,13 @@
     }
     return null;
   }
+  function liveChannelRowBitrate(row) {
+    var rate = row.querySelector('select');
+    if (!rate) return 0;
+    if (rate.value !== 'custom') return Number(rate.value) || 0;
+    var custom = row.querySelector('.live-channel-custom-rate');
+    try { return parseLiveBitrate(custom ? custom.value : ''); } catch (e) { return 0; }
+  }
   function syncLiveChannelSelection() {
     var box = $('liveChannelChoices');
     if (!box || !box.querySelectorAll) return;
@@ -859,7 +867,8 @@
       var rate = row.querySelector('select');
       liveChannelSelection.set(row.dataset.liveChannelKey, {
         checked: !!(check && check.checked),
-        bitrate: rate ? Number(rate.value) || 0 : 0
+        bitrate: liveChannelRowBitrate(row),
+        custom: !!(rate && rate.value === 'custom')
       });
     });
   }
@@ -884,8 +893,7 @@
       if (el) el.textContent = '正在检测通道…';
       return;
     }
-    var defaultRate = 250000;
-    try { defaultRate = liveBitrateSettings().bitrate; } catch (e) { /* keep default */ }
+    var defaultRate = liveLastBitrate || 250000;
     var rows = [];
     // First probe with no remembered choice: default-check the first real
     // channel so plain "连接" keeps the old single-bus behaviour. Once the
@@ -901,9 +909,9 @@
         var saved = liveChannelSelection.get(key) || {};
         var checked = !!saved.checked;
         if (defaultFirstReal && d.id !== 'demo') { checked = true; defaultFirstReal = false; }
-        var rate = saved.bitrate || defaultRate;
         var rates = [125000, 250000, 500000, 1000000];
-        if (rates.indexOf(rate) < 0) rates.push(rate);
+        var custom = !!saved.custom || (saved.bitrate && rates.indexOf(saved.bitrate) < 0);
+        var rate = saved.bitrate || (custom ? 0 : defaultRate);
         var label = shortChannelLabel(channel, rows.length);
         rows.push('<div class="live-channel-choice" data-live-channel-key="' + escapeHtml(key) +
           '" data-interface="' + escapeHtml(d.id) + '" data-channel="' + escapeHtml(channel) +
@@ -915,9 +923,15 @@
           '<select title="这条通道的波特率" aria-label="' + escapeHtml(label + ' 波特率') + '"' +
           (state.live.on ? ' disabled' : '') + '>' +
           rates.map(function (r) {
-            return '<option value="' + r + '"' + (r === rate ? ' selected' : '') + '>' +
-              (r % 1000 === 0 ? (r / 1000) + ' kbit/s' : r + ' bit/s') + '</option>';
-          }).join('') + '</select></div>');
+            return '<option value="' + r + '"' + (!custom && r === rate ? ' selected' : '') + '>' +
+              (r / 1000) + ' kbit/s</option>';
+          }).join('') +
+          '<option value="custom"' + (custom ? ' selected' : '') + '>自定义…</option></select>' +
+          '<input type="text" class="live-channel-custom-rate' + (custom ? '' : ' hidden') +
+          '" inputmode="numeric" maxlength="7" placeholder="bit/s" autocomplete="off"' +
+          ' title="这条通道的自定义波特率 (bit/s)" aria-label="' + escapeHtml(label + ' 自定义波特率') + '"' +
+          ' value="' + (custom && rate ? rate : '') + '"' +
+          (state.live.on ? ' disabled' : '') + '></div>');
       });
     });
     box.innerHTML = rows.length ? rows.join('') +
@@ -932,12 +946,11 @@
     Array.prototype.forEach.call(box.querySelectorAll('[data-live-channel-key]'), function (row) {
       var check = row.querySelector('input[type="checkbox"]');
       if (!check || !check.checked) return;
-      var rate = row.querySelector('select');
       out.push({
         key: row.dataset.liveChannelKey,
         interface: row.dataset.interface,
         channel: row.dataset.channel,
-        bitrate: rate ? Number(rate.value) || 250000 : 250000
+        bitrate: liveChannelRowBitrate(row)
       });
     });
     return normalizeLiveChannels(out);
@@ -985,25 +998,29 @@
     }
     return rate;
   }
-  function liveBitrateSettings() {
-    var selected = $('liveBitrate').value, custom = selected === 'custom';
-    var rate = parseLiveBitrate(custom ? $('liveCustomBitrate').value : selected);
+  function manualBitrateSettings() {
+    var selected = $('liveManualBitrate').value, custom = selected === 'custom';
+    var rate = parseLiveBitrate(custom ? $('liveManualCustomBitrate').value : selected);
     if (custom && mgrOk && !mgrCustomBitrate) {
       throw new Error('自定义波特率需要新版 bridge.zip，请更新并重启桥接');
     }
+    liveLastBitrate = rate;
     return { bitrate: rate, customBitrate: custom };
+  }
+  // Hardware probing opens devices at one rate: use the first checked
+  // channel's own rate, else the last rate the user picked.
+  function liveProbeSettings() {
+    syncLiveChannelSelection();
+    var found = 0;
+    liveChannelSelection.forEach(function (saved) {
+      if (!found && saved.checked && saved.bitrate) found = saved.bitrate;
+    });
+    return { bitrate: found || liveLastBitrate || 250000 };
   }
   function detectLiveDevices(settings) {
     if (!mgrOk || state.live.on) return Promise.resolve(false);
     var hint = $('managerHint');
-    try { settings = settings || liveBitrateSettings(); }
-    catch (e) {
-      liveDeviceProbe = null;
-      liveDevices = null;
-      $('liveChannelList').innerHTML = '';
-      hint.className = 'modal-hint err'; hint.textContent = e.message;
-      return Promise.resolve(false);
-    }
+    settings = settings || liveProbeSettings();
     if (liveDeviceProbe && liveDeviceProbe.bitrate === settings.bitrate) return liveDeviceProbe.promise;
     var probe = { bitrate: settings.bitrate };
     liveDeviceProbe = probe;
@@ -1070,8 +1087,8 @@
     liveConnecting = on;
     var locked = on || state.live.on;
     $('liveConnect').disabled = locked;
-    $('liveBitrate').disabled = locked;
-    $('liveCustomBitrate').disabled = locked;
+    $('liveManualBitrate').disabled = locked;
+    $('liveManualCustomBitrate').disabled = locked;
   }
 
   function openLiveLink(url, cfg, hint) {
@@ -1164,13 +1181,27 @@
     if (liveConnecting || state.live.on) return;
     if (mgrLegacy) { toast('请重新下载 bridge.zip 并重启桥接', true); return; }
     var hint = $('liveStatus'), settings;
-    try { settings = liveBitrateSettings(); }
-    catch (e) {
-      hint.className = 'modal-hint err'; hint.textContent = e.message;
-      if ($('liveBitrate').value === 'custom') $('liveCustomBitrate').focus();
-      return;
-    }
     var chosen = selectedLiveChannels();
+    if (chosen.length) {
+      // Each checked channel carries its own bitrate; the manual row's
+      // rate only applies when nothing is checked.
+      if (chosen.some(function (c) { return !c.bitrate; })) {
+        hint.className = 'modal-hint err';
+        hint.textContent = '请为勾选的通道填写 1 至 1000000 之间的自定义波特率 (bit/s)';
+        return;
+      }
+      settings = { bitrate: chosen[0].bitrate,
+        customBitrate: chosen.some(function (c) {
+          return [125000, 250000, 500000, 1000000].indexOf(c.bitrate) < 0;
+        }) };
+    } else {
+      try { settings = manualBitrateSettings(); }
+      catch (e) {
+        hint.className = 'modal-hint err'; hint.textContent = e.message;
+        if ($('liveManualBitrate').value === 'custom') $('liveManualCustomBitrate').focus();
+        return;
+      }
+    }
     if (chosen.length > 1 && mgrOk && !mgrMultiChannel) {
       toast('桥接管理器版本旧，不支持多通道：已退化为单通道（仅连接第一条），请重新下载 bridge.zip 并重启桥接', true);
       chosen = chosen.slice(0, 1);
@@ -2109,9 +2140,20 @@
     $('hwYes').onclick = function () { answerDemo(true); };
     $('hwNo').onclick = function () { answerDemo(false); };
     $('liveIface').onchange = updateDeviceHint;
-    $('liveChannelChoices').addEventListener('change', function () {
+    $('liveChannelChoices').addEventListener('change', function (e) {
       syncLiveChannelSelection();
       updateLiveChannelSummary();
+      var row = e.target.closest ? e.target.closest('[data-live-channel-key]') : null;
+      if (!row || e.target.type === 'checkbox') return;
+      var customInput = row.querySelector('.live-channel-custom-rate');
+      if (e.target.tagName === 'SELECT' && customInput) {
+        customInput.classList.toggle('hidden', e.target.value !== 'custom');
+        if (e.target.value === 'custom') { customInput.focus(); return; }
+      }
+      var rate = liveChannelRowBitrate(row);
+      if (!rate) return;
+      liveLastBitrate = rate;
+      if (mgrOk) detectLiveDevices({ bitrate: rate });
     });
     $('liveChannelDropdownBtn').addEventListener('click', function () {
       var panel = $('liveChannelPanel');
@@ -2133,14 +2175,22 @@
       $('liveChannelDropdownBtn').setAttribute('aria-expanded', 'false');
       $('liveChannelDropdownBtn').focus();
     });
-    $('liveBitrate').onchange = function () {
+    $('liveManualBitrate').onchange = function () {
       var custom = this.value === 'custom';
-      $('liveCustomBitrateRow').classList.toggle('hidden', !custom);
-      if (custom) $('liveCustomBitrate').focus();
-      if (mgrOk) detectLiveDevices();
+      $('liveManualCustomBitrate').classList.toggle('hidden', !custom);
+      if (custom) { $('liveManualCustomBitrate').focus(); return; }
+      try {
+        var settings = manualBitrateSettings();
+        if (mgrOk) detectLiveDevices(settings);
+      } catch (e) { /* standard rates always parse */ }
     };
-    $('liveCustomBitrate').onchange = function () { if (mgrOk) detectLiveDevices(); };
-    $('liveCustomBitrate').onkeydown = function (event) {
+    $('liveManualCustomBitrate').onchange = function () {
+      try {
+        var settings = manualBitrateSettings();
+        if (mgrOk) detectLiveDevices(settings);
+      } catch (e) { /* reported on connect */ }
+    };
+    $('liveManualCustomBitrate').onkeydown = function (event) {
       if (event.key === 'Enter' && !event.isComposing) { event.preventDefault(); connectLive(); }
     };
     window.addEventListener('beforeunload', function () {

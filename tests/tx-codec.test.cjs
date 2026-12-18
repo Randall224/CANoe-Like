@@ -199,6 +199,9 @@ test('live dialog channels are a multi-select dropdown, resizable, labels do not
   const html = read('index.html'), css = read('style.css');
   assert.doesNotMatch(html, /<span>多通道<\/span>/);
   assert.match(html, /<span>通道<\/span>[\s\S]*id="liveChannelDropdownBtn"[\s\S]*id="liveChannelSummary"[\s\S]*id="liveChannelPanel"[^>]*hidden[\s\S]*id="liveChannelChoices"[\s\S]*id="liveChannel"/);
+  // No global default bitrate: manual channel carries its own rate select.
+  assert.doesNotMatch(html, /默认波特率|id="liveBitrate"|id="liveCustomBitrate"/);
+  assert.match(html, /id="liveChannel"[\s\S]*id="liveManualBitrate"[\s\S]*id="liveManualCustomBitrate"/);
   assert.match(css, /\.tx-select-all \{[^}]*width: 100%; max-width: var\(--tx-enable-w\)/);
   assert.doesNotMatch(css, /\.tx-select-all \{[^}]*--tx-enable-w\) \+ 6px/);
   assert.match(html, /id="liveResizeHandle"/);
