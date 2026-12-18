@@ -1140,3 +1140,16 @@ test('checkbox input preceding enum change keeps other rows cycling, raw changes
   input({target:{closest:sel=>sel==='input[data-field]'?period:null}});
   assert.deepEqual(commands.map(x=>x.cmd),['replace','upsert','stop']);
 });
+
+test('Tx and traffic on another bus do not hide a quiet receiver', () => {
+  const {api,step,elements}=appHarness(), l=api.state.live;
+  l.on=true; l.channels=api.normalizeLiveChannels([{},{}]);
+  step(100);
+  api.liveOnFrames([{t:0,ch:0,dir:'Rx'}]);
+  step(4200);
+  api.liveOnFrames([{t:4,ch:0,dir:'Tx',src:'tx'},{t:4,ch:1,dir:'Rx'}]);
+  api.updateLiveStatsBar();
+  const parts=elements.get('statusFrames').textContent.split(' | ');
+  assert.match(parts[0],/CAN1.*距上次 Rx 4.1s/);
+  assert.doesNotMatch(parts[1],/距上次 Rx/);
+});

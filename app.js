@@ -22,7 +22,7 @@
       // 总线观测（桥接 stats + 前端本地计数）
       totalRx: 0, loadPct: null, busErrors: 0, recvErrors: 0,
       queue: 0, queuePeak: 0, queueMax: 0,
-      trimmedWindow: 0, trimmedSession: 0, lastFrameWall: 0 },
+      trimmedWindow: 0, trimmedSession: 0, lastRxWall: 0 },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
     tx: { rows: [], cycle: null }
@@ -1360,14 +1360,14 @@
 
   // 状态栏总线观测：负载率 / 帧率 / 累计 / 丢弃 / 错误帧 / 队列峰值 /
   // 前端截断 / 缓冲占用 / 距上一帧。判断口径：
-  //   负载高 + 桥接丢弃涨 = 桥接或页面跟不上；负载不高但距上帧变长
+  //   负载高 + 桥接丢弃涨 = 桥接或页面跟不上；负载不高但距上次 Rx 变长
   //   = 总线本身没帧或驱动停摆；错误帧涨 = 物理层/波特率问题；
   //   窗口截断是正常滚动，会话截断才是早期数据被丢。
   function updateLiveStatsBar() {
     var L = state.live, el = $('statusFrames');
     if (!el || !L.on) return;
     var oldBridge = !(L.link && L.link.supportsBusStats);
-    var age0 = L.lastFrameWall ? (performance.now() - L.lastFrameWall) / 1000 : 0;
+    var now = performance.now(), stale = false;
     if ((L.channels || []).length > 1) {
       var byKey = {};
       (L.channelStats || []).forEach(function (c) { byKey[c.key] = c; });
@@ -1379,13 +1379,15 @@
         if (c.tx_dropped) seg += ' · Tx 记录丢 ' + c.tx_dropped;
         if (c.errors) seg += ' · 错误帧 ' + c.errors;
         if (c.recv_errors) seg += ' · recv异常 ' + c.recv_errors;
+        var quiet = ch.lastRxWall == null ? 0 : (now - ch.lastRxWall) / 1000;
         if (ch.state === 'error') seg += ' · 已断开';
+        else if (quiet > 1) seg += ' · 距上次 Rx ' + quiet.toFixed(1) + 's';
+        if (quiet > 3) stale = true;
         return seg;
       });
       if (L.rejected) segments.push('未知通道拒收 ' + L.rejected);
       if (L.queueMax) segments.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
       if (L.trimmedSession) segments.push('会话截断 ' + L.trimmedSession);
-      if (age0 > 1) segments.push('距上帧 ' + age0.toFixed(1) + 's');
       el.textContent = segments.join(' | ');
       el.title = L.channels.map(function (ch) {
         var c = byKey[ch.key] || {};
@@ -1396,7 +1398,7 @@
           '，队列峰 ' + (c.queue_peak || 0);
       }).join('\n') + '\n总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
         '\n缓冲：窗口 ' + L.frames.length + ' 帧 / 会话 ' + L.session.length + ' 帧';
-      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || age0 > 3 ||
+      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || stale ||
         (L.loadPct != null && L.loadPct >= 70) ||
         L.channels.some(function (ch) { return ch.state === 'error'; })));
       return;
@@ -1411,8 +1413,8 @@
     if (L.rejected) parts.push('未知通道拒收 ' + L.rejected);
     if (L.queueMax) parts.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
     if (L.trimmedSession) parts.push('会话截断 ' + L.trimmedSession);
-    var age = L.lastFrameWall ? (performance.now() - L.lastFrameWall) / 1000 : 0;
-    if (age > 1) parts.push('距上帧 ' + age.toFixed(1) + 's');
+    var age = (now - L.lastRxWall) / 1000;
+    if (age > 1) parts.push('距上次 Rx ' + age.toFixed(1) + 's');
     el.textContent = parts.join(' · ');
     el.title = '总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
       (L.bitrate ? '，波特率 ' + L.bitrate + ' bit/s' : '') +
@@ -1452,7 +1454,8 @@
     state.live.loadPct = null; state.live.busErrors = 0; state.live.recvErrors = 0;
     state.live.queue = 0; state.live.queuePeak = 0; state.live.queueMax = 0;
     state.live.trimmedWindow = 0; state.live.trimmedSession = 0;
-    state.live.lastFrameWall = performance.now();
+    state.live.lastRxWall = performance.now();
+    state.live.channels.forEach(function (c) { c.lastRxWall = state.live.lastRxWall; });
     state.frames = state.live.frames;
     state.framesById = new Map();
     state.time = 0; state.firstTime = 0; state.lastTime = 0; state.currentIndex = -1;
@@ -1551,7 +1554,7 @@
   }
   function liveOnFrames(items) {
     if (!state.live.on || !items || !items.length) return;
-    state.live.lastFrameWall = performance.now();
+    var receivedAt = performance.now();
     var arr = state.live.frames, ses = state.live.session;
     for (var i = 0; i < items.length; i++) {
       var f = items[i];
@@ -1568,6 +1571,7 @@
         { key: channelKeyFor(state.live.interface, state.live.channel), index: 0,
           interface: state.live.interface, channel: state.live.channel,
           bitrate: state.live.bitrate, label: shortChannelLabel(state.live.channel) };
+      if (f.dir !== 'Tx') chan.lastRxWall = state.live.lastRxWall = receivedAt;
       var fr = {
         time: f.t, channel: chan.index + 1, id: f.id, extended: !!f.ext,
         channelKey: chan.key,
@@ -1601,7 +1605,7 @@
   }
   function liveTick() {
     if (!state.live.on) return;
-    updateLiveStatsBar();   // 距上帧时长靠这里刷新，停帧时也要看得见
+    updateLiveStatsBar();   // 距上次 Rx 时长靠这里刷新，停帧时也要看得见
     var arr = state.live.frames;
     if (!arr.length) return;
     var last = arr[arr.length - 1].time;
