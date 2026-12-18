@@ -40,7 +40,8 @@
          "queue":0,"queue_peak":12,"queue_max":50000,"bitrate":250000,
          "tx_cycle":[{"key":1,"sent":10,"last_sent_at":1700000000.0,"period_ms":100}]}
         # total/fps 只计接收；load_pct 为总线负载估算（收+发，口径见 frame_bits），
-        # dropped=桥接队列满丢弃，errors=总线错误帧，queue_peak=统计窗内队列峰值
+        # dropped=桥接丢弃的 Rx，tx_dropped / echo_dropped 单列发送记录和驱动回显丢弃，
+        # errors=总线错误帧，queue_peak=统计窗内队列峰值
         {"type":"tx","ok":true,"id":256,"key":1,"target":"bus"}
 """
 
@@ -94,7 +95,7 @@ except ImportError:
 
 from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
 
-BRIDGE_VERSION = "1.7"
+BRIDGE_VERSION = "1.8"
 BUS_STATS_CAPABILITY = "bus_stats_v1"
 MULTI_CHANNEL_CAPABILITY = "multi_channel_v1"
 MAX_CHANNELS = 8
