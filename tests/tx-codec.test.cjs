@@ -86,7 +86,7 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -177,6 +177,35 @@ test('receive header puts Time first and every column has a resizer', () => {
   const cols = [...head.matchAll(/data-col="(\w+)"/g)].map(m => m[1]);
   assert.deepEqual(cols, ['time', 'channel', 'dir', 'id', 'name', 'data']);
   for (const col of cols) assert.match(head, new RegExp('data-resize-col="rx:' + col + '"'));
+});
+
+test('transmit select-all toggles every row and reports partial state', () => {
+  const { api } = appHarness();
+  const a = { ...row('0x123', 'AA'), enabled: false };
+  const b = { ...row('0x124', 'BB'), enabled: true };
+  api.state.tx.rows = [a, b];
+  assert.equal(api.txSelectAllState(), 'partial');
+  api.txToggleSelectAll();
+  assert.deepEqual(api.state.tx.rows.map(r => r.enabled), [true, true]);
+  assert.equal(api.txSelectAllState(), 'all');
+  api.txToggleSelectAll();
+  assert.deepEqual(api.state.tx.rows.map(r => r.enabled), [false, false]);
+  assert.equal(api.txSelectAllState(), 'none');
+  api.state.tx.rows = [];
+  assert.equal(api.txSelectAllState(), 'none');
+});
+
+test('live dialog merges channels into one list, is resizable, labels do not truncate', () => {
+  const html = read('index.html'), css = read('style.css');
+  assert.doesNotMatch(html, /<span>多通道<\/span>/);
+  assert.match(html, /<span>通道<\/span>[\s\S]*id="liveChannelChoices"[\s\S]*id="liveChannel"/);
+  assert.match(html, /id="liveResizeHandle"/);
+  assert.match(html, /id="txSelectAll"/);
+  assert.match(css, /\.modal-row > span \{/);
+  assert.doesNotMatch(css, /\.live-channel-name \{[^}]*ellipsis/);
+  const { api } = appHarness();
+  assert.deepEqual({ ...api.clampLiveDialogSize(10, 10) }, { w: 380, h: 360 });
+  assert.deepEqual({ ...api.clampLiveDialogSize(560.4, 520.6) }, { w: 560, h: 521 });
 });
 
 test('cycle status shows bridge counts cumulatively and clears on stop', () => {

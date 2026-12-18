@@ -275,7 +275,7 @@
                 <button class="play-btn" id="txStopCycle">停止周期</button>
                 <span class="tx-hint" id="txHint">未连接 Real Bus</span>
               </div>
-              <div class="tx-head"><span></span><span>✓</span><span data-col="channel">通道</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
+              <div class="tx-head"><span></span><span><button type="button" class="tx-select-all" id="txSelectAll" title="全选 / 取消全选发送报文" aria-label="全选 / 取消全选发送报文" aria-pressed="false">✓</button></span><span data-col="channel">通道</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
               <div class="tx-list" id="txList"></div>
             </div>
           </div>
@@ -313,7 +313,7 @@
 
 <!-- 实时总线连接对话框（本地桥接管理器自动启动 can_bridge.py） -->
 <div class="modal hidden" id="liveDialog">
-  <div class="modal-box">
+  <div class="modal-box live-box" id="liveBox">
     <div class="modal-head">
       <span>连接实时总线</span>
       <button class="modal-x" id="liveClose" title="关闭">×</button>
@@ -337,13 +337,18 @@
         </select>
         <button class="mini-btn hidden" id="btnDetectDevices" type="button">检测设备</button>
       </label>
-      <label class="modal-row"><span>通道</span><input type="text" id="liveChannel" list="liveChannelList" placeholder="PCAN_USBBUS1 / 0 / COM3"><datalist id="liveChannelList"></datalist></label>
-      <div class="modal-row live-channels-row"><span>多通道</span>
-        <div class="live-channel-choices" id="liveChannelChoices">
-          <div class="live-channel-empty">检测设备后可勾选多条通道同时连接；不勾选则按上面的接口/通道单连接。</div>
+      <div class="modal-row live-channels-row"><span>通道</span>
+        <div class="live-channel-area">
+          <div class="live-channel-choices" id="liveChannelChoices">
+            <div class="live-channel-empty">正在检测通道…勾选一条即单连接，勾选多条即同时连接。</div>
+          </div>
+          <label class="live-manual-channel" title="未勾选任何通道时，按接口 + 这里填写的通道名连接（手动填通道名时用）">
+            <span>手动通道</span>
+            <input type="text" id="liveChannel" list="liveChannelList" placeholder="未勾选时使用，如 PCAN_USBBUS1 / 0 / COM3"><datalist id="liveChannelList"></datalist>
+          </label>
         </div>
       </div>
-      <label class="modal-row"><span>波特率</span>
+      <label class="modal-row"><span>默认波特率</span>
         <select id="liveBitrate">
           <option value="125000">125 kbit/s</option>
           <option value="250000" selected>250 kbit/s</option>
@@ -377,6 +382,7 @@
       <button class="play-btn" id="liveConnect">连接</button>
       <button class="play-btn" id="liveDisconnect">断开</button>
     </div>
+    <div class="live-resize-handle" id="liveResizeHandle" title="拖动调整窗口大小"></div>
   </div>
 </div>
 

@@ -701,7 +701,56 @@
       }).finally(function () { clearTimeout(timer); });
   }
 
+  // Connection dialog size: drag the bottom-right handle, remembered in
+  // localStorage (one overwritten slot, like column widths).
+  var LIVE_DIALOG_SIZE_KEY = 'canoe-like.liveDialogSize.v1';
+  function clampLiveDialogSize(w, h) {
+    var maxW = Math.max(380, (window.innerWidth || 1024) - 24);
+    var maxH = Math.max(360, (window.innerHeight || 768) - 24);
+    return { w: Math.round(clampNum(w, 380, maxW)), h: Math.round(clampNum(h, 360, maxH)) };
+  }
+  function applyLiveDialogSize(size) {
+    var box = $('liveBox');
+    if (!box || !box.style) return;
+    var s = clampLiveDialogSize(size.w, size.h);
+    box.style.width = s.w + 'px';
+    box.style.height = s.h + 'px';
+  }
+  function restoreLiveDialogSize() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(LIVE_DIALOG_SIZE_KEY) || 'null');
+      if (saved && isFinite(saved.w) && isFinite(saved.h)) applyLiveDialogSize(saved);
+    } catch (err) { /* private mode: default size */ }
+  }
+  function bindLiveDialogResize() {
+    restoreLiveDialogSize();
+    var handle = $('liveResizeHandle'), box = $('liveBox');
+    if (!handle || !handle.addEventListener || !box) return;
+    handle.addEventListener('mousedown', function (e) {
+      e.preventDefault();
+      var rect = box.getBoundingClientRect();
+      var x0 = e.clientX, y0 = e.clientY, w0 = rect.width, h0 = rect.height, size = null;
+      document.body.style.cursor = 'nwse-resize';
+      function move(ev) {
+        size = clampLiveDialogSize(w0 + ev.clientX - x0, h0 + ev.clientY - y0);
+        box.style.width = size.w + 'px';
+        box.style.height = size.h + 'px';
+      }
+      function up() {
+        document.body.style.cursor = '';
+        document.removeEventListener('mousemove', move);
+        document.removeEventListener('mouseup', up);
+        if (size) {
+          try { localStorage.setItem(LIVE_DIALOG_SIZE_KEY, JSON.stringify(size)); } catch (err) {}
+        }
+      }
+      document.addEventListener('mousemove', move);
+      document.addEventListener('mouseup', up);
+    });
+  }
+
   function openLiveDialog() {
+    restoreLiveDialogSize();
     $('liveDialog').classList.remove('hidden');
     $('liveStatus').textContent = state.live.on ? '已连接（点“断开”结束）' : '未连接';
     $('liveStatus').className = 'modal-hint' + (state.live.on ? ' ok' : '');
@@ -815,12 +864,17 @@
     if (!box) return;
     syncLiveChannelSelection();
     if (!liveDevices) {
-      box.innerHTML = '<div class="live-channel-empty">检测设备后可勾选多条通道同时连接；不勾选则按上面的接口/通道单连接。</div>';
+      box.innerHTML = '<div class="live-channel-empty">正在检测通道…勾选一条即单连接，勾选多条即同时连接；不勾选则用下面的手动通道。</div>';
       return;
     }
     var defaultRate = 250000;
     try { defaultRate = liveBitrateSettings().bitrate; } catch (e) { /* keep default */ }
     var rows = [];
+    // First probe with no remembered choice: default-check the first real
+    // channel so plain "连接" keeps the old single-bus behaviour. Once the
+    // user has touched any checkbox the map is non-empty and their choice
+    // (including unchecking everything for manual entry) is respected.
+    var defaultFirstReal = liveChannelSelection.size === 0;
     liveDevices.forEach(function (d) {
       var chans = (d.channels && d.channels.length) ? d.channels
         : (d.id === 'demo' ? ['demo1', 'demo2'] : []);
@@ -828,6 +882,8 @@
       chans.forEach(function (channel) {
         var key = channelKeyFor(d.id, channel);
         var saved = liveChannelSelection.get(key) || {};
+        var checked = !!saved.checked;
+        if (defaultFirstReal && d.id !== 'demo') { checked = true; defaultFirstReal = false; }
         var rate = saved.bitrate || defaultRate;
         var rates = [125000, 250000, 500000, 1000000];
         if (rates.indexOf(rate) < 0) rates.push(rate);
@@ -835,7 +891,7 @@
         rows.push('<div class="live-channel-choice" data-live-channel-key="' + escapeHtml(key) +
           '" data-interface="' + escapeHtml(d.id) + '" data-channel="' + escapeHtml(channel) + '">' +
           '<label title="' + escapeHtml(d.label + ' / ' + channel) + '">' +
-          '<input type="checkbox"' + (saved.checked ? ' checked' : '') + (state.live.on ? ' disabled' : '') + '>' +
+          '<input type="checkbox"' + (checked ? ' checked' : '') + (state.live.on ? ' disabled' : '') + '>' +
           '<span class="live-channel-name"><b>' + escapeHtml(label) + '</b> ' +
           escapeHtml(d.label + ' / ' + channel) + '</span></label>' +
           '<select title="这条通道的波特率" aria-label="' + escapeHtml(label + ' 波特率') + '"' +
@@ -847,7 +903,7 @@
       });
     });
     box.innerHTML = rows.length ? rows.join('') +
-      '<div class="live-channel-empty">勾选多条即同时连接；不勾选则按上面的接口/通道单连接（默认与以前一致）。</div>'
+      '<div class="live-channel-empty">勾选一条即单连接，勾选多条即同时连接；全部不勾选则按接口 + 手动通道连接。</div>'
       : '<div class="live-channel-empty">没有检测到可用通道；可改用演示信号，或检查硬件后重新检测。</div>';
   }
   function selectedLiveChannels() {
@@ -1690,10 +1746,10 @@
     { cat: 'Receive', title: '列表与播放位置的关系', body: '导入日志后先铺满整份；按 Start 从头回放时列表回到跟随播放位置、随播放重新积累（All data 一次铺满）。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚展开的行被新帧顶掉。' },
     { cat: 'Receive', title: '列表字号', body: 'Receive 与 Transmit 标题栏各有 <b>A− / 自 / A+</b>：A−、A+ 手动增减一档，中间的「自」恢复成<b>随窗口宽度自适应</b>（默认）。手动调过之后「自」会高亮，点一下回到自适应，列宽与行高都会跟着字号走。' },
 
-    { cat: 'Transmit', title: '发送列表', body: '每行含使能、<b>发送通道</b>（CAN1/CAN2…，多通道连接时逐行选发往哪条总线，选择随配置保存）、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms 与<b>发送状态</b>（累计已确认帧数、最近发送时间、周期发送中标识、失败原因）；工具栏标明已连接通道。可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
+    { cat: 'Transmit', title: '发送列表', body: '每行含使能、<b>发送通道</b>（CAN1/CAN2…，多通道连接时逐行选发往哪条总线，选择随配置保存）、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms 与<b>发送状态</b>（累计已确认帧数、最近发送时间、周期发送中标识、失败原因）；工具栏标明已连接通道。表头 ✓ 按钮<b>全选 / 取消全选</b>（全选高亮、部分选中黄色）。可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
     { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，以 <code>信号名 = 输入框</code> 显示（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
 
-    { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。在<b>多通道</b>列表勾选多条通道（每条可设波特率）即同时连接，Receive 按 CAN1/CAN2 区分并可过滤，状态栏分通道显示负载/丢帧；不勾选则按接口/通道单连接。demo 提供两条演示通道。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
+    { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。在<b>通道</b>列表勾选一条即单连接、勾选多条即同时连接（每条可设波特率，默认勾选第一条真实通道），Receive 按 CAN1/CAN2 区分并可过滤，状态栏分通道显示负载/丢帧；全部不勾选则按接口 + 手动通道连接。连接窗口右下角可拖动调大小并记住。demo 提供两条演示通道。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
     { cat: 'Real Bus', title: '实时模式的行为', body: 'Image 按「显示窗口」（5 / 10 / 30 / 60 s）滚动，回放按钮禁用；游标、区域放大、纵轴含义照常可用；Transmit 可单次 / 周期真实发送；Receive 显示实时帧，展开同样能解码信号。断开后这段数据会留成「实时会话」快照。' },
 
     { cat: '布局与全屏', title: '面板折叠与竖栏', body: '每栏标题栏左侧的 ‹ 可折叠；左右两栏折叠后<b>共用左侧一条竖栏</b>，点竖栏里的名字就能展开对应面板。' },
@@ -2022,6 +2078,7 @@
       if (e.key === 'Escape') { e.stopPropagation(); closeHelp(); }
     });
     $('btnRealBus').onclick = openLiveDialog;
+    bindLiveDialogResize();
     $('liveClose').onclick = closeLiveDialog;
     $('liveDialog').addEventListener('mousedown', function (e) {
       if (e.target.id === 'liveDialog') closeLiveDialog();
@@ -3222,10 +3279,38 @@
       txRefreshRowStatus(row);
     });
   }
+  // Header select-all: none / partial / all, colour-coded. Clicking when
+  // not all enabled enables every row; clicking when all enabled disables
+  // every row. Goes through txSetRowEnabled so a running cycle upserts /
+  // removes rows exactly like manual toggling.
+  function txSelectAllState() {
+    var rows = state.tx.rows;
+    if (!rows.length) return 'none';
+    var on = rows.filter(function (row) { return row.enabled; }).length;
+    return on === 0 ? 'none' : (on === rows.length ? 'all' : 'partial');
+  }
+  function txSyncSelectAll() {
+    var btn = $('txSelectAll');
+    if (!btn || !btn.classList) return;
+    var st = txSelectAllState();
+    btn.classList.toggle('all', st === 'all');
+    btn.classList.toggle('partial', st === 'partial');
+    btn.disabled = !state.tx.rows.length;
+    btn.title = st === 'all' ? '取消全选发送报文' : '全选发送报文';
+    if (btn.setAttribute) btn.setAttribute('aria-pressed', st === 'all' ? 'true' : 'false');
+  }
+  function txToggleSelectAll() {
+    if (!state.tx.rows.length) return;
+    var target = txSelectAllState() !== 'all';
+    state.tx.rows.slice().forEach(function (row) { txSetRowEnabled(row, target); });
+    renderTx();
+    txSaveSoon();
+  }
   function renderTx() {
     txSaveSoon();   // every structural change re-renders; typing hooks save too
     var list = $('txList'), rows = state.tx.rows;
     $('txMeta').textContent = rows.length + ' messages';
+    txSyncSelectAll();
     if (!rows.length) {
       list.innerHTML = '<div class="tx-empty">还没有发送报文。<br>点「添加」新建一行，填 ID / Data / 周期；ID 在 DBC 中时可展开按信号名赋值。<br>发送配置会自动保存在本机浏览器，刷新后恢复。</div>';
       return;
@@ -3823,6 +3908,7 @@
       this.value = '';   // allow re-importing the same file
       if (file) txImportConfigFile(file);
     };
+    $('txSelectAll').onclick = txToggleSelectAll;
     $('txSendOnce').onclick = txSendOnce;
     $('txCycle').onclick = txStartCycle;
     $('txStopCycle').onclick = txStopCycle;
@@ -3833,6 +3919,7 @@
         if (!checkedRow) return;
         check.checked = txSetRowEnabled(checkedRow, check.checked);
         check.closest('.tx-row').classList.toggle('tx-cycle-on', !!(state.tx.cycle && state.tx.cycle.has(checkedRow)));
+        txSyncSelectAll();
         txSaveSoon();
         return;
       }
