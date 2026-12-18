@@ -18,7 +18,7 @@
     sigNameW: null,                                // 信号名列宽（拖拽后固定，null = 按内容自适应）
     uiFont: { rx: null, tx: null },                // Receive / Transmit 字号（null = 随窗口自适应）
     tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
-    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0,
+    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0, channels: [], channelStats: [], rxFilter: 'all',
       // 总线观测（桥接 stats + 前端本地计数）
       totalRx: 0, loadPct: null, busErrors: 0, recvErrors: 0,
       queue: 0, queuePeak: 0, queueMax: 0,
@@ -31,7 +31,8 @@
   var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
   var mgrBase = null;        // 本地桥接管理器地址
   var mgrOk = false;                 // 管理器是否可用
-  var mgrLegacy = false, mgrCustomBitrate = false, liveManager = null, liveConnecting = false;
+  var mgrLegacy = false, mgrCustomBitrate = false, mgrMultiChannel = false, liveManager = null, liveConnecting = false;
+  var liveChannelSelection = new Map();  // key -> {checked, bitrate} across device re-probes
   var liveDeviceProbe = null, liveProbeTail = Promise.resolve();
   var liveDevices = null;    // /api/devices 的硬件列表
   var hwResolve = null;      // “未检测到硬件”询问框的回调
@@ -389,7 +390,7 @@
     var db = state.dbs[state.dbIndex] || null;
     var tr = state.traces[state.traceIndex] || null;
     setFileChip('chipDbc', db ? db.name : '', db ? db.detail : '');
-    if (state.live.on) setFileChip('chipTrace', '实时总线 (' + state.live.interface + ')', 'live · WS');
+    if (state.live.on) setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return c.label; }).join('/') + ')', 'live · WS');
     else setFileChip('chipTrace', tr ? tr.name : '', tr ? tr.detail : '');
   }
   function addDb(name, db) {
@@ -713,7 +714,7 @@
   }
 
   function probeManager() {
-    mgrOk = false; mgrLegacy = false; mgrCustomBitrate = false;
+    mgrOk = false; mgrLegacy = false; mgrCustomBitrate = false; mgrMultiChannel = false;
     liveDeviceProbe = null;
     var hint = $('managerHint');
     hint.className = 'modal-hint'; hint.textContent = '正在检测桥接管理器…';
@@ -732,6 +733,7 @@
       }
       mgrOk = true;
       mgrCustomBitrate = res.data.custom_bitrate === true;
+      mgrMultiChannel = res.data.multi_channel === true;
       setGrantHint(false);
       setSetupHint(false);
       hint.className = 'modal-hint ok';
@@ -762,6 +764,108 @@
       if (liveDevices[i].id === id) return liveDevices[i];
     }
     return null;
+  }
+  // ---- Multi-channel identity ----
+  // A channel key is stable across reconnects (interface|device channel),
+  // so Transmit rows can remember their destination bus in the saved
+  // config. Display stays CAN1/CAN2: natural device numbering when it is
+  // unambiguous, selection order when two buses would share a short name.
+  function channelKeyFor(iface, channel) {
+    return String(iface || 'demo') + '|' + String(channel == null ? '' : channel);
+  }
+  function normalizeLiveChannels(list, fallback) {
+    var raw = Array.isArray(list) && list.length ? list : (fallback ? [fallback] : []);
+    var channels = raw.slice(0, 8).map(function (c, i) {
+      var iface = String(c.interface || 'demo').toLowerCase();
+      var channel = c.channel == null ? '' : String(c.channel);
+      if (iface === 'demo' && !channel) channel = 'demo' + (i + 1);
+      return {
+        key: String(c.key || c.channel_key || channelKeyFor(iface, channel)),
+        index: i, interface: iface, channel: channel,
+        bitrate: Number(c.bitrate) || 0,
+        state: c.state || 'open'
+      };
+    });
+    var labels = channels.map(function (c, i) { return shortChannelLabel(c.channel, i); });
+    var dup = labels.some(function (label, i) { return labels.indexOf(label) !== i; });
+    channels.forEach(function (c, i) { c.label = dup ? 'CAN' + (i + 1) : labels[i]; });
+    return channels;
+  }
+  function liveChannelByKey(key) {
+    var channels = state.live.channels || [];
+    for (var i = 0; i < channels.length; i++) {
+      if (channels[i].key === key) return channels[i];
+    }
+    return null;
+  }
+  function syncLiveChannelSelection() {
+    var box = $('liveChannelChoices');
+    if (!box || !box.querySelectorAll) return;
+    Array.prototype.forEach.call(box.querySelectorAll('[data-live-channel-key]'), function (row) {
+      var check = row.querySelector('input[type="checkbox"]');
+      var rate = row.querySelector('select');
+      liveChannelSelection.set(row.dataset.liveChannelKey, {
+        checked: !!(check && check.checked),
+        bitrate: rate ? Number(rate.value) || 0 : 0
+      });
+    });
+  }
+  function renderLiveChannelChoices() {
+    var box = $('liveChannelChoices');
+    if (!box) return;
+    syncLiveChannelSelection();
+    if (!liveDevices) {
+      box.innerHTML = '<div class="live-channel-empty">检测设备后可勾选多条通道同时连接；不勾选则按上面的接口/通道单连接。</div>';
+      return;
+    }
+    var defaultRate = 250000;
+    try { defaultRate = liveBitrateSettings().bitrate; } catch (e) { /* keep default */ }
+    var rows = [];
+    liveDevices.forEach(function (d) {
+      var chans = (d.channels && d.channels.length) ? d.channels
+        : (d.id === 'demo' ? ['demo1', 'demo2'] : []);
+      if (d.id !== 'demo' && !d.available) return;
+      chans.forEach(function (channel) {
+        var key = channelKeyFor(d.id, channel);
+        var saved = liveChannelSelection.get(key) || {};
+        var rate = saved.bitrate || defaultRate;
+        var rates = [125000, 250000, 500000, 1000000];
+        if (rates.indexOf(rate) < 0) rates.push(rate);
+        var label = shortChannelLabel(channel, rows.length);
+        rows.push('<div class="live-channel-choice" data-live-channel-key="' + escapeHtml(key) +
+          '" data-interface="' + escapeHtml(d.id) + '" data-channel="' + escapeHtml(channel) + '">' +
+          '<label title="' + escapeHtml(d.label + ' / ' + channel) + '">' +
+          '<input type="checkbox"' + (saved.checked ? ' checked' : '') + (state.live.on ? ' disabled' : '') + '>' +
+          '<span class="live-channel-name"><b>' + escapeHtml(label) + '</b> ' +
+          escapeHtml(d.label + ' / ' + channel) + '</span></label>' +
+          '<select title="这条通道的波特率" aria-label="' + escapeHtml(label + ' 波特率') + '"' +
+          (state.live.on ? ' disabled' : '') + '>' +
+          rates.map(function (r) {
+            return '<option value="' + r + '"' + (r === rate ? ' selected' : '') + '>' +
+              (r % 1000 === 0 ? (r / 1000) + ' kbit/s' : r + ' bit/s') + '</option>';
+          }).join('') + '</select></div>');
+      });
+    });
+    box.innerHTML = rows.length ? rows.join('') +
+      '<div class="live-channel-empty">勾选多条即同时连接；不勾选则按上面的接口/通道单连接（默认与以前一致）。</div>'
+      : '<div class="live-channel-empty">没有检测到可用通道；可改用演示信号，或检查硬件后重新检测。</div>';
+  }
+  function selectedLiveChannels() {
+    syncLiveChannelSelection();
+    var box = $('liveChannelChoices'), out = [];
+    if (!box || !box.querySelectorAll) return out;
+    Array.prototype.forEach.call(box.querySelectorAll('[data-live-channel-key]'), function (row) {
+      var check = row.querySelector('input[type="checkbox"]');
+      if (!check || !check.checked) return;
+      var rate = row.querySelector('select');
+      out.push({
+        key: row.dataset.liveChannelKey,
+        interface: row.dataset.interface,
+        channel: row.dataset.channel,
+        bitrate: rate ? Number(rate.value) || 250000 : 250000
+      });
+    });
+    return normalizeLiveChannels(out);
   }
   function updateDeviceHint() {
     $('liveSocketcanRateHint').classList.toggle('hidden', $('liveIface').value !== 'socketcan');
@@ -858,6 +962,7 @@
       if (connectedId) sel.value = connectedId;
       else if (keep) sel.value = keep;
       updateDeviceHint();
+      renderLiveChannelChoices();
       return true;
     }).catch(function (e) {
       if (liveDeviceProbe === probe) {
@@ -897,16 +1002,25 @@
   function openLiveLink(url, cfg, hint) {
     if (!state.live.link) {
       state.live.link = new LiveLink({
+        onNotice: function (m) { toast(m, true); },
         onStatus: function (st) {
           if (st.state === 'open') {
             startLiveSession(st);
             setLiveConnecting(false);
             hint.className = 'modal-hint ok';
-            hint.textContent = '已连接：' + st.interface +
-              (st.channel ? ' / ' + st.channel : '') +
-              (st.bitrate ? ' @ ' + st.bitrate + ' bit/s' : '');
-            toast('实时总线已连接：' + st.interface);
+            hint.textContent = '已连接：' + state.live.channels.map(function (c) {
+              return c.label + ' ' + c.interface + (c.channel ? ' / ' + c.channel : '') +
+                (c.bitrate ? ' @ ' + c.bitrate + ' bit/s' : '');
+            }).join('；');
+            toast('实时总线已连接：' + state.live.channels.map(function (c) { return c.label; }).join(' / '));
             setTimeout(closeLiveDialog, 350);   // 连上就收起对话框，方便去左栏选信号
+          } else if (st.state === 'channel_error') {
+            var dead = liveChannelByKey(st.channel_key);
+            if (dead) dead.state = 'error';
+            toast('通道 ' + (dead ? dead.label : (st.channel || '')) + ' 已断开：' +
+              (st.message || '') + '（其余通道继续接收）', true);
+            updateRxChannelInfo([], []);
+            renderTx();
           } else if (st.state === 'error') {
             hint.className = 'modal-hint err';
             hint.textContent = '打开总线失败：' + (st.message || '');
@@ -928,7 +1042,7 @@
           }
           if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) {
             state.tx.cycle.forEach(function (entry, row) { txStat(row).error = ''; txRefreshRowStatus(row); });
-            toast('桥接已启动周期发送 → ' + txBusLabel());
+            toast('桥接已启动周期发送（' + (state.live.channels || []).map(function (c) { return c.label; }).join('/') + '）');
           }
           if (ack.cmd === 'tx_cycle_stop' && !state.tx.cycle) toast('桥接已确认停止周期发送');
         },
@@ -952,6 +1066,7 @@
           L.queue = s.queue || 0;
           L.queuePeak = s.queue_peak || 0;
           L.queueMax = s.queue_max || 0;
+          L.channelStats = Array.isArray(s.channels) ? s.channels : [];
           if (L.on) updateLiveStatsBar();
         },
         onError: function (m) {
@@ -980,11 +1095,28 @@
       if ($('liveBitrate').value === 'custom') $('liveCustomBitrate').focus();
       return;
     }
+    var chosen = selectedLiveChannels();
+    if (chosen.length > 1 && mgrOk && !mgrMultiChannel) {
+      toast('桥接管理器版本旧，不支持多通道：已退化为单通道（仅连接第一条），请重新下载 bridge.zip 并重启桥接', true);
+      chosen = chosen.slice(0, 1);
+    }
+    if (chosen.some(function (c) { return [125000, 250000, 500000, 1000000].indexOf(c.bitrate) < 0; }) &&
+        mgrOk && !mgrCustomBitrate) {
+      hint.className = 'modal-hint err';
+      hint.textContent = '自定义波特率需要新版 bridge.zip，请更新并重启桥接';
+      return;
+    }
     setLiveConnecting(true);
     var cfg = Object.assign({
       interface: $('liveIface').value,
       channel: $('liveChannel').value.trim()
     }, settings);
+    if (chosen.length) {
+      cfg.channels = chosen;
+      cfg.interface = chosen[0].interface;
+      cfg.channel = chosen[0].channel;
+      cfg.bitrate = chosen[0].bitrate;
+    }
     state.live.window = parseFloat($('liveWindow').value) || 10;
     hint.className = 'modal-hint'; hint.textContent = '连接中…';
     var url = $('liveUrl').value.trim() || 'ws://127.0.0.1:8765';
@@ -992,7 +1124,7 @@
     var chain = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
     if (mgrOk) {
       var base = managerBase();
-      if (cfg.interface !== 'demo') {
+      if (!cfg.channels && cfg.interface !== 'demo') {
         chain = chain.then(function () {
           return api('/api/bridge/status', {}, 3000, base);
         }).then(function (res) {
@@ -1020,6 +1152,16 @@
             $('liveIface').value = 'demo'; $('liveChannel').value = '';
             return true;
           });
+        });
+      } else if (cfg.channels) {
+        chain = chain.then(function () {
+          return api('/api/bridge/status', {}, 3000, base);
+        }).then(function (res) {
+          if (!res.ok || !res.data.ok) throw new Error('无法确认桥接状态');
+          if (res.data.bridge && res.data.bridge.running) {
+            throw new Error('另一个页面已占用桥接，请在原页面断开后重试');
+          }
+          return true;
         });
       }
       chain = chain.then(function (proceed) {
@@ -1058,6 +1200,38 @@
     var L = state.live, el = $('statusFrames');
     if (!el || !L.on) return;
     var oldBridge = !(L.link && L.link.supportsBusStats);
+    var age0 = L.lastFrameWall ? (performance.now() - L.lastFrameWall) / 1000 : 0;
+    if ((L.channels || []).length > 1) {
+      var byKey = {};
+      (L.channelStats || []).forEach(function (c) { byKey[c.key] = c; });
+      var segments = L.channels.map(function (ch) {
+        var c = byKey[ch.key] || {};
+        var seg = ch.label + ' Rx ' + (c.total || 0) + ' · ' + (c.fps || 0) + '/s · 负载 ' +
+          (typeof c.load_pct === 'number' ? c.load_pct + '%' : '--');
+        if (c.dropped) seg += ' · 丢 ' + c.dropped;
+        if (c.errors) seg += ' · 错误帧 ' + c.errors;
+        if (c.recv_errors) seg += ' · recv异常 ' + c.recv_errors;
+        if (ch.state === 'error') seg += ' · 已断开';
+        return seg;
+      });
+      if (L.queueMax) segments.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
+      if (L.trimmedSession) segments.push('会话截断 ' + L.trimmedSession);
+      if (age0 > 1) segments.push('距上帧 ' + age0.toFixed(1) + 's');
+      el.textContent = segments.join(' | ');
+      el.title = L.channels.map(function (ch) {
+        var c = byKey[ch.key] || {};
+        return ch.label + '：' + txBusFullLabel(ch) + '，Rx ' + (c.total || 0) +
+          '，' + (c.fps || 0) + '/s，负载 ' +
+          (typeof c.load_pct === 'number' ? c.load_pct + '%' : '--') +
+          '，丢弃 ' + (c.dropped || 0) + '，错误帧 ' + (c.errors || 0) +
+          '，队列峰 ' + (c.queue_peak || 0);
+      }).join('\n') + '\n总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
+        '\n缓冲：窗口 ' + L.frames.length + ' 帧 / 会话 ' + L.session.length + ' 帧';
+      el.classList.toggle('status-warn', !!(L.dropped || L.busErrors || age0 > 3 ||
+        (L.loadPct != null && L.loadPct >= 70) ||
+        L.channels.some(function (ch) { return ch.state === 'error'; })));
+      return;
+    }
     var parts = ['Rx ' + L.totalRx, L.rate + '/s'];
     parts.push(L.loadPct != null ? '负载 ' + L.loadPct + '%'
       : '负载 --' + (oldBridge ? '（桥接旧版）' : ''));
@@ -1085,9 +1259,14 @@
     setTraceChannels([]);
     state.live.on = true;
     state.stepIndex = null;
-    state.live.interface = info.interface || '';
-    state.live.channel = info.channel || '';
-    state.live.bitrate = info.bitrate || 0;
+    state.live.channels = normalizeLiveChannels(info.channels, {
+      interface: info.interface || '', channel: info.channel || '', bitrate: info.bitrate || 0
+    });
+    state.live.channelStats = [];
+    state.live.rxFilter = 'all';
+    state.live.interface = state.live.channels[0].interface;
+    state.live.channel = state.live.channels[0].channel;
+    state.live.bitrate = state.live.channels[0].bitrate;
     state.live.frames = [];
     state.live.session = [];   // 本次连接的完整副本，断开后作为一份数据保留
     state.live.capped = false;
@@ -1103,14 +1282,14 @@
     view.clearCursors();
     view.setData([], false);
     view.viewStart = 0; view.viewEnd = state.live.window;
-    setFileChip('chipTrace', '实时总线 (' + state.live.interface + ')', 'live · WS');
+    setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return c.label; }).join('/') + ')', 'live · WS');
     setLiveUI(true);
     if (!state.db && !rightVisible('receive') && !rightVisible('transmit')) {
       state.right.selected.receive = true;
       state.right.minimized.receive = false;
       applyRightLayout();
     }
-    updateTxUI(); renderReceive();
+    updateTxUI(); renderTx(); updateRxChannelInfo([], []); renderReceive();
     clearInterval(state.live.timer);
     state.live.timer = setInterval(liveTick, 250);
   }
@@ -1168,8 +1347,9 @@
     state.live.timer = 0;
     state.live.on = false;
     txFailPendingAcks('连接已断开，未确认是否发出');
-    state.live.interface = ''; state.live.channel = ''; state.live.bitrate = 0;
     var kept = freezeLiveSession();
+    state.live.interface = ''; state.live.channel = ''; state.live.bitrate = 0;
+    state.live.channels = []; state.live.channelStats = []; state.live.rxFilter = 'all';
     state.live.frames = [];
     if (!kept) {
       state.frames = []; state.framesById = new Map();
@@ -1179,7 +1359,7 @@
     }
     setLiveUI(false);
     if (!kept) updateRxChannelInfo([], []);
-    updateTxUI();
+    updateTxUI(); renderTx();
     refreshFileChips();
     renderSelected();
     renderReceive(true);
@@ -1193,14 +1373,17 @@
       // New bridges emit each confirmed send as src:'tx'; a driver
       // own-echo of the same frame (dir Tx without src) would double it.
       if (f.dir === 'Tx' && !f.src && state.live.link && state.live.link.supportsTxStats) continue;
+      var chan = liveChannelByKey(f.channel_key) ||
+        state.live.channels[f.ch || 0] || state.live.channels[0] ||
+        { key: channelKeyFor(state.live.interface, state.live.channel), index: 0,
+          interface: state.live.interface, channel: state.live.channel,
+          bitrate: state.live.bitrate, label: shortChannelLabel(state.live.channel) };
       var fr = {
-        time: f.t, channel: (f.ch || 0) + 1, id: f.id, extended: !!f.ext,
-        // The bridge session owns one bus. Rows show the short CANn form
-        // (PCAN_USBBUS1 -> CAN1); the full device/channel name stays in
-        // busLabel for the hover title.
-        channelLabel: shortChannelLabel(state.live.channel),
-        channelRaw: state.live.channel || state.live.interface,
-        busLabel: txBusFullLabel(),
+        time: f.t, channel: chan.index + 1, id: f.id, extended: !!f.ext,
+        channelKey: chan.key,
+        channelLabel: chan.label,
+        channelRaw: chan.key,
+        busLabel: txBusFullLabel(chan),
         dir: f.dir || 'Rx', dlc: f.dlc, bus: f.fd ? 'CAN FD' : 'CAN', fd: !!f.fd, brs: !!f.brs, data: f.data
       };
       arr.push(fr);
@@ -1306,9 +1489,24 @@
     var info = $('rxChannelInfo'), wrap = $('rxChannelFilterWrap'), sel = $('rxChannelFilter');
     if (!info) return;
     if (state.live.on) {
-      info.textContent = '通道：' + shortChannelLabel(state.live.channel);
-      info.title = '当前接收帧来自哪条 CAN 通道：' + txBusFullLabel();
-      if (wrap && wrap.classList) wrap.classList.add('hidden');
+      var liveChans = state.live.channels || [];
+      info.textContent = '通道：' + liveChans.map(function (c) { return c.label; }).join(' / ');
+      info.title = '当前接收帧来自哪条 CAN 通道：' +
+        liveChans.map(function (c) { return c.label + ' ' + txBusFullLabel(c); }).join('；');
+      if (wrap && wrap.classList) wrap.classList.toggle('hidden', liveChans.length <= 1);
+      if (sel && sel.replaceChildren && document.createElement) {
+        sel.replaceChildren();
+        var allOpt = document.createElement('option');
+        allOpt.value = 'all'; allOpt.textContent = '全部';
+        allOpt.selected = state.live.rxFilter === 'all';
+        sel.appendChild(allOpt);
+        liveChans.forEach(function (c) {
+          var opt = document.createElement('option');
+          opt.value = c.key; opt.textContent = c.label;
+          opt.selected = state.live.rxFilter === c.key;
+          sel.appendChild(opt);
+        });
+      }
       return;
     }
     if (!channels || !channels.length) {
@@ -1372,7 +1570,7 @@
 
   function setFrames(frames, meta, preserveChannel) {
     var channels = setTraceChannels(frames, preserveChannel);
-    if (channels.length > 1) frames = frames.filter(function (f) { return (f.channel == null ? 1 : f.channel) === state.traceChannel; });
+    if (channels.length > 1 && !(meta && meta.format === 'live')) frames = frames.filter(function (f) { return (f.channel == null ? 1 : f.channel) === state.traceChannel; });
     state.frames = frames; buildFrameIndex();
     state.firstTime = frames.length ? frames[0].time : 0;
     state.lastTime = frames.length ? frames[frames.length - 1].time : 0;
@@ -1492,10 +1690,10 @@
     { cat: 'Receive', title: '列表与播放位置的关系', body: '导入日志后先铺满整份；按 Start 从头回放时列表回到跟随播放位置、随播放重新积累（All data 一次铺满）。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚展开的行被新帧顶掉。' },
     { cat: 'Receive', title: '列表字号', body: 'Receive 与 Transmit 标题栏各有 <b>A− / 自 / A+</b>：A−、A+ 手动增减一档，中间的「自」恢复成<b>随窗口宽度自适应</b>（默认）。手动调过之后「自」会高亮，点一下回到自适应，列宽与行高都会跟着字号走。' },
 
-    { cat: 'Transmit', title: '发送列表', body: '每行含使能、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms 与<b>发送状态</b>（累计已确认帧数、最近发送时间、周期发送中标识、失败原因）；工具栏标明发往哪条总线（接口 / 通道 / 波特率）。可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
+    { cat: 'Transmit', title: '发送列表', body: '每行含使能、<b>发送通道</b>（CAN1/CAN2…，多通道连接时逐行选发往哪条总线，选择随配置保存）、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms 与<b>发送状态</b>（累计已确认帧数、最近发送时间、周期发送中标识、失败原因）；工具栏标明已连接通道。可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
     { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，以 <code>信号名 = 输入框</code> 显示（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
 
-    { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
+    { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。在<b>多通道</b>列表勾选多条通道（每条可设波特率）即同时连接，Receive 按 CAN1/CAN2 区分并可过滤，状态栏分通道显示负载/丢帧；不勾选则按接口/通道单连接。demo 提供两条演示通道。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
     { cat: 'Real Bus', title: '实时模式的行为', body: 'Image 按「显示窗口」（5 / 10 / 30 / 60 s）滚动，回放按钮禁用；游标、区域放大、纵轴含义照常可用；Transmit 可单次 / 周期真实发送；Receive 显示实时帧，展开同样能解码信号。断开后这段数据会留成「实时会话」快照。' },
 
     { cat: '布局与全屏', title: '面板折叠与竖栏', body: '每栏标题栏左侧的 ‹ 可折叠；左右两栏折叠后<b>共用左侧一条竖栏</b>，点竖栏里的名字就能展开对应面板。' },
@@ -1835,6 +2033,7 @@
     $('hwYes').onclick = function () { answerDemo(true); };
     $('hwNo').onclick = function () { answerDemo(false); };
     $('liveIface').onchange = updateDeviceHint;
+    $('liveChannelChoices').addEventListener('change', syncLiveChannelSelection);
     $('liveBitrate').onchange = function () {
       var custom = this.value === 'custom';
       $('liveCustomBitrateRow').classList.toggle('hidden', !custom);
@@ -2210,7 +2409,8 @@
     var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
     var html = '<div class="rx-row' + (rxDir(f) === 'Tx' ? ' rx-row-tx' : '') +
-      '" data-rid="' + rid + '" data-dir="' + rxDir(f) + '" style="' + rxRowOrderStyle(key, msg) + '">' +
+      '" data-rid="' + rid + '" data-dir="' + rxDir(f) + '" data-channel-key="' +
+      escapeHtml(f.channelKey || f.channelRaw || '') + '" style="' + rxRowOrderStyle(key, msg) + '">' +
       '<div class="rx-main"><span class="rx-time">' + f.time.toFixed(3) + '</span>' +
       '<span class="rx-channel" title="' + escapeHtml(rxChannelTitle(f)) + '">' +
       escapeHtml(rxChannelLabel(f)) + '</span>' + rxDirHtml(f) +
@@ -2232,6 +2432,14 @@
     var end = upperBoundTime(all, state.time);
     return end < 0 ? 0 : end;
   }
+  function applyRxChannelFilter() {
+    var list = $('rxList');
+    if (!list || !list.querySelectorAll) return;
+    var filter = state.live.on ? state.live.rxFilter : 'all';
+    Array.prototype.forEach.call(list.querySelectorAll('.rx-row'), function (row) {
+      row.style.display = (filter === 'all' || row.dataset.channelKey === filter) ? '' : 'none';
+    });
+  }
   function renderReceive(force) {
     var list = $('rxList');
     if (!list) return;
@@ -2243,6 +2451,7 @@
       rxFrameById.clear(); rxExpanded.clear();
       renderReceiveOverwrite(list, all, end);
     } else renderReceiveFrames(list, all, end);
+    applyRxChannelFilter();
   }
 
   function renderReceiveFrames(list, all, end) {
@@ -2329,6 +2538,7 @@
         row.dataset.rxId = id;
         row.dataset.rxKey = key;
         row.dataset.dir = rxDir(f);
+        row.dataset.channelKey = f.channelKey || f.channelRaw || '';
         if (rxDir(f) === 'Tx') row.classList.add('rx-row-tx');
         row.style.cssText = rxRowOrderStyle(id, msg);
         row.innerHTML = '<div class="rx-main"><span class="rx-time"></span><span class="rx-channel"></span><span class="rx-dir"></span><span class="rx-toggle"></span>' +
@@ -2417,7 +2627,11 @@
     } else if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
       throw new Error('Data 长度与 DBC 定义的 DLC（' + msg.dlc + '）不一致');
     }
-    return { id: id % 0x80000000, ext: id >= 0x80000000, data: data, channel: 0, fd: false, brs: false };
+    var chan = liveChannelByKey(row.channelKey) || (state.live.channels || [])[0] || null;
+    return { id: id % 0x80000000, ext: id >= 0x80000000, data: data,
+      channel: chan ? chan.index : 0,
+      channel_key: row.channelKey || (chan ? chan.key : undefined),
+      fd: false, brs: false };
   }
   function txMuxBranch(row, msg) {
     var branch = Parsers.muxBranch(msg, txParseData(row.dataText));
@@ -2614,6 +2828,7 @@
         muxSelection: row.muxSelection == null ? null : row.muxSelection,
         boundKey: Number.isFinite(row.boundKey) ? row.boundKey : null,
         dataByKey: row.dataByKey || null,
+        channelKey: row.channelKey || '',
         expanded: txExpanded.has(row.rid)
       };
     }) };
@@ -2654,7 +2869,8 @@
         period: txSavedText(r.period, 16) || '100',
         muxSelection: txSavedMux(r.muxSelection),
         boundKey: Number.isFinite(r.boundKey) ? r.boundKey : null,
-        dataByKey: dataByKey
+        dataByKey: dataByKey,
+        channelKey: txSavedText(r.channelKey, 96)
       };
       txEnsureRid(row);
       row.expandedSaved = !!r.expanded;
@@ -2794,18 +3010,76 @@
   // exactly one bus, so this label is the destination for every row.
   // Short form for the toolbar/toasts: pcan / CAN1 @ 250 kbit/s. The full
   // form keeps the raw device channel (PCAN_USBBUS1) for hover titles.
-  function txBusLabel() { return txBusLabelForm(false); }
-  function txBusFullLabel() { return txBusLabelForm(true); }
-  function txBusLabelForm(full) {
+  function txBusLabel(chan) { return txBusLabelForm(false, chan); }
+  function txBusFullLabel(chan) { return txBusLabelForm(true, chan); }
+  function txResolveChannel(chan) {
+    if (chan && typeof chan === 'object') return chan;
+    if (chan) return liveChannelByKey(chan);
+    if ((state.live.channels || []).length) return state.live.channels[0];
+    if (state.live.interface) {
+      return normalizeLiveChannels([], {
+        interface: state.live.interface, channel: state.live.channel,
+        bitrate: state.live.bitrate
+      })[0];
+    }
+    return null;
+  }
+  function txBusLabelForm(full, chanRef) {
     if (!state.live.on) return '';
-    if (state.live.interface === 'demo') return 'demo 模拟（不上物理总线）';
-    var d = deviceById(state.live.interface);
-    var label = (d && d.label) || state.live.interface || 'Real Bus';
-    label += ' / ' + (full && state.live.channel ? state.live.channel
-      : shortChannelLabel(state.live.channel));
-    if (state.live.bitrate) label += ' @ ' + txBitrateText(state.live.bitrate);
-    else if (state.live.interface === 'socketcan') label += '（波特率由系统配置）';
+    var chan = txResolveChannel(chanRef);
+    if (!chan) return '';
+    if (chan.interface === 'demo') {
+      return (full ? 'demo / ' + chan.channel : chan.label) + ' 模拟（不上物理总线）';
+    }
+    var d = deviceById(chan.interface);
+    var label = (d && d.label) || chan.interface || 'Real Bus';
+    label += ' / ' + (full && chan.channel ? chan.channel : chan.label);
+    if (chan.bitrate) label += ' @ ' + txBitrateText(chan.bitrate);
+    else if (chan.interface === 'socketcan') label += '（波特率由系统配置）';
     return label;
+  }
+  function txChannelLabelForRow(row) {
+    var chan = liveChannelByKey(row && row.channelKey) || (state.live.channels || [])[0];
+    return chan ? txBusLabel(chan) : '';
+  }
+  // Options for a row's channel dropdown: connected buses first; before
+  // connecting, detected buses (plus demo CAN1/CAN2) so a row can be
+  // pre-assigned and the choice survives in the saved config.
+  function txChannelOptions(row) {
+    var out = [], seen = {};
+    function add(chan) {
+      if (!chan || seen[chan.key]) return;
+      seen[chan.key] = true;
+      out.push(chan);
+    }
+    (state.live.channels || []).forEach(add);
+    if (!out.length && liveDevices) {
+      liveDevices.forEach(function (d) {
+        if (d.id !== 'demo' && !d.available) return;
+        (d.channels && d.channels.length ? d.channels : (d.id === 'demo' ? ['demo1', 'demo2'] : []))
+          .forEach(function (channel) {
+            add(normalizeLiveChannels([{ interface: d.id, channel: channel }])[0]);
+          });
+      });
+      // Re-label sequentially if detected short names collide.
+      var labels = out.map(function (c) { return c.label; });
+      if (labels.some(function (l, i) { return labels.indexOf(l) !== i; })) {
+        out.forEach(function (c, i) { c.label = 'CAN' + (i + 1); });
+      }
+    }
+    if (row && row.channelKey && !seen[row.channelKey]) {
+      var parts = String(row.channelKey).split('|');
+      add(normalizeLiveChannels([{
+        key: row.channelKey, interface: parts[0] || 'demo',
+        channel: parts.slice(1).join('|')
+      }])[0]);
+    }
+    if (!out.length) {
+      // Nothing detected/connected yet: one placeholder meaning "first
+      // connected bus" (empty key), not a fake demo destination.
+      out.push({ key: '', index: 0, interface: '', channel: '', bitrate: 0, label: 'CAN1' });
+    }
+    return out;
   }
   function txRefreshTxHint() {
     var hint = $('txHint');
@@ -2815,7 +3089,9 @@
       hint.style.color = '#999';
       return;
     }
-    var text = '发往：' + txBusLabel();
+    var text = '已连接：' + (state.live.channels || []).map(function (c) {
+      return txBusLabel(c);
+    }).join('；') + '（每行可选通道）';
     if (state.tx.cycle) {
       text += ' · ● 周期发送中 ' + state.tx.cycle.size + ' 条';
       if (!(state.live.link && state.live.link.supportsTxStats)) {
@@ -2825,7 +3101,7 @@
       text += ' · 未周期发送';
     }
     hint.textContent = text;
-    hint.title = '发往：' + txBusFullLabel();
+    hint.title = '已连接：' + (state.live.channels || []).map(function (c) { return txBusFullLabel(c); }).join('；');
     hint.style.color = 'var(--green)';
   }
   function txStatusInfo(row) {
@@ -2854,9 +3130,9 @@
     var title = cycling ? '周期发送中（' + period + ' ms）'
       : st.error ? '发送失败' : '发送状态';
     if (st.bus || cycling) {
-      title += '\n发往：' + (st.bus || txBusLabel());
-      var fullBus = txBusFullLabel();
-      if (fullBus && fullBus !== (st.bus || txBusLabel())) title += '（' + fullBus + '）';
+      title += '\n发往：' + (st.bus || txChannelLabelForRow(row));
+      var fullBus = txBusFullLabel(liveChannelByKey(row.channelKey));
+      if (fullBus && fullBus !== (st.bus || txChannelLabelForRow(row))) title += '（' + fullBus + '）';
     }
     title += '\n累计已确认发送：' + st.count + ' 帧';
     if (st.lastAt) title += '\n最近一次：' + txClock(st.lastAt);
@@ -2907,12 +3183,11 @@
         st.state = 'ok';
         st.mode = 'once';
         st.error = '';
-        st.bus = ack.target === 'demo' ? 'demo 模拟（不上物理总线）' : txBusLabel();
+        st.bus = txBusLabel(liveChannelByKey(ack.channel_key || (row && row.channelKey)));
         txRefreshRowStatus(row, true);
       }
       if (!txPendingAcks.length) {
-        toast(ack.target === 'demo' ? '桥接已确认模拟发送（未上物理总线）'
-          : '桥接已确认发送到 ' + txBusLabel());
+        toast('桥接已确认发送到 ' + txBusLabel(liveChannelByKey(ack.channel_key)));
       }
       return;
     }
@@ -2943,7 +3218,7 @@
       st.mode = 'cycle';
       st.error = '';
       if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
-      st.bus = txBusLabel();
+      st.bus = txChannelLabelForRow(row);
       txRefreshRowStatus(row);
     });
   }
@@ -2967,6 +3242,17 @@
           ? '<button class="tx-toggle" data-tx-toggle="' + rid + '" title="展开 / 收起信号赋值">' + (open ? '−' : '+') + '</button>'
           : '<span class="tx-toggle-space"></span>') +
         '<input type="checkbox" data-field="enabled" data-idx="' + i + '"' + (row.enabled ? ' checked' : '') + ' title="启用此报文">' +
+        (function () {
+          var opts = txChannelOptions(row);
+          var current = row.channelKey || (opts[0] && opts[0].key) || '';
+          return '<select class="tx-channel-in" data-field="channelKey" data-idx="' + i +
+            '" title="发送通道：这条报文发往哪条 CAN 总线" aria-label="发送通道">' +
+            opts.map(function (c) {
+              return '<option value="' + escapeHtml(c.key) + '"' +
+                (c.key === current ? ' selected' : '') + ' title="' +
+                escapeHtml(c.interface + ' / ' + c.channel) + '">' + escapeHtml(c.label) + '</option>';
+            }).join('') + '</select>';
+        })() +
         '<span class="tx-id-wrap"><input type="text" class="tx-id-in" data-field="idText" data-idx="' + i + '" value="' + escapeHtml(row.idText) + '" autocomplete="off" title="ID：0x123 或 291；扩展帧可写 0x123x；可从已导入报文补全">' +
         '<span class="tx-id-menu" hidden></span></span>' +
         '<span class="tx-name" title="' + escapeHtml(msg ? (msg.blocked || msg.name) : 'DBC 中无此 ID') + '">' + escapeHtml(msg ? msg.name + (msg.blocked ? ' ⚠' : '') : '') + '</span>' +
@@ -3104,6 +3390,13 @@
       if (period === 0) return null;
       if (period < 50) throw new Error('周期须为 0 或至少 50 ms');
     }
+    if (state.live.on && row.channelKey && !liveChannelByKey(row.channelKey)) {
+      throw new Error('通道未连接：' + row.channelKey + '，请改选已连接通道或先连接该通道');
+    }
+    if (state.live.on && row.channelKey) {
+      var target = liveChannelByKey(row.channelKey);
+      if (target.state === 'error') throw new Error('通道已断开：' + target.label);
+    }
     return { row: row, frame: txFrame(row), period: period };
   }
   function txPreparedRows(periodic) {
@@ -3153,7 +3446,7 @@
       n++;
     }
     toast(n === rows.length
-      ? '已提交 ' + n + ' 帧，等待桥接确认（发往 ' + txBusLabel() + '）'
+      ? '已提交 ' + n + ' 帧，等待桥接确认'
       : '连接不可用，已提交 ' + n + ' / ' + rows.length + ' 帧', n !== rows.length);
   }
   function txCycleRow(entry) {
@@ -3172,7 +3465,7 @@
   }
   function txStartCycle() {
     if (state.tx.cycle) {
-      toast('周期发送已在运行：' + state.tx.cycle.size + ' 条 → ' + txBusLabel());
+      toast('周期发送已在运行：' + state.tx.cycle.size + ' 条');
       return;
     }
     if (!state.live.on) { toast('未连接 Real Bus，不能周期发送', true); return; }
@@ -3203,11 +3496,11 @@
       st.bridgeSent = null;   // first bridge stats report credits from zero
       st.mode = 'cycle';
       st.error = '';
-      st.bus = txBusLabel();
+      st.bus = txChannelLabelForRow(r.row);
     });
     renderTx();
     txRefreshTxHint();
-    toast('已提交周期配置（' + rows.length + ' 条 → ' + txBusLabel() + '），等待桥接确认');
+    toast('已提交周期配置（' + rows.length + ' 条），等待桥接确认');
   }
   function txSetRowEnabled(row, enabled) {
     var cycle = state.tx.cycle;
@@ -3228,7 +3521,7 @@
         st.bridgeSent = null;
         st.mode = 'cycle';
         st.error = '';
-        st.bus = txBusLabel();
+        st.bus = txChannelLabelForRow(row);
       }
     } else if (cycle.has(row)) {
       if (!txBridgeCycle('remove', { key: txEnsureRid(row) })) {
@@ -3434,7 +3727,12 @@
     bindFontControls();
     applyRightLayout();
     $('rxChannelFilter').onchange = function () {
-      switchTraceChannelByIndex(Number(this.value));
+      if (state.live.on) {
+        state.live.rxFilter = this.value;
+        renderReceive(true);
+      } else {
+        switchTraceChannelByIndex(Number(this.value));
+      }
     };
     $('rxSortId').onclick = function () { toggleRxSort('id'); };
     $('rxSortName').onclick = function () { toggleRxSort('name'); };
@@ -3499,7 +3797,8 @@
     };
     $('txAdd').onclick = function () {
       txPauseForEdit();
-      var row = { enabled: false, idText: '', dataText: '', period: '100' };
+      var row = { enabled: false, idText: '', dataText: '', period: '100',
+        channelKey: (state.live.channels[0] || {}).key || '' };
       txEnsureRid(row);
       state.tx.rows.push(row);
       renderTx();
@@ -3591,6 +3890,17 @@
       }
     });
     $('txList').addEventListener('change', function (e) {
+      var chanInp = e.target.closest && e.target.closest('select[data-field="channelKey"]');
+      if (chanInp) {
+        var chanRow = state.tx.rows[parseInt(chanInp.dataset.idx, 10)];
+        if (!chanRow) return;
+        txPauseForEdit();
+        chanRow.channelKey = chanInp.value;
+        txSaveSoon();
+        txRefreshRowStatus(chanRow);
+        toast('发送通道已改为 ' + chanInp.options[chanInp.selectedIndex].textContent);
+        return;
+      }
       var muxInp = e.target.closest && e.target.closest('[data-tx-mux]');
       if (muxInp) {
         var muxRow = txRowByRid(Number(muxInp.closest('.tx-sigs').dataset.rid));

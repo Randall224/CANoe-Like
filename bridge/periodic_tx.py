@@ -21,7 +21,20 @@ def checked_frame(payload):
         raise ValueError("CAN ID 或帧类型无效")
     if not isinstance(data, list) or len(data) > 8 or any(type(b) is not int or not 0 <= b <= 255 for b in data):
         raise ValueError("经典 CAN Data 必须包含 0 至 8 个有效字节")
-    return {"id": can_id, "ext": ext, "data": data.copy()}
+    frame = {"id": can_id, "ext": ext, "data": data.copy()}
+    # Multi-channel routing rides inside the frame so periodic entries keep
+    # their destination across upserts; old single-bus frames omit it.
+    channel_key = payload.get("channel_key")
+    if channel_key is not None:
+        if not isinstance(channel_key, str) or not 1 <= len(channel_key) <= 96:
+            raise ValueError("发送通道无效")
+        frame["channel_key"] = channel_key
+    channel = payload.get("channel")
+    if channel is not None:
+        if type(channel) is not int or not 0 <= channel <= 63:
+            raise ValueError("发送通道无效")
+        frame["channel"] = channel
+    return frame
 
 
 def next_due(deadline, now, period):

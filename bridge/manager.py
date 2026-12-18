@@ -15,6 +15,8 @@
   GET  /api/ping
   GET  /api/devices
   POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":250000}
+                            或 {"channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan",
+                            "channel":"PCAN_USBBUS1","bitrate":250000}, ...]}（多通道）
   POST /api/bridge/stop    {"ticket":"<connect ticket returned by start>"}
   GET  /api/bridge/status
 """
@@ -45,7 +47,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
-VERSION = "1.2"
+VERSION = "1.3"
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 
 # 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）
@@ -165,7 +167,7 @@ class BridgeProc:
             except Exception:
                 pass
 
-    def start(self, interface, channel, bitrate):
+    def start(self, interface, channel, bitrate, channels=None):
         with self.lock:
             if self.status()["running"]:
                 return False, "另一个页面已占用桥接，请在原页面断开后重试", {}
@@ -180,6 +182,8 @@ class BridgeProc:
             ]
             if channel:
                 cmd += ["--channel", str(channel)]
+            if channels:
+                cmd += ["--channels-json", json.dumps(channels)]
             ticket = secrets.token_urlsafe(32)
             env = dict(os.environ, CANOE_BRIDGE_TICKET=ticket, CANOE_BRIDGE_ORIGINS=json.dumps(self.origins))
             kwargs = {"env": env}
@@ -219,6 +223,11 @@ class BridgeProc:
                     self.info = {
                         "interface": interface, "channel": channel or "",
                         "bitrate": int(bitrate), "pid": self.proc.pid,
+                        "channels": channels or [{
+                            "key": "%s|%s" % (interface, channel or ""),
+                            "interface": interface, "channel": channel or "",
+                            "bitrate": int(bitrate),
+                        }],
                         "url": "ws://127.0.0.1:%d" % self.ws_port,
                     }
                     self.ticket = ticket
@@ -290,6 +299,11 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
     active_running = bool(active_bridge and active_bridge.get("running"))
     active_iface = str(active_bridge.get("interface") or "") if active_running else ""
     active_ch = str(active_bridge.get("channel") or "") if active_running else ""
+    active_channels = active_bridge.get("channels") if active_running else None
+    active_pairs = {(str(c.get("interface") or ""), str(c.get("channel") or ""))
+                    for c in active_channels if isinstance(c, dict)} if isinstance(active_channels, list) else set()
+    if active_iface:
+        active_pairs.add((active_iface, active_ch))
 
     try:
         import can
@@ -355,16 +369,18 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
     devices = []
     for key, label in INTERFACES:
         candidates, err, names = found.get(key, ([], "", {}))
-        is_self_connected = active_running and active_iface == key
-        if is_self_connected and active_ch and active_ch not in candidates:
-            candidates = [active_ch] + list(candidates)
+        connected_here = [ch for (iface, ch) in active_pairs if iface == key]
+        is_self_connected = active_running and bool(connected_here)
+        for ch in connected_here:
+            if ch and ch not in candidates:
+                candidates = [ch] + list(candidates)
 
         # 驱动自带的虚拟通道（如 Kvaser Virtual CAN Driver）不是硬件：
         # 它能被枚举出来，但打不开，既不能算"检测到设备"，也不该说成"被占用"。
         virtual_names, real_candidates = [], []
         for ch in candidates:
             vname = names.get(str(ch), "")
-            if is_virtual_device(vname) and not (is_self_connected and str(ch) == active_ch):
+            if is_virtual_device(vname) and not (key, str(ch)) in active_pairs:
                 if vname and vname not in virtual_names:
                     virtual_names.append(vname)
                 continue
@@ -380,7 +396,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             except (ImportError, OSError) as exc:
                 first_error = str(exc)
         for ch in real_candidates:
-            if is_self_connected and (ch == active_ch or (not active_ch and len(real_candidates) == 1)):
+            if (key, str(ch)) in active_pairs or (is_self_connected and not connected_here and len(real_candidates) == 1):
                 channels.append(str(ch))
                 continue
             if rate_kwargs is None:
@@ -425,8 +441,9 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
         })
     devices.append({
         "id": "demo", "label": "演示信号（无硬件）",
-        "available": True, "channels": [], "reason": "", "state": "ok",
-        "connected": active_running and active_iface == "demo",
+        "available": True, "reason": "", "state": "ok",
+        "connected": active_running and any(iface == "demo" for iface, _ in active_pairs),
+        "channels": ["demo1", "demo2"],
     })
     return {"ok": True, "pythonCan": has_can, "devices": devices}
 
@@ -481,7 +498,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
     def _body(self):
         try:
             length = int(self.headers.get("Content-Length", "0"))
-            if not 0 <= length <= 4096:
+            if not 0 <= length <= 16384:
                 return None
             body = json.loads(self.rfile.read(length).decode("utf-8") or "{}")
             return body if isinstance(body, dict) else None
@@ -497,6 +514,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
         mgr = self.server.mgr
         if path == "/api/ping":
             self._send(200, {"ok": True, "version": VERSION, "session_ticket": True, "custom_bitrate": True,
+                             "multi_channel": True,
                              "bridge": mgr.status()})
         elif path == "/api/devices":
             query = parse_qs(parsed.query, keep_blank_values=True)
@@ -526,21 +544,60 @@ class ManagerHandler(BaseHTTPRequestHandler):
             self._send(400, {"ok": False, "error": "无效的请求"})
             return
         if path == "/api/bridge/start":
-            iface = str(data.get("interface") or "")
             allowed = [key for key, _ in INTERFACES] + ["demo"]
-            if iface not in allowed:
-                self._send(400, {"ok": False, "error": "未知接口：" + iface})
-                return
-            try:
-                bitrate = parse_bitrate(data.get("bitrate", DEFAULT_BITRATE))
-            except BitrateError as exc:
-                self._send(400, {"ok": False, "error": str(exc)})
-                return
+            channels = data.get("channels")
+            if channels is not None:
+                if not isinstance(channels, list) or not 1 <= len(channels) <= 8:
+                    self._send(400, {"ok": False, "error": "通道列表必须包含 1 至 8 条通道"})
+                    return
+                normalized, seen = [], set()
+                try:
+                    for entry in channels:
+                        if not isinstance(entry, dict):
+                            raise ValueError("通道配置无效")
+                        entry_iface = str(entry.get("interface") or "")
+                        if entry_iface not in allowed:
+                            self._send(400, {"ok": False, "error": "未知接口：" + entry_iface})
+                            return
+                        entry_channel = str(entry.get("channel") or "")
+                        if entry_iface == "demo" and not entry_channel:
+                            entry_channel = "demo%d" % (len(normalized) + 1)
+                        key = str(entry.get("key") or "%s|%s" % (entry_iface, entry_channel))
+                        if len(key) > 96 or key in seen or (entry_iface, entry_channel) in seen:
+                            raise ValueError("通道重复或标识无效：" + key)
+                        seen.add(key)
+                        seen.add((entry_iface, entry_channel))
+                        normalized.append({
+                            "key": key, "interface": entry_iface,
+                            "channel": entry_channel,
+                            "bitrate": parse_bitrate(entry.get("bitrate", data.get("bitrate", DEFAULT_BITRATE))),
+                        })
+                except BitrateError as exc:
+                    self._send(400, {"ok": False, "error": str(exc)})
+                    return
+                except ValueError as exc:
+                    self._send(400, {"ok": False, "error": str(exc)})
+                    return
+                channels = normalized
+                iface = channels[0]["interface"]
+                bitrate = channels[0]["bitrate"]
+                first_channel = channels[0]["channel"]
+            else:
+                iface = str(data.get("interface") or "")
+                if iface not in allowed:
+                    self._send(400, {"ok": False, "error": "未知接口：" + iface})
+                    return
+                try:
+                    bitrate = parse_bitrate(data.get("bitrate", DEFAULT_BITRATE))
+                except BitrateError as exc:
+                    self._send(400, {"ok": False, "error": str(exc)})
+                    return
+                first_channel = str(data.get("channel") or "")
             with mgr.lock:
                 if mgr.status()["running"]:
                     self._send(409, {"ok": False, "error": "另一个页面已占用桥接，请在原页面断开后重试"})
                     return
-                ok, err, info = mgr.start(iface, str(data.get("channel") or ""), bitrate)
+                ok, err, info = mgr.start(iface, first_channel, bitrate, channels)
             self._send(200 if ok else 500, {"ok": ok, "error": err, "bridge": info})
         elif path == "/api/bridge/stop":
             stopped = mgr.stop_client(data.get("ticket"))

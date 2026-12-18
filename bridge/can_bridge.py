@@ -27,9 +27,11 @@
 协议（JSON 文本帧）：
     客户端 → 服务端
         {"cmd":"start","interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
+        {"cmd":"start","channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000},
+                                   {"key":"pcan|PCAN_USBBUS2","interface":"pcan","channel":"PCAN_USBBUS2","bitrate":250000}]}
         {"cmd":"stop"}
         {"cmd":"ping"}
-        {"cmd":"tx","id":256,"ext":false,"data":[1,2,3],"channel":0}
+        {"cmd":"tx","id":256,"ext":false,"data":[1,2,3],"channel_key":"pcan|PCAN_USBBUS2"}
     服务端 → 客户端
         {"type":"hello","version":"1.1","python_can":true}
         {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
@@ -92,8 +94,10 @@ except ImportError:
 
 from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
 
-BRIDGE_VERSION = "1.6"
+BRIDGE_VERSION = "1.7"
 BUS_STATS_CAPABILITY = "bus_stats_v1"
+MULTI_CHANNEL_CAPABILITY = "multi_channel_v1"
+MAX_CHANNELS = 8
 SEND_BATCH = 300          # 一次最多合并多少帧
 SEND_INTERVAL = 0.02      # 合并窗口（秒）
 MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
@@ -115,30 +119,207 @@ def frame_bits(ext, dlc):
     return 47 + 8 * dlc + (34 + 8 * dlc) // 5
 
 
+def normalize_channels(cfg):
+    """Normalize legacy single-bus and multi-channel start configs.
+
+    Returns a list of channel dicts with a stable ``key`` used for frame
+    attribution and TX routing (e.g. ``pcan|PCAN_USBBUS2``). Legacy
+    configs without ``channels`` become a one-element list, so old pages
+    and standalone CLI use behave exactly as before.
+    """
+    raw = cfg.get("channels")
+    if raw is None:
+        raw = [{
+            "key": cfg.get("channel_key"),
+            "interface": cfg.get("interface") or "demo",
+            "channel": cfg.get("channel") or "",
+            "bitrate": cfg.get("bitrate", DEFAULT_BITRATE),
+            "demo_rate": cfg.get("demo_rate"),
+        }]
+    if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CHANNELS:
+        raise ValueError("通道列表必须包含 1 至 %d 条通道" % MAX_CHANNELS)
+    channels, keys, buses = [], set(), set()
+    for i, entry in enumerate(raw):
+        if not isinstance(entry, dict):
+            raise ValueError("通道配置无效")
+        if entry.get("fd", False) is not False or entry.get("brs", False) is not False \
+                or entry.get("data_bitrate") is not None:
+            raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
+        iface = str(entry.get("interface") or "demo").lower()
+        channel = entry.get("channel")
+        channel = "" if channel is None else str(channel)
+        if iface == "demo" and not channel:
+            channel = "demo%d" % (i + 1)
+        key = entry.get("key") or entry.get("channel_key") or "%s|%s" % (iface, channel)
+        key = str(key)
+        if not 1 <= len(key) <= 96:
+            raise ValueError("通道标识无效")
+        bus_id = (iface, channel)
+        if key in keys or bus_id in buses:
+            raise ValueError("通道重复：%s %s" % (iface, channel))
+        keys.add(key)
+        buses.add(bus_id)
+        channels.append({
+            "key": key,
+            "index": i,
+            "interface": iface,
+            "channel": channel,
+            "bitrate": parse_bitrate(entry.get("bitrate", cfg.get("bitrate", DEFAULT_BITRATE))),
+            "demo_rate": entry.get("demo_rate", cfg.get("demo_rate")),
+        })
+    return channels
+
+
+class ChannelState:
+    """One opened bus inside a session: own thread, counters and TX lock."""
+
+    def __init__(self, cfg):
+        self.key = cfg["key"]
+        self.index = cfg["index"]
+        self.interface = cfg["interface"]
+        self.channel = cfg["channel"]
+        self.bitrate = cfg["bitrate"]
+        self.demo_rate = cfg.get("demo_rate")
+        self.bus = None
+        self.thread = None
+        self.stop_flag = threading.Event()
+        self.tx_lock = threading.Lock()
+        self.state = "closed"
+        self.error = ""
+        self.total = 0
+        self.dropped = 0
+        self.errors = 0
+        self.recv_errors = 0
+        self.bits_window = 0
+        self.queue_peak = 0
+        self.pending = 0
+        self.stat_total = 0
+
+    def public(self):
+        return {
+            "key": self.key, "index": self.index,
+            "interface": self.interface, "channel": self.channel,
+            "bitrate": None if self.interface == "socketcan" else self.bitrate,
+            "state": self.state,
+        }
+
+
 class Session:
-    """一个网页连接对应一个会话：开/关总线、收帧、批量推送。"""
+    """一个网页连接对应一个会话：可同时开多条总线、收帧、批量推送。"""
 
     def __init__(self, ws, loop):
         self.ws = ws
         self.loop = loop
-        self.bus = None
-        self.tx_lock = threading.Lock()
-        self.cfg = {}
-        self.thread = None
-        self.stop_flag = threading.Event()
+        self._cfg = {}
+        self.channels = [ChannelState(normalize_channels({})[0])]
         self.queue = asyncio.Queue(maxsize=MAX_QUEUE)
         self.state = "closed"
         self.t0 = time.monotonic()
-        self.total = 0
-        self.dropped = 0
-        self.errors = 0          # 总线错误帧计数（以前静默跳过，看不见）
-        self.recv_errors = 0     # recv 异常累计（瞬时异常重试，不立即断会话）
-        self.bits_window = 0     # 统计窗内收+发比特数（负载估算）
-        self.queue_peak = 0      # 统计窗内推送队列峰值（背压观测）
+        self.queue_peak = 0      # 共享推送队列峰值（聚合口径，兼容旧字段）
         self.cycle = PeriodicTx(self.tx, self._cycle_error)
+
+    # Aggregate counters keep the pre-multi-channel attribute/stats shape;
+    # setters land on the first channel (unit tests, legacy callers).
+    def _aggregate(self, name):
+        return sum(getattr(ch, name) for ch in self.channels)
+
+    def _set_first(self, name, value):
+        if self.channels:
+            setattr(self.channels[0], name, value)
+
+    @property
+    def cfg(self):
+        return self._cfg
+
+    @cfg.setter
+    def cfg(self, value):
+        self._cfg = dict(value or {})
+        # Direct cfg assignment (tests / legacy) retargets the default
+        # channel so stats use the configured interface/bitrate.
+        if self.state != "open" and self.channels and "channels" not in self._cfg:
+            ch = self.channels[0]
+            if self._cfg.get("interface"):
+                ch.interface = str(self._cfg["interface"]).lower()
+            if self._cfg.get("channel") is not None:
+                ch.channel = str(self._cfg.get("channel") or "")
+            if self._cfg.get("bitrate"):
+                ch.bitrate = parse_bitrate(self._cfg["bitrate"])
+            ch.key = "%s|%s" % (ch.interface, ch.channel)
+
+    @property
+    def total(self):
+        return self._aggregate("total")
+
+    @total.setter
+    def total(self, value):
+        self._set_first("total", value)
+
+    @property
+    def dropped(self):
+        return self._aggregate("dropped")
+
+    @dropped.setter
+    def dropped(self, value):
+        self._set_first("dropped", value)
+
+    @property
+    def errors(self):
+        return self._aggregate("errors")
+
+    @errors.setter
+    def errors(self, value):
+        self._set_first("errors", value)
+
+    @property
+    def recv_errors(self):
+        return self._aggregate("recv_errors")
+
+    @recv_errors.setter
+    def recv_errors(self, value):
+        self._set_first("recv_errors", value)
+
+    @property
+    def bits_window(self):
+        return self._aggregate("bits_window")
+
+    @bits_window.setter
+    def bits_window(self, value):
+        self._set_first("bits_window", value)
+
+    @property
+    def bus(self):
+        return self.channels[0].bus if self.channels else None
+
+    @bus.setter
+    def bus(self, value):
+        if self.channels:
+            self.channels[0].bus = value
+
+    @property
+    def thread(self):
+        return self.channels[0].thread if self.channels else None
+
+    @property
+    def stop_flag(self):
+        return self.channels[0].stop_flag if self.channels else threading.Event()
 
     async def _cycle_error(self, detail):
         await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail}))
+
+    def _channel_for(self, ref=None, required_open=False):
+        """Resolve a channel by stable key, index, or default (first)."""
+        if ref is None or ref == "":
+            found = self.channels[0] if self.channels else None
+        elif isinstance(ref, int) and not isinstance(ref, bool):
+            found = self.channels[ref] if 0 <= ref < len(self.channels) else None
+        else:
+            found = next((ch for ch in self.channels if ch.key == str(ref)), None)
+        if found is None:
+            raise ValueError("通道未连接：%s（已连接：%s）" % (
+                ref, "、".join(ch.key for ch in self.channels) or "无"))
+        if required_open and (found.state != "open" or found.stop_flag.is_set()):
+            raise RuntimeError("通道未连接或已断开：%s %s" % (found.interface, found.channel))
+        return found
 
     # ---------- 线程 → 事件循环 ----------
     def _push(self, item):
@@ -148,30 +329,54 @@ class Session:
             pass
 
     def _enqueue(self, item):
+        ch = None
+        key = item.get("channel_key") if isinstance(item, dict) else None
+        if key:
+            ch = next((c for c in self.channels if c.key == key), None)
         try:
             self.queue.put_nowait(item)
             depth = self.queue.qsize()
             if depth > self.queue_peak:
                 self.queue_peak = depth
+            if ch is not None:
+                ch.pending += 1
+                if ch.pending > ch.queue_peak:
+                    ch.queue_peak = ch.pending
         except asyncio.QueueFull:
-            self.dropped += 1
+            if ch is not None:
+                ch.dropped += 1
+            elif self.channels:
+                self.channels[0].dropped += 1
+
+    def _dequeue_done(self, item):
+        key = item.get("channel_key") if isinstance(item, dict) else None
+        if key:
+            ch = next((c for c in self.channels if c.key == key), None)
+            if ch is not None and ch.pending > 0:
+                ch.pending -= 1
 
     # ---------- 总线读取 ----------
-    def _bus_loop(self):
+    def _bus_loop(self, ch):
         consecutive_errors = 0
-        while not self.stop_flag.is_set():
+        while not ch.stop_flag.is_set():
             try:
-                msg = self.bus.recv(timeout=0.1)
+                msg = ch.bus.recv(timeout=0.1)
             except Exception as exc:  # 设备被拔掉等
-                # 瞬时异常（驱动溢出/总线抖动）先重试：以前一次异常就断
-                # 会话，页面表现为接收停摆、必须重连。连续失败到上限才
-                # 判定总线死亡并上报。
+                # 瞬时异常先重试；连续失败到上限只判定这一条通道死亡，
+                # 其余通道继续收，不再整会话冻结。
                 consecutive_errors += 1
-                self.recv_errors += 1
+                ch.recv_errors += 1
                 if consecutive_errors >= MAX_RECV_ERRORS:
-                    self.stop_flag.set()
-                    self.loop.call_soon_threadsafe(self.cycle.clear)
-                    self._push({"type": "status", "state": "error", "message": str(exc)})
+                    ch.stop_flag.set()
+                    ch.state = "error"
+                    ch.error = str(exc)
+                    if all(c.state != "open" or c.stop_flag.is_set() for c in self.channels):
+                        self.loop.call_soon_threadsafe(self.cycle.clear)
+                        self._push({"type": "status", "state": "error", "message": str(exc)})
+                    else:
+                        self._push({"type": "status", "state": "channel_error",
+                                    "channel_key": ch.key, "interface": ch.interface,
+                                    "channel": ch.channel, "message": str(exc)})
                     return
                 time.sleep(0.05)
                 continue
@@ -179,25 +384,24 @@ class Session:
             if msg is None:
                 continue
             if getattr(msg, "is_error_frame", False):
-                self.errors += 1
+                ch.errors += 1
                 continue
-            # Own-echo frames (is_rx False) are not counted as receive
-            # traffic; the confirmed-send emit in tx() is their record.
             self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
-                       list(msg.data), msg.channel, bool(msg.is_rx),
+                       list(msg.data), ch.index, bool(msg.is_rx),
                        bool(msg.is_fd), bool(msg.bitrate_switch),
-                       count=bool(msg.is_rx))
+                       count=bool(msg.is_rx), channel=ch)
 
-    def _emit(self, can_id, ext, dlc, data, ch, is_rx, fd=False, brs=False,
-              count=True, src=None):
-        # total/fps are receive statistics: confirmed TX frames shown in
-        # the trace do not inflate them. Bus load counts both directions,
-        # but a driver own-echo (Tx without src) is the same physical
-        # frame as the confirmed send, so it must not double-count.
+    def _emit(self, can_id, ext, dlc, data, ch=0, is_rx=True, fd=False, brs=False,
+              count=True, src=None, channel=None):
+        if channel is None:
+            try:
+                channel = self._channel_for(ch)
+            except ValueError:
+                channel = self.channels[0]
         if count:
-            self.total += 1
+            channel.total += 1
         if is_rx or src == "tx":
-            self.bits_window += frame_bits(ext, dlc)
+            channel.bits_window += frame_bits(ext, dlc)
         item = {
             "type": "frame",
             "t": round(time.monotonic() - self.t0, 6),
@@ -207,142 +411,162 @@ class Session:
             "brs": bool(brs),
             "dlc": int(dlc),
             "data": [int(b) for b in data],
-            "ch": ch if isinstance(ch, int) else 0,
+            "ch": channel.index,
+            "channel_key": channel.key,
+            "channel_name": channel.channel,
+            "interface": channel.interface,
             "dir": "Rx" if is_rx else "Tx",
         }
         if src:
             item["src"] = src
         self._push(item)
 
-    # ---------- 演示信号（无硬件时用） ----------
-    def _demo_loop(self, rate):
+    # ---------- 演示信号（无硬件时用，可多条） ----------
+    def _demo_loop(self, ch, rate):
         period = 1.0 / max(1.0, rate)
         nxt = time.monotonic()
-        while not self.stop_flag.is_set():
+        phase = ch.index * 1.7
+        while not ch.stop_flag.is_set():
             t = time.monotonic() - self.t0
             fuel = 0 if t % 24 < 6 else 1 if t % 24 < 12 else 2 if t % 24 < 18 else 3
-            speed = max(0.0, 20 + 26 * math.sin(t / 3.1) + 9 * math.sin(t / 0.7))
-            dist = 1.2 + 1.1 * (1 + math.sin(t / 2.3))
-            temp = 24 + 3 * math.sin(t / 11)
+            speed = max(0.0, 20 + 26 * math.sin(t / 3.1 + phase) + 9 * math.sin(t / 0.7 + phase))
+            dist = 1.2 + 1.1 * (1 + math.sin(t / 2.3 + phase))
+            temp = 24 + 3 * math.sin(t / 11 + phase) + ch.index * 5
             sv = max(0, min(2000, int(round(speed * 10))))
             dv = max(0, min(6000, int(round(dist * 100))))
             tv = max(0, min(255, int(round(temp + 40))))
+            # Same ID on every demo channel on purpose: the trace must
+            # keep channels apart by channel, not by ID.
             self._emit(0x123, False, 8,
                        [fuel & 0x0F, sv & 0xFF, (sv >> 8) & 0xFF,
-                        dv & 0xFF, (dv >> 8) & 0xFF, tv, 0, 0],
-                       0, True)
+                        dv & 0xFF, (dv >> 8) & 0xFF, tv, ch.index, 0],
+                       ch.index, True, channel=ch)
             nxt += period
             sleep = nxt - time.monotonic()
             if sleep > 0:
                 time.sleep(sleep)
             else:
-                nxt = time.monotonic()   # 跟不上就重新对齐，避免越拖越远
+                nxt = time.monotonic()
+
+    def _open_channel(self, ch):
+        if ch.interface == "demo":
+            rate = float(ch.demo_rate or 200)
+            ch.thread = threading.Thread(target=self._demo_loop, args=(ch, rate), daemon=True)
+            return
+        if can is None:
+            raise RuntimeError("未安装 python-can，无法打开真实硬件：pip install python-can")
+        kwargs = {"interface": ch.interface}
+        if ch.channel not in (None, ""):
+            kwargs["channel"] = int(ch.channel) if str(ch.channel).isdigit() else ch.channel
+        kwargs.update(bus_bitrate_kwargs(ch.interface, ch.bitrate))
+        exc = None
+        try:
+            ch.bus = can.Bus(**kwargs)
+        except Exception as first:
+            exc = first
+            if ch.interface == "pcan":
+                time.sleep(0.25)
+                try:
+                    ch.bus = can.Bus(**kwargs)
+                    exc = None
+                except Exception as second:
+                    exc = second
+        if exc is not None:
+            kind, text = classify_open_error(str(exc))
+            detail = "%s %s：%s" % (ch.interface, ch.channel, exc)
+            if text:
+                raise RuntimeError("%s。原始错误：%s" % (text, detail))
+            raise RuntimeError(detail)
+        ch.thread = threading.Thread(target=self._bus_loop, args=(ch,), daemon=True)
 
     # ---------- 会话控制 ----------
     async def start(self, cfg):
         await self.stop()
         if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
             raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
-        self.cfg = dict(cfg)
-        iface = str(cfg.get("interface") or "demo").lower()
-        channel = cfg.get("channel") or None
-        bitrate = parse_bitrate(cfg.get("bitrate", DEFAULT_BITRATE))
-        self.cfg["bitrate"] = bitrate
+        channel_cfgs = normalize_channels(cfg)
+        self._cfg = dict(cfg)
+        self._cfg["channels"] = channel_cfgs
+        self._cfg["interface"] = channel_cfgs[0]["interface"]
+        self._cfg["channel"] = channel_cfgs[0]["channel"]
+        self._cfg["bitrate"] = channel_cfgs[0]["bitrate"]
+        self.channels = [ChannelState(c) for c in channel_cfgs]
         self.t0 = time.monotonic()
-        self.total = 0
-        self.dropped = 0
-        self.errors = 0
-        self.recv_errors = 0
-        self.bits_window = 0
         self.queue_peak = 0
-
-        if iface == "demo":
-            rate = float(cfg.get("demo_rate") or 200)
-            self.thread = threading.Thread(target=self._demo_loop, args=(rate,), daemon=True)
-        else:
-            if can is None:
-                raise RuntimeError("未安装 python-can，无法打开真实硬件：pip install python-can")
-            kwargs = {"interface": iface}
-            if channel not in (None, ""):
-                kwargs["channel"] = int(channel) if str(channel).isdigit() else channel
-            kwargs.update(bus_bitrate_kwargs(iface, bitrate))
-            try:
-                self.bus = can.Bus(**kwargs)
-            except Exception as exc:
-                if iface == "pcan":
-                    time.sleep(0.25)
-                    try:
-                        self.bus = can.Bus(**kwargs)
-                    except Exception as exc2:
-                        exc = exc2
-                    else:
-                        exc = None
-                if exc is not None:
-                    # 把驱动原文翻成原因：被占用 / 参数不支持 / 找不到通道 ……
-                    kind, text = classify_open_error(str(exc))
-                    if text:
-                        raise RuntimeError("%s。原始错误：%s" % (text, exc))
-                    raise exc
-            self.thread = threading.Thread(target=self._bus_loop, daemon=True)
-
-        self.stop_flag.clear()
+        try:
+            for ch in self.channels:
+                self._open_channel(ch)
+        except Exception:
+            # All-or-nothing: a half-open multi-channel session would
+            # silently receive on fewer buses than the page selected.
+            await self.stop()
+            raise
+        for ch in self.channels:
+            ch.stop_flag.clear()
+            ch.state = "open"
+            ch.thread.start()
         self.state = "open"
-        self.thread.start()
 
     async def stop(self):
         self.cycle.clear()
-        self.stop_flag.set()
-        if self.thread and self.thread.is_alive():
-            await self.loop.run_in_executor(None, self.thread.join, 1.5)
-        self.thread = None
-        with self.tx_lock:
-            if self.bus is not None:
-                try:
-                    self.bus.shutdown()
-                except Exception:
-                    pass
-                self.bus = None
+        for ch in self.channels:
+            ch.stop_flag.set()
+        for ch in self.channels:
+            if ch.thread and ch.thread.is_alive():
+                await self.loop.run_in_executor(None, ch.thread.join, 1.5)
+            ch.thread = None
+        for ch in self.channels:
+            with ch.tx_lock:
+                if ch.bus is not None:
+                    try:
+                        ch.bus.shutdown()
+                    except Exception:
+                        pass
+                    ch.bus = None
+            ch.state = "closed"
         self.state = "closed"
+
+    def public_channels(self):
+        return [ch.public() for ch in self.channels]
 
     # ---------- 发送 ----------
     async def tx(self, msg, current=None):
-        if self.state != "open" or self.stop_flag.is_set():
+        if self.state != "open":
             raise RuntimeError("请先连接总线再发送")
         frame = checked_frame(msg)
+        ref = frame.get("channel_key", msg.get("channel_key", msg.get("channel")))
+        ch = self._channel_for(ref, required_open=True)
         can_id, ext, data = frame["id"], frame["ext"], frame["data"]
-        if self.cfg.get("interface") == "demo":
+        if ch.interface == "demo":
             if current is not None and not current():
                 return "cancelled"
-            self._emit(can_id, ext, len(data), data, 0, False,
-                       count=False, src="tx")
+            self._emit(can_id, ext, len(data), data, ch.index, False,
+                       count=False, src="tx", channel=ch)
             return "demo"
         if can is None:
             raise RuntimeError("未安装 python-can，无法发送真实报文")
 
         def do_send():
-            with self.tx_lock:
+            with ch.tx_lock:
                 if current is not None and not current():
                     return "cancelled"
-                if self.bus is None or self.stop_flag.is_set():
-                    raise RuntimeError("总线未打开，无法发送")
+                if ch.bus is None or ch.stop_flag.is_set():
+                    raise RuntimeError("通道未连接，无法发送：%s %s" % (ch.interface, ch.channel))
                 message = can.Message(arbitration_id=can_id, is_extended_id=ext,
-                                      dlc=len(data), data=bytes(data), check=True)
-                self.bus.send(message, timeout=0.05)
+                                      dlc=len(data), data=bytes(data), check=True,
+                                      channel=ch.channel)
+                ch.bus.send(message, timeout=0.05)
                 return "bus"
 
         result = await self.loop.run_in_executor(None, do_send)
         if result == "bus":
-            # Show every confirmed send (single + each periodic frame) in
-            # the trace as a Tx frame with its real timestamp/channel.
-            # Failed sends raise before this and never appear.
-            self._emit(can_id, ext, len(data), data, 0, False,
-                       count=False, src="tx")
+            self._emit(can_id, ext, len(data), data, ch.index, False,
+                       count=False, src="tx", channel=ch)
         return result
 
     # ---------- 推送循环 ----------
     async def pump(self):
         last_stat = time.monotonic()
-        stat_total = 0
         while True:
             try:
                 batch = [await asyncio.wait_for(self.queue.get(), timeout=0.5)]
@@ -354,6 +578,8 @@ class Session:
                     batch.append(self.queue.get_nowait())
                 except asyncio.QueueEmpty:
                     break
+            for item in batch:
+                self._dequeue_done(item)
 
             frames, notices = [], []
             for item in batch:
@@ -371,31 +597,47 @@ class Session:
             now = time.monotonic()
             if now - last_stat >= 0.5:
                 dt = now - last_stat
-                fps = (self.total - stat_total) / dt
-                stat_total = self.total
                 last_stat = now
-                # Bus load estimate over the same window. socketcan's
-                # bitrate is system-configured and unknown here, so load
-                # is null rather than a fabricated number.
-                iface = str(self.cfg.get("interface") or "").lower()
-                bitrate = self.cfg.get("bitrate") if iface != "socketcan" else None
-                load_pct = None
-                if bitrate:
-                    load_pct = round(min(100.0, self.bits_window / (bitrate * dt) * 100), 1)
-                self.bits_window = 0
+                channel_stats = []
+                for ch in self.channels:
+                    fps = (ch.total - ch.stat_total) / dt
+                    ch.stat_total = ch.total
+                    bitrate = ch.bitrate if ch.interface != "socketcan" else None
+                    load_pct = None
+                    if bitrate:
+                        load_pct = round(min(100.0, ch.bits_window / (bitrate * dt) * 100), 1)
+                    ch.bits_window = 0
+                    queue_peak = ch.queue_peak
+                    ch.queue_peak = ch.pending
+                    channel_stats.append({
+                        "key": ch.key, "index": ch.index,
+                        "interface": ch.interface, "channel": ch.channel,
+                        "fps": round(fps, 1), "total": ch.total,
+                        "dropped": ch.dropped, "errors": ch.errors,
+                        "recv_errors": ch.recv_errors,
+                        "load_pct": load_pct, "bitrate": bitrate,
+                        "queue": ch.pending, "queue_peak": queue_peak,
+                        "state": ch.state,
+                    })
                 queue_peak = self.queue_peak
                 self.queue_peak = self.queue.qsize()
-                # tx_cycle carries the bridge-side per-row sent counts, so the
-                # page can show real periodic progress instead of guessing.
-                await self.ws.send(json.dumps({"type": "stats", "fps": round(fps, 1),
-                                               "total": self.total, "dropped": self.dropped,
-                                               "errors": self.errors,
-                                               "recv_errors": self.recv_errors,
-                                               "load_pct": load_pct, "bitrate": bitrate,
-                                               "queue": self.queue.qsize(),
-                                               "queue_peak": queue_peak,
-                                               "queue_max": MAX_QUEUE,
-                                               "tx_cycle": self.cycle.stats()}))
+                # Aggregate fields keep the old single-bus stats shape;
+                # load is the busiest channel (loads of separate buses
+                # must not be summed).
+                loads = [c["load_pct"] for c in channel_stats if c["load_pct"] is not None]
+                await self.ws.send(json.dumps({
+                    "type": "stats",
+                    "fps": round(sum(c["fps"] for c in channel_stats), 1),
+                    "total": self.total, "dropped": self.dropped,
+                    "errors": self.errors, "recv_errors": self.recv_errors,
+                    "load_pct": max(loads) if loads else None,
+                    "bitrate": channel_stats[0]["bitrate"] if channel_stats else None,
+                    "queue": self.queue.qsize(),
+                    "queue_peak": queue_peak,
+                    "queue_max": MAX_QUEUE,
+                    "channels": channel_stats,
+                    "tx_cycle": self.cycle.stats(),
+                }))
 
 
 _STOP_EVENT = None
@@ -413,7 +655,7 @@ async def handler(ws, *args):
     try:
         await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
                                   "python_can": can is not None,
-                                  "capabilities": [CAPABILITY, STATS_CAPABILITY, BUS_STATS_CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
+                                  "capabilities": [CAPABILITY, STATS_CAPABILITY, BUS_STATS_CAPABILITY, MULTI_CHANNEL_CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
                                   "tx_frame_formats": ["classic"]}))
         async for raw in ws:
             try:
@@ -440,12 +682,14 @@ async def handler(ws, *args):
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
                         "type": "status", "state": "open",
-                        "interface": msg.get("interface") or "demo",
-                        "channel": msg.get("channel") or "",
-                        "bitrate": sess.cfg["bitrate"] if (msg.get("interface") or "demo") != "socketcan" else None,
+                        "interface": sess.cfg["interface"],
+                        "channel": sess.cfg["channel"],
+                        "bitrate": sess.cfg["bitrate"] if sess.cfg["interface"] != "socketcan" else None,
+                        "channels": sess.public_channels(),
                     }))
-                    print(f"[bridge] open interface={msg.get('interface')} "
-                          f"channel={msg.get('channel')} bitrate={msg.get('bitrate')}")
+                    print("[bridge] open channels=" + ", ".join(
+                        "%s/%s@%s" % (c["interface"], c["channel"], c["bitrate"])
+                        for c in sess.public_channels()))
                 except Exception as exc:
                     await ws.send(json.dumps({"type": "status", "state": "error",
                                               "message": str(exc)}))
@@ -479,10 +723,12 @@ async def handler(ws, *args):
                     target = await sess.tx(msg)
                     await ws.send(json.dumps({"type": "tx", "ok": True,
                                               "id": msg.get("id"), "ext": bool(msg.get("ext")),
-                                              "key": msg.get("key"), "target": target}))
+                                              "key": msg.get("key"), "target": target,
+                                              "channel_key": msg.get("channel_key")}))
                 except Exception as exc:
                     await ws.send(json.dumps({"type": "tx", "ok": False,
                                               "id": msg.get("id"), "key": msg.get("key"),
+                                              "channel_key": msg.get("channel_key"),
                                               "message": str(exc)}))
     except Exception:
         pass
@@ -523,6 +769,8 @@ async def main_async(args):
     if _MANAGED_TICKET:
         origins = json.loads(os.environ["CANOE_BRIDGE_ORIGINS"])
         _MANAGED_CONFIG = {"interface": args.interface, "channel": args.channel, "bitrate": args.bitrate}
+        if args.channels_json:
+            _MANAGED_CONFIG["channels"] = json.loads(args.channels_json)
         def expire_unclaimed():
             if _OWNER is None:
                 _STOP_EVENT.set()
@@ -546,6 +794,7 @@ def main():
     ap.add_argument("--interface", default="", help="pcan / kvaser / slcan / vector / socketcan / demo")
     ap.add_argument("--channel", default="", help="PCAN_USBBUS1 / 0 / COM3 / can0")
     ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE, help="经典 CAN 波特率（bit/s，默认 250000）")
+    ap.add_argument("--channels-json", default="", help="多通道配置 JSON 列表（管理器下发）")
     args = ap.parse_args()
     try:
         asyncio.run(main_async(args))

@@ -10,6 +10,7 @@
     this.supportsCycle = false;
     this.supportsTxStats = false;
     this.supportsBusStats = false;
+    this.supportsMultiChannel = false;
     this.cycleRequestId = 0;
     this.helloTimer = null;
   }
@@ -49,13 +50,16 @@
           if (self.h.onError) self.h.onError('桥接版本过旧，请重新下载 bridge.zip 并重启');
           return;
         }
-        if (self.cfg && self.cfg.customBitrate && !msg.capabilities.includes('custom_bitrate_v1')) {
+        var wantsCustom = self.cfg && (self.cfg.customBitrate ||
+          (Array.isArray(self.cfg.channels) && self.cfg.channels.some(function (c) { return c.customBitrate; })));
+        if (wantsCustom && !msg.capabilities.includes('custom_bitrate_v1')) {
           if (self.h.onError) self.h.onError('自定义波特率需要新版 bridge.zip，请更新并重启桥接');
           return;
         }
         self.supportsCycle = msg.capabilities.includes('tx_cycle_v1');
         self.supportsTxStats = msg.capabilities.includes('tx_stats_v1');
         self.supportsBusStats = msg.capabilities.includes('bus_stats_v1');
+        self.supportsMultiChannel = msg.capabilities.includes('multi_channel_v1');
         if (self.h.onHello) self.h.onHello(msg);
         if (self.cfg) self.start(self.cfg);
       }
@@ -70,6 +74,7 @@
       self.supportsCycle = false;
       self.supportsTxStats = false;
       self.supportsBusStats = false;
+      self.supportsMultiChannel = false;
       self.state = 'closed';
       if (self.h.onClose) self.h.onClose();
     };
@@ -79,7 +84,24 @@
   LiveLink.prototype.start = function (cfg) {
     this.cfg = cfg;
     if (this.ws && this.ws.readyState === 1) {
+      var channels = Array.isArray(cfg.channels) ? cfg.channels : null;
       var msg = { cmd: 'start', interface: cfg.interface, channel: cfg.channel, bitrate: cfg.bitrate };
+      if (channels && channels.length) {
+        if (this.supportsMultiChannel) {
+          msg.channels = channels.map(function (c) {
+            return { key: c.key, interface: c.interface, channel: c.channel, bitrate: c.bitrate };
+          });
+        } else if (channels.length > 1) {
+          // Old bridge: degrade to the first selected bus, said plainly,
+          // instead of silently pretending every channel is connected.
+          msg.interface = channels[0].interface;
+          msg.channel = channels[0].channel;
+          msg.bitrate = channels[0].bitrate;
+          if (this.h.onNotice) {
+            this.h.onNotice('桥接版本旧，不支持多通道：已退化为单通道（仅连接第一条），请重新下载 bridge.zip 并重启桥接');
+          }
+        }
+      }
       if (cfg.demoRate) msg.demo_rate = cfg.demoRate;
       if (cfg.ticket) msg.ticket = cfg.ticket;
       this.ws.send(JSON.stringify(msg));
@@ -98,6 +120,7 @@
       var msg = {
         cmd: 'tx', id: frame.id, ext: !!frame.ext,
         data: frame.data || [], channel: frame.channel || 0,
+        channel_key: frame.channel_key || frame.channelKey || undefined,
         fd: frame.fd === true, brs: frame.brs === true
       };
       // Row key rides along so the ack can be credited to the exact
@@ -134,6 +157,7 @@
     this.supportsCycle = false;
     this.supportsTxStats = false;
     this.supportsBusStats = false;
+    this.supportsMultiChannel = false;
     this.state = 'closed';
   };
 

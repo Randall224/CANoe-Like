@@ -92,6 +92,7 @@ class ManagedDemoTests(unittest.TestCase):
             self.assertIn("session_owner_v1", hello["capabilities"])
             self.assertIn("tx_stats_v1", hello["capabilities"])
             self.assertIn("bus_stats_v1", hello["capabilities"])
+            self.assertIn("multi_channel_v1", hello["capabilities"])
             ws.send(json.dumps({"cmd": "start", "interface": "demo", "ticket": bridge["ticket"]}))
             self.assertEqual(self.read_type(ws, "status")["state"], "open")
             self.assertNotIn("ticket", self.request("/api/bridge/status")[1]["bridge"])
@@ -162,3 +163,44 @@ class ManagedDemoTests(unittest.TestCase):
         self.assertEqual(status, 403)
         self.assertNotIn("Access-Control-Allow-Origin", dict(headers))
         self.assertFalse(self.poll_ping()["bridge"]["running"])
+
+
+    def test_manager_starts_two_demo_channels_and_routes_tx(self):
+        self.assertTrue(self.poll_ping()["multi_channel"])
+        status, reply, _ = self.request("/api/bridge/start", {"channels": [
+            {"key": "demo|demo1", "interface": "demo", "channel": "demo1", "bitrate": 250000},
+            {"key": "demo|demo2", "interface": "demo", "channel": "demo2", "bitrate": 500000},
+        ]})
+        self.assertEqual(status, 200, reply)
+        bridge = reply["bridge"]
+        self.assertEqual([c["key"] for c in bridge["channels"]], ["demo|demo1", "demo|demo2"])
+        try:
+            with connect(bridge["url"], origin=self.origin) as ws:
+                self.read_type(ws, "hello")
+                ws.send(json.dumps({"cmd": "start", "ticket": bridge["ticket"]}))
+                opened = self.read_type(ws, "status")
+                self.assertEqual(opened["state"], "open")
+                self.assertEqual([c["key"] for c in opened["channels"]],
+                                 ["demo|demo1", "demo|demo2"])
+                ws.send(json.dumps({"cmd": "tx", "id": 0x234, "ext": False,
+                                    "data": [0xAB], "key": 9,
+                                    "channel_key": "demo|demo2"}))
+                ack = self.read_type(ws, "tx")
+                self.assertTrue(ack["ok"])
+                self.assertEqual(ack["channel_key"], "demo|demo2")
+                end = time.monotonic() + 4
+                seen_rx, seen_tx = set(), False
+                while time.monotonic() < end and not (len(seen_rx) == 2 and seen_tx):
+                    for f in self.read_type(ws, "frames")["items"]:
+                        if f["dir"] == "Rx":
+                            seen_rx.add(f["channel_key"])
+                        if f["id"] == 0x234 and f["dir"] == "Tx":
+                            seen_tx = f["channel_key"] == "demo|demo2"
+                self.assertEqual(seen_rx, {"demo|demo1", "demo|demo2"})
+                self.assertTrue(seen_tx)
+                stats = self.read_type(ws, "stats")
+                self.assertEqual([c["key"] for c in stats["channels"]],
+                                 ["demo|demo1", "demo|demo2"])
+        finally:
+            self.request("/api/bridge/stop", {"ticket": bridge["ticket"]})
+        self.wait_for(lambda: not self.poll_ping()["bridge"]["running"])

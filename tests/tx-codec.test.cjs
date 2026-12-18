@@ -86,7 +86,7 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -899,4 +899,72 @@ test('live session trim is chunked and counted', () => {
   assert.equal(L.session.length, 300000);
   assert.equal(L.trimmedSession, 8193);
   assert.equal(L.frames.length, 1);
+});
+
+
+test('multi-channel: row channel choice routes sends, saves, and rejects unconnected bus', () => {
+  const { api, notices } = appHarness(), sent = [];
+  const chans = api.normalizeLiveChannels([
+    { interface: 'pcan', channel: 'PCAN_USBBUS1', bitrate: 500000 },
+    { interface: 'pcan', channel: 'PCAN_USBBUS2', bitrate: 250000 },
+  ]);
+  assert.deepEqual(Array.from(chans, c => c.label), ['CAN1', 'CAN2']);
+  api.state.live.on = true;
+  api.state.live.channels = chans;
+  api.state.live.interface = 'pcan';
+  api.state.live.channel = 'PCAN_USBBUS1';
+  api.state.live.bitrate = 500000;
+  api.state.live.link = { sendFrame: f => (sent.push(f), true) };
+  const a = { ...row('0x123', 'AA'), channelKey: 'pcan|PCAN_USBBUS2' };
+  const b = row('0x124', 'BB');   // no channelKey: first connected bus
+  api.state.tx.rows = [a, b];
+  api.txSendOnce();
+  assert.equal(sent.length, 2);
+  assert.equal(sent[0].channel_key, 'pcan|PCAN_USBBUS2');
+  assert.equal(sent[0].channel, 1);
+  assert.equal(sent[1].channel_key, 'pcan|PCAN_USBBUS1');
+  // Choice survives export/import; old configs without it default to ''.
+  const exported = JSON.stringify(api.txConfigObject());
+  assert.equal(JSON.parse(exported).rows[0].channelKey, 'pcan|PCAN_USBBUS2');
+  const restored = api.txParseConfigText(exported);
+  assert.equal(restored[0].channelKey, 'pcan|PCAN_USBBUS2');
+  const legacy = api.txParseConfigText('{"v":1,"rows":[{"idText":"0x123","dataText":"AA","period":"100"}]}');
+  assert.equal(legacy[0].channelKey, '');
+  // A row aimed at a bus that is not connected fails loudly, sends nothing.
+  sent.length = 0;
+  api.state.tx.rows = [{ ...row('0x125', 'CC'), channelKey: 'pcan|PCAN_USBBUS9' }];
+  api.txSendOnce();
+  assert.equal(sent.length, 0);
+  assert.match(notices.at(-1), /通道未连接/);
+});
+
+test('multi-channel: frames keep channel attribution and stats split per bus', () => {
+  const { api, elements } = appHarness();
+  const L = api.state.live;
+  L.on = true;
+  L.channels = api.normalizeLiveChannels([
+    { interface: 'demo', channel: 'demo1', bitrate: 250000 },
+    { interface: 'demo', channel: 'demo2', bitrate: 500000 },
+  ]);
+  L.interface = 'demo'; L.channel = 'demo1'; L.bitrate = 250000;
+  L.frames = []; L.session = [];
+  L.link = { supportsTxStats: true, supportsBusStats: true };
+  api.liveOnFrames([
+    { t: 1, id: 0x123, ext: false, dlc: 1, data: [1], ch: 0, channel_key: 'demo|demo1', dir: 'Rx' },
+    { t: 1.1, id: 0x123, ext: false, dlc: 1, data: [2], ch: 1, channel_key: 'demo|demo2', dir: 'Rx' },
+    { t: 1.2, id: 0x234, ext: false, dlc: 1, data: [3], ch: 1, channel_key: 'demo|demo2', dir: 'Tx', src: 'tx' },
+  ]);
+  assert.deepEqual(Array.from(L.frames, f => f.channelLabel), ['CAN1', 'CAN2', 'CAN2']);
+  assert.deepEqual(Array.from(L.frames, f => f.channel), [1, 2, 2]);
+  assert.notEqual(L.frames[0].channelRaw, L.frames[1].channelRaw);
+  L.channelStats = [
+    { key: 'demo|demo1', total: 100, fps: 50, load_pct: 10.5, dropped: 0, errors: 0, recv_errors: 0, queue_peak: 2 },
+    { key: 'demo|demo2', total: 200, fps: 80, load_pct: 22.5, dropped: 3, errors: 1, recv_errors: 0, queue_peak: 5 },
+  ];
+  L.totalRx = 300; L.rate = 130; L.loadPct = 22.5; L.dropped = 3; L.busErrors = 1;
+  L.queuePeak = 5; L.queueMax = 50000; L.lastFrameWall = 0;
+  api.updateLiveStatsBar();
+  const bar = elements.get('statusFrames');
+  assert.match(bar.textContent, /CAN1 Rx 100 · 50\/s · 负载 10\.5%/);
+  assert.match(bar.textContent, /CAN2 Rx 200 · 80\/s · 负载 22\.5% · 丢 3 · 错误帧 1/);
 });

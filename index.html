@@ -223,7 +223,7 @@
               <span class="view-title">Receive</span>
               <span class="view-meta" id="rxMeta">0 frames</span>
               <span class="rx-channel-info" id="rxChannelInfo" title="当前接收帧来自哪条 CAN 通道">通道：--</span>
-              <label class="inline hidden" id="rxChannelFilterWrap" title="多通道日志：切换要查看的通道（与顶部日志通道同步）">通道 <select id="rxChannelFilter"></select></label>
+              <label class="inline hidden" id="rxChannelFilterWrap" title="按通道过滤接收列表（实时多通道或多通道日志）">通道 <select id="rxChannelFilter"></select></label>
               <span class="view-actions">
                 <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
                 <span class="view-action-sep"></span>
@@ -275,7 +275,7 @@
                 <button class="play-btn" id="txStopCycle">停止周期</button>
                 <span class="tx-hint" id="txHint">未连接 Real Bus</span>
               </div>
-              <div class="tx-head"><span></span><span>✓</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
+              <div class="tx-head"><span></span><span>✓</span><span data-col="channel">通道</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
               <div class="tx-list" id="txList"></div>
             </div>
           </div>
@@ -338,6 +338,11 @@
         <button class="mini-btn hidden" id="btnDetectDevices" type="button">检测设备</button>
       </label>
       <label class="modal-row"><span>通道</span><input type="text" id="liveChannel" list="liveChannelList" placeholder="PCAN_USBBUS1 / 0 / COM3"><datalist id="liveChannelList"></datalist></label>
+      <div class="modal-row live-channels-row"><span>多通道</span>
+        <div class="live-channel-choices" id="liveChannelChoices">
+          <div class="live-channel-empty">检测设备后可勾选多条通道同时连接；不勾选则按上面的接口/通道单连接。</div>
+        </div>
+      </div>
       <label class="modal-row"><span>波特率</span>
         <select id="liveBitrate">
           <option value="125000">125 kbit/s</option>

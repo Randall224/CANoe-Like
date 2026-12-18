@@ -438,10 +438,10 @@ body.drawer-signals #selectedPanel {
   --signal-indent: calc(var(--message-pad) + var(--rx-time-w) + var(--rx-channel-w) + var(--rx-dir-w) + var(--message-toggle-w) + var(--rx-id-w) + 5 * var(--message-gap));
 }
 .tx-body {
-  --tx-id-w: calc(var(--vfs) * 7.8); --tx-name-w: calc(var(--vfs) * 8.7); --tx-period-w: calc(var(--vfs) * 4.9);
+  --tx-channel-w: calc(var(--vfs) * 4.6); --tx-id-w: calc(var(--vfs) * 7.8); --tx-name-w: calc(var(--vfs) * 8.7); --tx-period-w: calc(var(--vfs) * 4.9);
   --tx-status-w: calc(var(--vfs) * 13.5);
   --tx-enable-w: calc(var(--vfs) + 3px);
-  --signal-indent: calc(var(--message-pad) + var(--message-toggle-w) + var(--tx-enable-w) + var(--tx-id-w) + 3 * var(--message-gap));
+  --signal-indent: calc(var(--message-pad) + var(--message-toggle-w) + var(--tx-enable-w) + var(--tx-channel-w) + var(--tx-id-w) + 4 * var(--message-gap));
 }
 .rx-head, .tx-head {
   position: sticky; top: 0; z-index: 1; display: flex; align-items: center; gap: var(--message-gap);
@@ -520,15 +520,17 @@ body.drawer-signals #selectedPanel {
 .tx-tools .play-btn { font-size: calc(var(--vfs) - 1px); padding: 2px 6px; }
 .tx-head span:nth-child(1) { width: var(--message-toggle-w); flex: 0 0 var(--message-toggle-w); }
 .tx-head span:nth-child(2) { width: var(--tx-enable-w); flex: 0 0 var(--tx-enable-w); text-align: center; }
-.tx-head span:nth-child(3) { width: var(--tx-id-w); flex: 0 0 var(--tx-id-w); }
-.tx-head span:nth-child(4) { width: var(--tx-name-w); flex: 0 0 var(--tx-name-w); }
-.tx-head span:nth-child(5) { flex: 1; min-width: 50px; }
-.tx-head span:nth-child(6) { width: var(--tx-period-w); flex: 0 0 var(--tx-period-w); text-align: right; }
-.tx-head span:nth-child(7) { width: var(--tx-status-w); flex: 0 0 var(--tx-status-w); }
-.tx-head span:nth-child(8) { width: 18px; flex: 0 0 18px; }
+.tx-head span:nth-child(3) { width: var(--tx-channel-w); flex: 0 0 var(--tx-channel-w); }
+.tx-head span:nth-child(4) { width: var(--tx-id-w); flex: 0 0 var(--tx-id-w); }
+.tx-head span:nth-child(5) { width: var(--tx-name-w); flex: 0 0 var(--tx-name-w); }
+.tx-head span:nth-child(6) { flex: 1; min-width: 50px; }
+.tx-head span:nth-child(7) { width: var(--tx-period-w); flex: 0 0 var(--tx-period-w); text-align: right; }
+.tx-head span:nth-child(8) { width: var(--tx-status-w); flex: 0 0 var(--tx-status-w); }
+.tx-head span:nth-child(9) { width: 18px; flex: 0 0 18px; }
 .tx-row { display: flex; align-items: center; gap: var(--message-gap); padding: calc(var(--vfs) * 0.18) var(--message-pad); border-bottom: 1px solid #f1f1f1; font-size: var(--vfs); }
 .tx-row input[type="checkbox"] { width: var(--tx-enable-w); flex: 0 0 var(--tx-enable-w); margin: 0; }
 .tx-row input[type="text"] { height: calc(var(--vfs) + 8px); border: 1px solid #ddd; border-radius: 2px; padding: 0 3px; font-family: var(--mono); font-size: var(--vfs); }
+.tx-channel-in { width: var(--tx-channel-w); flex: 0 0 var(--tx-channel-w); min-width: 0; height: calc(var(--vfs) + 8px); border: 1px solid #ddd; border-radius: 2px; padding: 0 2px; font-family: var(--mono); font-size: var(--vfs); color: var(--green); font-weight: 600; background: #fff; }
 .tx-id-in { width: var(--tx-id-w); flex: 0 0 var(--tx-id-w); min-width: 0; }
 .tx-id-wrap { position: relative; display: inline-flex; flex: 0 0 var(--tx-id-w); min-width: 0; }
 .tx-id-wrap .tx-id-in { flex: 1 1 auto; width: 100%; }
@@ -713,6 +715,13 @@ body.focus-mode .fit-only { display: inline-flex; }
 .modal-body { padding: 12px; display: flex; flex-direction: column; gap: 8px; }
 .modal-row { display: flex; align-items: center; gap: 10px; font-size: 11px; color: #555; }
 .modal-row span { width: 68px; flex: 0 0 68px; text-align: right; }
+.live-channels-row { align-items: flex-start; }
+.live-channel-choices { flex: 1; min-width: 0; display: flex; flex-direction: column; gap: 4px; max-height: 168px; overflow: auto; }
+.live-channel-choice { display: flex; align-items: center; gap: 6px; font-size: 11px; color: #444; }
+.live-channel-choice label { flex: 1; min-width: 0; display: flex; align-items: center; gap: 6px; cursor: pointer; }
+.live-channel-choice .live-channel-name { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.live-channel-choice select { width: 104px; flex: 0 0 104px; }
+.live-channel-empty { color: #999; line-height: 1.5; }
 .modal-row input, .modal-row select {
   flex: 1; height: 24px; border: 1px solid #c8c8c8; border-radius: 3px; padding: 0 6px;
   font-size: 11px; background: #fff;
