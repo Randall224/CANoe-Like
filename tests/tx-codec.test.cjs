@@ -1073,3 +1073,14 @@ test('SYM labels distinguish adjacent integer enum keys above 2^53', () => {
   assert.equal(def.signals[0].enum['9007199254740993'],'B');
   assert.equal(def.signals[0].enum['9007199254740992'],'A');
 });
+
+test('relative ASC accumulates across channels and timestamped skipped events', () => {
+  const parsed=P.parseTrace(['base hex timestamps relative',
+    '0.100 1 123 Rx d 1 01','0.040 2 123 Rx d 1 02','0.060 1 123 Rx d 1 03',
+    '0.050 2 ErrorFrame','0.010 1 123 Rx d 1 04','0.000 1 123 Rx d 1 05'].join('\n'),'seq.asc');
+  assert.deepEqual(Array.from(parsed.frames,f=>[Math.round(f.time*1000),f.data[0]]),
+    [[100,1],[140,2],[200,3],[260,4],[260,5]]);
+  assert.equal(parsed.meta.unsupported,1);
+  const abs=P.parseTrace('base dec timestamps absolute\n0.2 1 291 Rx d 1 10\n0.1 1 291 Rx d 1 20','a.asc');
+  assert.deepEqual(Array.from(abs.frames,f=>f.data[0]),[20,10]);
+});

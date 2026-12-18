@@ -224,11 +224,26 @@
     var trcColumns = fmt === 'trc' ? parseTrcColumns(text) : null;
     var lines = text.split(/\r?\n/);
     var decimal = fmt === 'asc' && /^\s*base\s+dec\b/im.test(text);
+    var relative = fmt === 'asc' && /^\s*base\s+(?:hex|dec)\s+timestamps\s+relative\b/im.test(text);
+    var elapsed = 0, compensation = 0;
     var frames = [], skipped = 0, headers = 0, unsupported = 0;
     for (var i = 0; i < lines.length; i++) {
       var line = lines[i].trim();
       if (!line) continue;
       var f = fmt === 'trc' ? parseTrcLine(line, trcColumns) : parseTraceLine(line, decimal ? 10 : 16);
+      // ASC deltas describe the stream before filtering, including
+      // timestamped events that are not displayable CAN data frames.
+      if (relative) {
+        var stamp = /^(-?\d+(?:\.\d+)?)\s+/.exec(line);
+        var delta = f ? f.time : stamp ? Number(stamp[1]) : NaN;
+        if (Number.isFinite(delta)) {
+          var increment = delta - compensation;
+          var next = elapsed + increment;
+          compensation = (next - elapsed) - increment;
+          elapsed = next;
+          if (f) f.time = elapsed;
+        }
+      }
       if (f) frames.push(f);
       else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock)/i.test(line)) headers++;
       else if (/\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame)\b|^\(.+\)\s+\S+\s+[0-9a-f]+##/i.test(line)) unsupported++;
