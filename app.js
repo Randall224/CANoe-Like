@@ -1147,12 +1147,12 @@
       if (f.dir === 'Tx' && !f.src && state.live.link && state.live.link.supportsTxStats) continue;
       var fr = {
         time: f.t, channel: (f.ch || 0) + 1, id: f.id, extended: !!f.ext,
-        // The bridge session owns one bus; its status name (e.g.
-        // PCAN_USBBUS1) is the channel identity. f.ch alone is 0 for
-        // string-channel hardware, which would read as a bare "CAN1".
-        channelLabel: state.live.channel ||
-          (state.live.interface === 'demo' ? 'demo' : state.live.interface),
-        busLabel: txBusLabel(),
+        // The bridge session owns one bus. Rows show the short CANn form
+        // (PCAN_USBBUS1 -> CAN1); the full device/channel name stays in
+        // busLabel for the hover title.
+        channelLabel: shortChannelLabel(state.live.channel),
+        channelRaw: state.live.channel || state.live.interface,
+        busLabel: txBusFullLabel(),
         dir: f.dir || 'Rx', dlc: f.dlc, bus: f.fd ? 'CAN FD' : 'CAN', fd: !!f.fd, brs: !!f.brs, data: f.data
       };
       arr.push(fr);
@@ -1207,10 +1207,30 @@
     $('statusRange').textContent = 'Window: ' + win + ' s';
   }
 
+  // Short CANn display form for any channel identity: PCAN_USBBUS2 -> CAN2,
+  // socketcan can0 -> CAN1, zero-based device index "0" -> CAN1, log
+  // channel 2 -> CAN2. Names without a usable number (COM3, demo, plain
+  // interface names) fall back to sequential numbering (single live bus
+  // is CAN1). The raw name is kept elsewhere for hover titles / row keys.
+  function shortChannelLabel(raw, fallbackIndex) {
+    var fallback = 'CAN' + ((fallbackIndex || 0) + 1);
+    if (raw == null || raw === '') return fallback;
+    if (typeof raw === 'number') return isFinite(raw) && raw >= 1 ? 'CAN' + Math.trunc(raw) : fallback;
+    var text = String(raw).trim();
+    if (!text) return fallback;
+    var m = /USBBUS(\d+)$/i.exec(text) || /^CAN[\s_-]?(\d+)$/.exec(text);
+    if (m) return 'CAN' + Math.max(1, parseInt(m[1], 10));
+    m = /^can(\d+)$/.exec(text);            // socketcan names are zero-based
+    if (m) return 'CAN' + (parseInt(m[1], 10) + 1);
+    if (/^\d+$/.test(text)) return 'CAN' + (parseInt(text, 10) + 1);
+    if (/^COM\d+$/i.test(text)) return fallback;   // serial port, not a CAN index
+    m = /(\d+)$/.exec(text);
+    if (m && parseInt(m[1], 10) >= 1) return 'CAN' + parseInt(m[1], 10);
+    return fallback;
+  }
   function rxChannelLabel(f) {
-    if (f && f.channelLabel) return f.channelLabel;
-    var ch = f && f.channel != null ? f.channel : 1;
-    return typeof ch === 'number' ? 'CAN' + ch : String(ch);
+    if (f && f.channelLabel) return shortChannelLabel(f.channelLabel);
+    return shortChannelLabel(f && f.channel != null ? f.channel : 1);
   }
   function rxDir(f) { return f && f.dir === 'Tx' ? 'Tx' : 'Rx'; }
   function rxDirHtml(f) {
@@ -1231,7 +1251,8 @@
     var info = $('rxChannelInfo'), wrap = $('rxChannelFilterWrap'), sel = $('rxChannelFilter');
     if (!info) return;
     if (state.live.on) {
-      info.textContent = '通道：' + txBusLabel();
+      info.textContent = '通道：' + shortChannelLabel(state.live.channel);
+      info.title = '当前接收帧来自哪条 CAN 通道：' + txBusFullLabel();
       if (wrap && wrap.classList) wrap.classList.add('hidden');
       return;
     }
@@ -1248,7 +1269,7 @@
       }
       return false;
     });
-    if (!label) label = typeof state.traceChannel === 'number' ? 'CAN' + state.traceChannel : String(state.traceChannel);
+    if (!label) label = shortChannelLabel(state.traceChannel, channels.indexOf(state.traceChannel));
     info.textContent = '通道：' + label +
       (channels.length > 1 ? '（共 ' + channels.length + ' 个通道）' : '');
     if (wrap && wrap.classList) wrap.classList.toggle('hidden', channels.length <= 1);
@@ -1257,7 +1278,7 @@
       channels.forEach(function (ch, i) {
         var opt = document.createElement('option');
         opt.value = String(i);
-        opt.textContent = typeof ch === 'number' ? 'CAN' + ch : String(ch);
+        opt.textContent = shortChannelLabel(ch, i);
         opt.selected = ch === state.traceChannel;
         sel.appendChild(opt);
       });
@@ -1284,7 +1305,7 @@
     selector.replaceChildren();
     channels.forEach(function (ch, i) {
       var opt = document.createElement('option');
-      opt.value = String(i); opt.textContent = typeof ch === 'number' ? 'CAN' + ch : String(ch);
+      opt.value = String(i); opt.textContent = shortChannelLabel(ch, i);
       opt.selected = ch === state.traceChannel;
       selector.appendChild(opt);
     });
@@ -1411,7 +1432,7 @@
     { cat: 'Display', title: '纵轴含义', body: '打开后，枚举型离散信号的纵轴显示 <code>Level 1 (1)</code> 这类含义标签；连续量仍然显示数值刻度。这类通道不做 Y 向缩放，保证「一值一刻度」。' },
 
     { cat: 'Receive', title: '按 ID 覆盖 / 逐帧', body: '标题栏 <b>按 ID 覆盖</b>（默认）：同一通道同一 ID 只占一行，新帧原地更新，适合盯值变化。取消后是<b>逐帧</b>：按时间一条条列出，默认最近 2000 帧，可在标题栏「报文容量」调 100~10000。' },
-    { cat: 'Receive', title: '通道与方向列', body: '每行有<b>通道</b>列（日志 CAN1 / CAN2，实时总线显示实际通道名如 PCAN_USBBUS1）和<b>方向</b>列：本机发送成功的帧以蓝色 <b>TX</b> 标记进入列表（单次与周期每一帧，带时间与通道，可展开信号），接收帧为 RX；发送失败的帧不进列表，失败原因看发送行状态。TX 帧不计入接收帧数统计。多通道日志在标题栏有通道下拉切换查看（与顶部日志通道同步，分析不混通道）。' },
+    { cat: 'Receive', title: '通道与方向列', body: '每行有<b>通道</b>列（日志 CAN1 / CAN2，实时总线统一显示 CAN1 / CAN2（悬停看实际设备通道名））和<b>方向</b>列：本机发送成功的帧以蓝色 <b>TX</b> 标记进入列表（单次与周期每一帧，带时间与通道，可展开信号），接收帧为 RX；发送失败的帧不进列表，失败原因看发送行状态。TX 帧不计入接收帧数统计。多通道日志在标题栏有通道下拉切换查看（与顶部日志通道同步，分析不混通道）。' },
     { cat: 'Receive', title: '展开查看信号', body: 'ID 在 DBC 中有定义时，行首 <code>+</code> 可展开该帧解码出的全部信号与值；信号从 Name 列左侧开始，按 <code>信号名 = 值</code> 显示。「跟随」让列表自动滚到最新内容。' },
     { cat: 'Receive', title: '列表与播放位置的关系', body: '导入日志后先铺满整份；按 Start 从头回放时列表回到跟随播放位置、随播放重新积累（All data 一次铺满）。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚展开的行被新帧顶掉。' },
     { cat: 'Receive', title: '列表字号', body: 'Receive 与 Transmit 标题栏各有 <b>A− / 自 / A+</b>：A−、A+ 手动增减一档，中间的「自」恢复成<b>随窗口宽度自适应</b>（默认）。手动调过之后「自」会高亮，点一下回到自适应，列宽与行高都会跟着字号走。' },
@@ -2134,11 +2155,11 @@
     var rid = frameRid(f), open = rxExpanded.has(rid) && sigs.length > 0;
     var html = '<div class="rx-row' + (rxDir(f) === 'Tx' ? ' rx-row-tx' : '') +
       '" data-rid="' + rid + '" data-dir="' + rxDir(f) + '" style="' + rxRowOrderStyle(key, msg) + '">' +
-      '<div class="rx-main"><span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
+      '<div class="rx-main"><span class="rx-time">' + f.time.toFixed(3) + '</span>' +
+      '<span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
       (sigs.length ? (open ? '−' : '+') : '') + '</span>' +
       '<span class="rx-channel" title="' + escapeHtml(rxChannelTitle(f)) + '">' +
       escapeHtml(rxChannelLabel(f)) + '</span>' + rxDirHtml(f) +
-      '<span class="rx-time">' + f.time.toFixed(3) + '</span>' +
       '<span class="rx-id">' + hexId(key) + '</span>' +
       '<span class="rx-name">' + escapeHtml(rxFrameName(msg, f)) + '</span>' +
       '<span class="rx-data">' + txBytesText(f.data || []) + '</span></div>';
@@ -2225,7 +2246,9 @@
     for (var i = rxScanIndex; i < end; i++) {
       var f = all[i];
       // Same ID on two channels, or RX vs own TX, is separate rows.
-      var key = rxChannelLabel(f) + '|' + rxDir(f) + '|' + Parsers.frameKey(f);
+      // Key on the raw channel identity, not the CANn display label:
+      // distinct raw channels can share a short label and must not merge.
+      var key = (f.channelRaw || f.channelLabel || f.channel || 1) + '|' + rxDir(f) + '|' + Parsers.frameKey(f);
       if (rxDir(f) === 'Tx') rxTxTotal += 1;
       if (!rxLatest.has(key)) rxOrder.push(key);
       rxLatest.set(key, f);
@@ -2251,20 +2274,20 @@
         row.dataset.dir = rxDir(f);
         if (rxDir(f) === 'Tx') row.classList.add('rx-row-tx');
         row.style.cssText = rxRowOrderStyle(id, msg);
-        row.innerHTML = '<div class="rx-main"><span class="rx-toggle"></span><span class="rx-channel"></span><span class="rx-dir"></span><span class="rx-time"></span>' +
+        row.innerHTML = '<div class="rx-main"><span class="rx-time"></span><span class="rx-toggle"></span><span class="rx-channel"></span><span class="rx-dir"></span>' +
           '<span class="rx-id">' + hexId(id) + '</span><span class="rx-name"></span><span class="rx-data"></span></div>';
         list.appendChild(row);
       }
       var parts = row.querySelector('.rx-main').children;
       var open = rxIdExpanded.has(key) && sigs.length > 0;
-      parts[0].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
-      parts[0].textContent = sigs.length ? (open ? '−' : '+') : '';
-      parts[1].textContent = rxChannelLabel(f);
-      parts[1].title = rxChannelTitle(f);
-      parts[2].className = 'rx-dir' + (rxDir(f) === 'Tx' ? ' rx-dir-tx' : '');
-      parts[2].textContent = rxDir(f).toUpperCase();
-      parts[2].title = rxDir(f) === 'Tx' ? '本机发送（已确认发出）' : '总线接收';
-      parts[3].textContent = f.time.toFixed(3);
+      parts[0].textContent = f.time.toFixed(3);
+      parts[1].className = 'rx-toggle' + (sigs.length ? '' : ' empty');
+      parts[1].textContent = sigs.length ? (open ? '−' : '+') : '';
+      parts[2].textContent = rxChannelLabel(f);
+      parts[2].title = rxChannelTitle(f);
+      parts[3].className = 'rx-dir' + (rxDir(f) === 'Tx' ? ' rx-dir-tx' : '');
+      parts[3].textContent = rxDir(f).toUpperCase();
+      parts[3].title = rxDir(f) === 'Tx' ? '本机发送（已确认发出）' : '总线接收';
       parts[5].textContent = rxFrameName(msg, f);
       parts[6].textContent = txBytesText(f.data || []);
       var panel = row.querySelector('.rx-sigs');
@@ -2706,12 +2729,17 @@
   // Which bus frames go to, from the bridge status (interface/channel/
   // bitrate). The per-frame channel field is always 0: the session owns
   // exactly one bus, so this label is the destination for every row.
-  function txBusLabel() {
+  // Short form for the toolbar/toasts: pcan / CAN1 @ 250 kbit/s. The full
+  // form keeps the raw device channel (PCAN_USBBUS1) for hover titles.
+  function txBusLabel() { return txBusLabelForm(false); }
+  function txBusFullLabel() { return txBusLabelForm(true); }
+  function txBusLabelForm(full) {
     if (!state.live.on) return '';
     if (state.live.interface === 'demo') return 'demo 模拟（不上物理总线）';
     var d = deviceById(state.live.interface);
     var label = (d && d.label) || state.live.interface || 'Real Bus';
-    if (state.live.channel) label += ' / ' + state.live.channel;
+    label += ' / ' + (full && state.live.channel ? state.live.channel
+      : shortChannelLabel(state.live.channel));
     if (state.live.bitrate) label += ' @ ' + txBitrateText(state.live.bitrate);
     else if (state.live.interface === 'socketcan') label += '（波特率由系统配置）';
     return label;
@@ -2734,6 +2762,7 @@
       text += ' · 未周期发送';
     }
     hint.textContent = text;
+    hint.title = '发往：' + txBusFullLabel();
     hint.style.color = 'var(--green)';
   }
   function txStatusInfo(row) {
@@ -2761,7 +2790,11 @@
     }
     var title = cycling ? '周期发送中（' + period + ' ms）'
       : st.error ? '发送失败' : '发送状态';
-    if (st.bus || cycling) title += '\n发往：' + (st.bus || txBusLabel());
+    if (st.bus || cycling) {
+      title += '\n发往：' + (st.bus || txBusLabel());
+      var fullBus = txBusFullLabel();
+      if (fullBus && fullBus !== (st.bus || txBusLabel())) title += '（' + fullBus + '）';
+    }
     title += '\n累计已确认发送：' + st.count + ' 帧';
     if (st.lastAt) title += '\n最近一次：' + txClock(st.lastAt);
     if (st.error) title += '\n错误：' + st.error;
@@ -3241,8 +3274,9 @@
     };
   }
   var colSpecs = {
-    'rx:channel': { body: 'rxBody', css: '--rx-channel-w', def: 68, min: 40, max: 240, dir: 1, measure: headWidth('#viewReceive', 'channel') },
     'rx:time': { body: 'rxBody', css: '--rx-time-w', def: 62, min: 40, max: 200, dir: 1, measure: headWidth('#viewReceive', 'time') },
+    'rx:channel': { body: 'rxBody', css: '--rx-channel-w', def: 46, min: 36, max: 240, dir: 1, measure: headWidth('#viewReceive', 'channel') },
+    'rx:dir': { body: 'rxBody', css: '--rx-dir-w', def: 34, min: 28, max: 120, dir: 1, measure: headWidth('#viewReceive', 'dir') },
     'rx:id': { body: 'rxBody', css: '--rx-id-w', def: 84, min: 44, max: 240, dir: 1, measure: headWidth('#viewReceive', 'id') },
     'rx:name': { body: 'rxBody', css: '--rx-name-w', def: 110, min: 40, max: 380, dir: 1, measure: headWidth('#viewReceive', 'name') },
     // Data 默认 flex:1 自适应，一旦拖过就锁定为固定宽度（attr 用于切换 CSS）
@@ -3260,7 +3294,34 @@
       }
     }
   };
+  // Dragged column widths persist in localStorage (one overwritten slot,
+  // like the TX config); double-click reset removes that column's entry.
+  var COL_WIDTH_KEY = 'canoe-like.colWidths.v1';
+  function loadColWidths() {
+    try {
+      var saved = JSON.parse(localStorage.getItem(COL_WIDTH_KEY) || 'null');
+      return saved && typeof saved === 'object' && !Array.isArray(saved) ? saved : {};
+    } catch (err) { return {}; }
+  }
+  function saveColWidth(key, width) {
+    try {
+      var saved = loadColWidths();
+      if (width == null) delete saved[key]; else saved[key] = Math.round(width);
+      if (Object.keys(saved).length) localStorage.setItem(COL_WIDTH_KEY, JSON.stringify(saved));
+      else localStorage.removeItem(COL_WIDTH_KEY);
+    } catch (err) { /* private mode / quota: widths just do not persist */ }
+  }
+  function restoreColWidths() {
+    var saved = loadColWidths();
+    Object.keys(colSpecs).forEach(function (key) {
+      var spec = colSpecs[key], body = $(spec.body), w = Number(saved[key]);
+      if (!body || !body.style || !body.style.setProperty || !isFinite(w)) return;
+      body.style.setProperty(spec.css, Math.round(clampNum(w, spec.min, spec.max)) + 'px');
+      if (spec.attr && body.setAttribute) body.setAttribute(spec.attr, '');
+    });
+  }
   function bindColResizers() {
+    restoreColWidths();
     document.addEventListener('mousedown', function (e) {
       var h = e.target.closest && e.target.closest('[data-resize-col]');
       if (!h) return;
@@ -3272,12 +3333,13 @@
       var cur = spec.measure ? spec.measure() : 0;
       if (!isFinite(cur) || !cur) cur = parseFloat(getComputedStyle(body).getPropertyValue(spec.css));
       if (!isFinite(cur) || !cur) cur = spec.def;
-      var x0 = e.clientX;
+      var x0 = e.clientX, dragged = null;
       h.classList.add('active');
       document.body.style.cursor = 'col-resize';
       function move(ev) {
         var w = clampNum(cur + (ev.clientX - x0) * spec.dir, spec.min, spec.max);
-        body.style.setProperty(spec.css, Math.round(w) + 'px');
+        dragged = Math.round(w);
+        body.style.setProperty(spec.css, dragged + 'px');
         if (spec.attr) body.setAttribute(spec.attr, '');
       }
       function up() {
@@ -3285,6 +3347,7 @@
         document.body.style.cursor = '';
         document.removeEventListener('mousemove', move);
         document.removeEventListener('mouseup', up);
+        if (dragged != null) saveColWidth(h.dataset.resizeCol, dragged);
       }
       document.addEventListener('mousemove', move);
       document.addEventListener('mouseup', up);
@@ -3297,6 +3360,7 @@
       if (spec && body) {
         body.style.removeProperty(spec.css);
         if (spec.attr) body.removeAttribute(spec.attr);
+        saveColWidth(h.dataset.resizeCol, null);
       }
     });
   }
