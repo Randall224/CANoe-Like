@@ -759,6 +759,10 @@
   }
   function closeLiveDialog() {
     $('liveDialog').classList.add('hidden');
+    var panel = $('liveChannelPanel');
+    if (panel) panel.hidden = true;
+    var btn = $('liveChannelDropdownBtn');
+    if (btn) btn.setAttribute('aria-expanded', 'false');
     if (hwResolve) answerDemo(false);
   }
 
@@ -859,12 +863,25 @@
       });
     });
   }
+  function updateLiveChannelSummary() {
+    var el = $('liveChannelSummary'), box = $('liveChannelChoices');
+    if (!el || !box || !box.querySelectorAll) return;
+    var picked = [];
+    Array.prototype.forEach.call(box.querySelectorAll('[data-live-channel-key]'), function (row) {
+      var check = row.querySelector('input[type="checkbox"]');
+      if (check && check.checked) picked.push(row.dataset.label || row.dataset.channel || '');
+    });
+    el.textContent = picked.length ? picked.join('+') : '未勾选（用手动通道）';
+    el.title = picked.length ? '已选通道：' + picked.join('、') : '未勾选通道，连接时使用手动通道';
+  }
   function renderLiveChannelChoices() {
     var box = $('liveChannelChoices');
     if (!box) return;
     syncLiveChannelSelection();
     if (!liveDevices) {
       box.innerHTML = '<div class="live-channel-empty">正在检测通道…勾选一条即单连接，勾选多条即同时连接；不勾选则用下面的手动通道。</div>';
+      var el = $('liveChannelSummary');
+      if (el) el.textContent = '正在检测通道…';
       return;
     }
     var defaultRate = 250000;
@@ -889,7 +906,8 @@
         if (rates.indexOf(rate) < 0) rates.push(rate);
         var label = shortChannelLabel(channel, rows.length);
         rows.push('<div class="live-channel-choice" data-live-channel-key="' + escapeHtml(key) +
-          '" data-interface="' + escapeHtml(d.id) + '" data-channel="' + escapeHtml(channel) + '">' +
+          '" data-interface="' + escapeHtml(d.id) + '" data-channel="' + escapeHtml(channel) +
+          '" data-label="' + escapeHtml(label) + '">' +
           '<label title="' + escapeHtml(d.label + ' / ' + channel) + '">' +
           '<input type="checkbox"' + (checked ? ' checked' : '') + (state.live.on ? ' disabled' : '') + '>' +
           '<span class="live-channel-name"><b>' + escapeHtml(label) + '</b> ' +
@@ -905,6 +923,7 @@
     box.innerHTML = rows.length ? rows.join('') +
       '<div class="live-channel-empty">勾选一条即单连接，勾选多条即同时连接；全部不勾选则按接口 + 手动通道连接。</div>'
       : '<div class="live-channel-empty">没有检测到可用通道；可改用演示信号，或检查硬件后重新检测。</div>';
+    updateLiveChannelSummary();
   }
   function selectedLiveChannels() {
     syncLiveChannelSelection();
@@ -2090,7 +2109,30 @@
     $('hwYes').onclick = function () { answerDemo(true); };
     $('hwNo').onclick = function () { answerDemo(false); };
     $('liveIface').onchange = updateDeviceHint;
-    $('liveChannelChoices').addEventListener('change', syncLiveChannelSelection);
+    $('liveChannelChoices').addEventListener('change', function () {
+      syncLiveChannelSelection();
+      updateLiveChannelSummary();
+    });
+    $('liveChannelDropdownBtn').addEventListener('click', function () {
+      var panel = $('liveChannelPanel');
+      var open = panel.hidden;
+      panel.hidden = !open;
+      this.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    document.addEventListener('mousedown', function (e) {
+      var dd = $('liveChannelDropdown'), panel = $('liveChannelPanel');
+      if (!dd || !panel || panel.hidden) return;
+      if (!dd.contains(e.target)) {
+        panel.hidden = true;
+        $('liveChannelDropdownBtn').setAttribute('aria-expanded', 'false');
+      }
+    });
+    $('liveChannelDropdown').addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      $('liveChannelPanel').hidden = true;
+      $('liveChannelDropdownBtn').setAttribute('aria-expanded', 'false');
+      $('liveChannelDropdownBtn').focus();
+    });
     $('liveBitrate').onchange = function () {
       var custom = this.value === 'custom';
       $('liveCustomBitrateRow').classList.toggle('hidden', !custom);

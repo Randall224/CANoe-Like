@@ -195,10 +195,12 @@ test('transmit select-all toggles every row and reports partial state', () => {
   assert.equal(api.txSelectAllState(), 'none');
 });
 
-test('live dialog merges channels into one list, is resizable, labels do not truncate', () => {
+test('live dialog channels are a multi-select dropdown, resizable, labels do not truncate', () => {
   const html = read('index.html'), css = read('style.css');
   assert.doesNotMatch(html, /<span>多通道<\/span>/);
-  assert.match(html, /<span>通道<\/span>[\s\S]*id="liveChannelChoices"[\s\S]*id="liveChannel"/);
+  assert.match(html, /<span>通道<\/span>[\s\S]*id="liveChannelDropdownBtn"[\s\S]*id="liveChannelSummary"[\s\S]*id="liveChannelPanel"[^>]*hidden[\s\S]*id="liveChannelChoices"[\s\S]*id="liveChannel"/);
+  assert.match(css, /\.tx-select-all \{[^}]*width: 100%; max-width: var\(--tx-enable-w\)/);
+  assert.doesNotMatch(css, /\.tx-select-all \{[^}]*--tx-enable-w\) \+ 6px/);
   assert.match(html, /id="liveResizeHandle"/);
   assert.match(html, /id="txSelectAll"/);
   assert.match(css, /\.modal-row > span \{/);

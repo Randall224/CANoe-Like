@@ -339,8 +339,15 @@
       </label>
       <div class="modal-row live-channels-row"><span>通道</span>
         <div class="live-channel-area">
-          <div class="live-channel-choices" id="liveChannelChoices">
-            <div class="live-channel-empty">正在检测通道…勾选一条即单连接，勾选多条即同时连接。</div>
+          <div class="live-channel-dropdown" id="liveChannelDropdown">
+            <button type="button" class="live-channel-dropdown-btn" id="liveChannelDropdownBtn" aria-haspopup="true" aria-expanded="false" title="点开勾选通道：勾一条单连接，勾多条同时连接">
+              <span class="live-channel-summary" id="liveChannelSummary">正在检测通道…</span><span class="live-channel-caret">▾</span>
+            </button>
+            <div class="live-channel-panel" id="liveChannelPanel" hidden>
+              <div class="live-channel-choices" id="liveChannelChoices">
+                <div class="live-channel-empty">正在检测通道…勾选一条即单连接，勾选多条即同时连接。</div>
+              </div>
+            </div>
           </div>
           <label class="live-manual-channel" title="未勾选任何通道时，按接口 + 这里填写的通道名连接（手动填通道名时用）">
             <span>手动通道</span>
