@@ -8,7 +8,9 @@ from pathlib import Path
 
 # can_bridge imports websockets at module load; stub it so these unit
 # tests run anywhere (the integration tests skip without the real lib).
-if "websockets" not in sys.modules:
+try:
+    import websockets.sync.client
+except ImportError:
     ws_pkg = types.ModuleType("websockets")
     ws_asyncio = types.ModuleType("websockets.asyncio")
     ws_server = types.ModuleType("websockets.asyncio.server")

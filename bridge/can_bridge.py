@@ -188,6 +188,8 @@ class ChannelState:
         self.error = ""
         self.total = 0
         self.dropped = 0
+        self.tx_dropped = 0
+        self.echo_dropped = 0
         self.errors = 0
         self.recv_errors = 0
         self.bits_window = 0
@@ -213,6 +215,10 @@ class Session:
         self._cfg = {}
         self.channels = [ChannelState(normalize_channels({})[0])]
         self.queue = asyncio.Queue(maxsize=MAX_QUEUE)
+        self._notices = []
+        self._wake = asyncio.Event()
+        self._handoff_lock = threading.Lock()
+        self.handoff_pending = 0
         self.state = "closed"
         self.t0 = time.monotonic()
         self.queue_peak = 0      # 共享推送队列峰值（聚合口径，兼容旧字段）
@@ -322,19 +328,52 @@ class Session:
         return found
 
     # ---------- 线程 → 事件循环 ----------
+    def _record_drop(self, item):
+        # Called under _handoff_lock by either the reader or event loop.
+        key = item.get("channel_key")
+        ch = self._channel_for(key)
+        if item.get("dir") != "Tx":
+            ch.dropped += 1
+        elif item.get("src") == "tx":
+            ch.tx_dropped += 1
+        else:
+            ch.echo_dropped += 1
+
     def _push(self, item):
+        # Limit cross-thread callbacks as well as the downstream asyncio queue.
+        frame = item.get("type") == "frame"
+        if frame:
+            with self._handoff_lock:
+                if self.handoff_pending >= self.queue.maxsize:
+                    self._record_drop(item)
+                    return
+                self.handoff_pending += 1
         try:
-            self.loop.call_soon_threadsafe(self._enqueue, item)
+            self.loop.call_soon_threadsafe(self._accept_frame if frame else self._enqueue, item)
         except RuntimeError:
-            pass
+            if frame:
+                with self._handoff_lock:
+                    self.handoff_pending -= 1
+
+    def _accept_frame(self, item):
+        with self._handoff_lock:
+            self.handoff_pending -= 1
+        self._enqueue(item)
 
     def _enqueue(self, item):
+        # At most one terminal notice per reader. Wake an idle pump, but
+        # never put the notice behind a backlog or count it as dropped Rx.
+        if item.get("type") == "status":
+            self._notices.append(item)
+            self._wake.set()
+            return
         ch = None
         key = item.get("channel_key") if isinstance(item, dict) else None
         if key:
             ch = next((c for c in self.channels if c.key == key), None)
         try:
             self.queue.put_nowait(item)
+            self._wake.set()
             depth = self.queue.qsize()
             if depth > self.queue_peak:
                 self.queue_peak = depth
@@ -343,10 +382,8 @@ class Session:
                 if ch.pending > ch.queue_peak:
                     ch.queue_peak = ch.pending
         except asyncio.QueueFull:
-            if ch is not None:
-                ch.dropped += 1
-            elif self.channels:
-                self.channels[0].dropped += 1
+            with self._handoff_lock:
+                self._record_drop(item)
 
     def _dequeue_done(self, item):
         key = item.get("channel_key") if isinstance(item, dict) else None
@@ -568,10 +605,13 @@ class Session:
     async def pump(self):
         last_stat = time.monotonic()
         while True:
-            try:
-                batch = [await asyncio.wait_for(self.queue.get(), timeout=0.5)]
-            except asyncio.TimeoutError:
-                batch = []
+            if self.queue.empty() and not self._notices:
+                self._wake.clear()
+                try:
+                    await asyncio.wait_for(self._wake.wait(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    pass
+            batch = []
             deadline = time.monotonic() + SEND_INTERVAL
             while len(batch) < SEND_BATCH and time.monotonic() < deadline:
                 try:
@@ -580,8 +620,10 @@ class Session:
                     break
             for item in batch:
                 self._dequeue_done(item)
+                self.queue.task_done()
 
-            frames, notices = [], []
+            frames, notices = [], self._notices
+            self._notices = []
             for item in batch:
                 if item.get("type") == "frame":
                     item.pop("type")
@@ -594,14 +636,17 @@ class Session:
             if frames:
                 await self.ws.send(json.dumps({"type": "frames", "items": frames}))
 
+            if not self.queue.empty():
+                await asyncio.sleep(0)  # let controls run between batches
             now = time.monotonic()
             if now - last_stat >= 0.5:
                 dt = now - last_stat
                 last_stat = now
                 channel_stats = []
                 for ch in self.channels:
-                    fps = (ch.total - ch.stat_total) / dt
-                    ch.stat_total = ch.total
+                    total = ch.total
+                    fps = (total - ch.stat_total) / dt
+                    ch.stat_total = total
                     bitrate = ch.bitrate if ch.interface != "socketcan" else None
                     load_pct = None
                     if bitrate:
@@ -612,8 +657,9 @@ class Session:
                     channel_stats.append({
                         "key": ch.key, "index": ch.index,
                         "interface": ch.interface, "channel": ch.channel,
-                        "fps": round(fps, 1), "total": ch.total,
+                        "fps": round(fps, 1), "total": total,
                         "dropped": ch.dropped, "errors": ch.errors,
+                        "tx_dropped": ch.tx_dropped, "echo_dropped": ch.echo_dropped,
                         "recv_errors": ch.recv_errors,
                         "load_pct": load_pct, "bitrate": bitrate,
                         "queue": ch.pending, "queue_peak": queue_peak,
@@ -628,8 +674,9 @@ class Session:
                 await self.ws.send(json.dumps({
                     "type": "stats",
                     "fps": round(sum(c["fps"] for c in channel_stats), 1),
-                    "total": self.total, "dropped": self.dropped,
-                    "errors": self.errors, "recv_errors": self.recv_errors,
+                    **{field: sum(c[field] for c in channel_stats) for field in
+                       ("total", "dropped", "tx_dropped", "echo_dropped", "errors", "recv_errors")},
+                    "handoff_pending": self.handoff_pending,
                     "load_pct": max(loads) if loads else None,
                     "bitrate": channel_stats[0]["bitrate"] if channel_stats else None,
                     "queue": self.queue.qsize(),

@@ -6,7 +6,9 @@ import types
 import unittest
 from pathlib import Path
 
-if "websockets" not in sys.modules:
+try:
+    import websockets.sync.client
+except ImportError:
     ws_pkg = types.ModuleType("websockets")
     ws_asyncio = types.ModuleType("websockets.asyncio")
     ws_server = types.ModuleType("websockets.asyncio.server")
@@ -104,6 +106,55 @@ class DemoMultiChannelTests(unittest.IsolatedAsyncioTestCase):
         self.assertTrue(all(c["total"] > 0 for c in chans))
         self.assertTrue(all(c["load_pct"] is not None for c in chans))
         self.assertEqual(stats[-1]["total"], sum(c["total"] for c in chans))
+
+
+class PressureTests(unittest.IsolatedAsyncioTestCase):
+    async def asyncSetUp(self):
+        self.ws = FakeWs()
+        self.s = can_bridge.Session(self.ws, asyncio.get_running_loop())
+        self.s.channels = [can_bridge.ChannelState(c) for c in
+                           can_bridge.normalize_channels({"channels": [{}, {}]})]
+        self.s.queue = asyncio.Queue(maxsize=2)
+
+    async def test_status_precedes_full_queue_and_only_rx_counts_as_rx_loss(self):
+        s = self.s
+        a, b = s.channels
+        for _ in range(2):
+            s._enqueue(dict(type="frame", channel_key=a.key, dir="Rx"))
+        for kind in [dict(dir="Rx"), dict(dir="Tx", src="tx"), dict(dir="Tx")]:
+            s._enqueue(dict(type="frame", channel_key=b.key, **kind))
+        s._enqueue(dict(type="status", state="channel_error", channel_key=b.key))
+        s._enqueue(dict(type="status", state="error"))
+        task = asyncio.create_task(s.pump())
+        try:
+            await asyncio.sleep(.05)
+            self.assertEqual([e.get("state") for e in self.ws.sent[:2]], ["channel_error", "error"])
+            self.assertEqual((a.dropped, b.dropped, b.tx_dropped, b.echo_dropped), (0, 1, 1, 1))
+            self.assertEqual((s.queue.qsize(), a.pending, b.pending), (0, 0, 0))
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_idle_notice_wakes_pump_without_becoming_a_frame(self):
+        task = asyncio.create_task(self.s.pump())
+        try:
+            await asyncio.sleep(.01)
+            self.s._push(dict(type="status", state="error"))
+            await asyncio.sleep(.05)
+            self.assertEqual(self.ws.sent, [dict(type="status", state="error")])
+            self.assertEqual(self.s.queue_peak, 0)
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_bounded_thread_handoff_preserves_drop_attribution(self):
+        s = self.s
+        for i in range(12):
+            s._push(dict(type="frame", channel_key=s.channels[i % 2].key, dir="Rx"))
+        self.assertEqual(s.handoff_pending, 2)
+        await asyncio.sleep(0)
+        self.assertEqual([ch.dropped for ch in s.channels], [5, 5])
+        self.assertEqual(s.handoff_pending, 0)
 
 
 if __name__ == "__main__":
