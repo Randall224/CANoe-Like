@@ -18,7 +18,11 @@
     sigNameW: null,                                // 信号名列宽（拖拽后固定，null = 按内容自适应）
     uiFont: { rx: null, tx: null },                // Receive / Transmit 字号（null = 随窗口自适应）
     tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
-    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0 },
+    live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0,
+      // 总线观测（桥接 stats + 前端本地计数）
+      totalRx: 0, loadPct: null, busErrors: 0, recvErrors: 0,
+      queue: 0, queuePeak: 0, queueMax: 0,
+      trimmedWindow: 0, trimmedSession: 0, lastFrameWall: 0 },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
     tx: { rows: [], cycle: null }
@@ -936,12 +940,19 @@
         },
         onStats: function (s) {
           txHandleCycleStats(s.tx_cycle);
-          state.live.rate = s.fps || 0;
-          state.live.dropped = s.dropped || 0;
-          if (state.live.on) {
-            $('statusFrames').textContent = 'Rx frames: ' + s.total + ' · ' + s.fps + '/s' +
-              (s.dropped ? ' · 丢 ' + s.dropped : '');
-          }
+          var L = state.live;
+          L.rate = s.fps || 0;
+          L.dropped = s.dropped || 0;
+          L.totalRx = s.total || 0;
+          // 旧桥接没有这些字段：loadPct 保持 null，状态栏标明旧版，
+          // 不拿估算冒充实测。
+          L.loadPct = (typeof s.load_pct === 'number') ? s.load_pct : null;
+          L.busErrors = s.errors || 0;
+          L.recvErrors = s.recv_errors || 0;
+          L.queue = s.queue || 0;
+          L.queuePeak = s.queue_peak || 0;
+          L.queueMax = s.queue_max || 0;
+          if (L.on) updateLiveStatsBar();
         },
         onError: function (m) {
           disconnectLive();
@@ -1038,6 +1049,37 @@
     });
   }
 
+  // 状态栏总线观测：负载率 / 帧率 / 累计 / 丢弃 / 错误帧 / 队列峰值 /
+  // 前端截断 / 缓冲占用 / 距上一帧。判断口径：
+  //   负载高 + 桥接丢弃涨 = 桥接或页面跟不上；负载不高但距上帧变长
+  //   = 总线本身没帧或驱动停摆；错误帧涨 = 物理层/波特率问题；
+  //   窗口截断是正常滚动，会话截断才是早期数据被丢。
+  function updateLiveStatsBar() {
+    var L = state.live, el = $('statusFrames');
+    if (!el || !L.on) return;
+    var oldBridge = !(L.link && L.link.supportsBusStats);
+    var parts = ['Rx ' + L.totalRx, L.rate + '/s'];
+    parts.push(L.loadPct != null ? '负载 ' + L.loadPct + '%'
+      : '负载 --' + (oldBridge ? '（桥接旧版）' : ''));
+    if (L.dropped) parts.push('桥接丢 ' + L.dropped);
+    if (L.busErrors) parts.push('错误帧 ' + L.busErrors);
+    if (L.recvErrors) parts.push('recv异常 ' + L.recvErrors);
+    if (L.queueMax) parts.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
+    if (L.trimmedSession) parts.push('会话截断 ' + L.trimmedSession);
+    var age = L.lastFrameWall ? (performance.now() - L.lastFrameWall) / 1000 : 0;
+    if (age > 1) parts.push('距上帧 ' + age.toFixed(1) + 's');
+    el.textContent = parts.join(' · ');
+    el.title = '总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
+      (L.bitrate ? '，波特率 ' + L.bitrate + ' bit/s' : '') +
+      '\n桥接丢弃：桥接队列满被丢的帧（真丢失）' +
+      '\n队列峰：统计窗内桥接推送队列峰值，接近上限说明页面处理跟不上' +
+      '\n缓冲：窗口 ' + L.frames.length + ' 帧（滚动截断 ' + L.trimmedWindow +
+      '，正常）/ 会话 ' + L.session.length + ' 帧（上限截断 ' + L.trimmedSession + '）' +
+      (oldBridge ? '\n桥接版本旧，无负载/错误帧统计，请重新下载 bridge.zip 并重启桥接' : '');
+    el.classList.toggle('status-warn', !!(L.dropped || L.busErrors || age > 3 ||
+      (L.loadPct != null && L.loadPct >= 70)));
+  }
+
   function startLiveSession(info) {
     stopPlayback(false);
     setTraceChannels([]);
@@ -1049,6 +1091,11 @@
     state.live.frames = [];
     state.live.session = [];   // 本次连接的完整副本，断开后作为一份数据保留
     state.live.capped = false;
+    state.live.totalRx = 0; state.live.rate = 0; state.live.dropped = 0;
+    state.live.loadPct = null; state.live.busErrors = 0; state.live.recvErrors = 0;
+    state.live.queue = 0; state.live.queuePeak = 0; state.live.queueMax = 0;
+    state.live.trimmedWindow = 0; state.live.trimmedSession = 0;
+    state.live.lastFrameWall = performance.now();
     state.frames = state.live.frames;
     state.framesById = new Map();
     state.time = 0; state.firstTime = 0; state.lastTime = 0; state.currentIndex = -1;
@@ -1139,6 +1186,7 @@
   }
   function liveOnFrames(items) {
     if (!state.live.on || !items || !items.length) return;
+    state.live.lastFrameWall = performance.now();
     var arr = state.live.frames, ses = state.live.session;
     for (var i = 0; i < items.length; i++) {
       var f = items[i];
@@ -1161,12 +1209,17 @@
     if (arr.length > 200000) {
       var drop = arr.length - 150000;
       arr.splice(0, drop);
+      state.live.trimmedWindow += drop;
       rxScanIndex = Math.max(0, rxScanIndex - drop);
       rxChronEnd = Math.max(0, rxChronEnd - drop);
       rxFloor = Math.max(0, rxFloor - drop);
     }   // 兜底，防止不刷新的极端情况
-    if (ses.length > 300000) {
-      ses.splice(0, ses.length - 300000);
+    // 分块裁剪：满上限后若每批都 splice，等于每批搬移整个 30 万数组，
+    // 高帧率下自己把页面拖慢、反过来造成背压丢帧。攒够一块再裁。
+    if (ses.length > 300000 + 8192) {
+      var sesDrop = ses.length - 300000;
+      ses.splice(0, sesDrop);
+      state.live.trimmedSession += sesDrop;
       if (!state.live.capped) {
         state.live.capped = true;
         toast('实时会话帧数过多，较早的数据不再保留（上限 30 万帧）');
@@ -1175,6 +1228,7 @@
   }
   function liveTick() {
     if (!state.live.on) return;
+    updateLiveStatsBar();   // 距上帧时长靠这里刷新，停帧时也要看得见
     var arr = state.live.frames;
     if (!arr.length) return;
     var last = arr[arr.length - 1].time;
@@ -1184,6 +1238,7 @@
     while (drop < arr.length && arr[drop].time < cutoff) drop++;
     if (drop > 0) {
       arr.splice(0, drop);
+      state.live.trimmedWindow += drop;
       rxScanIndex = Math.max(0, rxScanIndex - drop);
       rxChronEnd = Math.max(0, rxChronEnd - drop);
       rxFloor = Math.max(0, rxFloor - drop);
@@ -1910,6 +1965,7 @@
   var rxIds = new WeakMap(), rxFrameById = new Map(), rxNextId = 1, rxExpanded = new Set(), rxLastRender = 0;
   var rxOverwrite = true, rxIdExpanded = new Set(), rxSort = '', rxNameRanks = new Map();
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
+  var rxRowEls = new Map(), rxLastOrderLen = 0;   // 覆盖模式行元素缓存，避免每 tick 全表 querySelector
   var rxChronEnd = 0, rxChronSource = null, rxTxTotal = 0;
   var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
   function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
@@ -2235,12 +2291,13 @@
   }
 
   function renderReceiveOverwrite(list, all, end) {
-    if (list.dataset.mode !== 'id') { list.innerHTML = ''; list.dataset.mode = 'id'; }
+    if (list.dataset.mode !== 'id') { list.innerHTML = ''; list.dataset.mode = 'id'; rxRowEls.clear(); }
     if (all !== rxSource || end < rxScanIndex) {
       rxSource = all; rxLatest.clear(); rxOrder = []; rxTxTotal = 0;
       // Clear 过的列表不因切模式/重扫而复活：从分界下标之后开始扫
       rxScanIndex = (all === rxFloorSource) ? rxFloor : 0;
       list.innerHTML = '';
+      rxRowEls.clear();
     }
     // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
     for (var i = rxScanIndex; i < end; i++) {
@@ -2265,8 +2322,8 @@
     rxOrder.forEach(function (key) {
       var f = rxLatest.get(key), id = Parsers.frameKey(f);
       var msg = state.msgById.get(id), sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
-      var row = list.querySelector('.rx-row[data-rx-key="' + key + '"]');
-      if (!row) {
+      var row = rxRowEls.get(key);
+      if (!row || row.parentNode !== list) {
         row = document.createElement('div');
         row.className = 'rx-row';
         row.dataset.rxId = id;
@@ -2277,6 +2334,7 @@
         row.innerHTML = '<div class="rx-main"><span class="rx-time"></span><span class="rx-channel"></span><span class="rx-dir"></span><span class="rx-toggle"></span>' +
           '<span class="rx-id">' + hexId(id) + '</span><span class="rx-name"></span><span class="rx-data"></span></div>';
         list.appendChild(row);
+        rxRowEls.set(key, row);
       }
       var parts = row.querySelector('.rx-main').children;
       var open = rxIdExpanded.has(key) && sigs.length > 0;
@@ -2313,7 +2371,12 @@
         }
       }
     });
-    if (!rxSort && $('rxFollow').checked) list.scrollTop = list.scrollHeight;
+    // 只在新增 ID 行时滚到底：每 tick 写 scrollTop 会强制布局，
+    // 高帧率下白白吃掉主线程，反过来拖慢帧处理。
+    if (!rxSort && $('rxFollow').checked && rxOrder.length !== rxLastOrderLen) {
+      list.scrollTop = list.scrollHeight;
+    }
+    rxLastOrderLen = rxOrder.length;
   }
 
   function renderReceiveThrottled() {

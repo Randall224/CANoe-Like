@@ -9,6 +9,7 @@
     this.state = 'idle';
     this.supportsCycle = false;
     this.supportsTxStats = false;
+    this.supportsBusStats = false;
     this.cycleRequestId = 0;
     this.helloTimer = null;
   }
@@ -54,6 +55,7 @@
         }
         self.supportsCycle = msg.capabilities.includes('tx_cycle_v1');
         self.supportsTxStats = msg.capabilities.includes('tx_stats_v1');
+        self.supportsBusStats = msg.capabilities.includes('bus_stats_v1');
         if (self.h.onHello) self.h.onHello(msg);
         if (self.cfg) self.start(self.cfg);
       }
@@ -67,6 +69,7 @@
       self.ws = null;
       self.supportsCycle = false;
       self.supportsTxStats = false;
+      self.supportsBusStats = false;
       self.state = 'closed';
       if (self.h.onClose) self.h.onClose();
     };
@@ -130,6 +133,7 @@
     }
     this.supportsCycle = false;
     this.supportsTxStats = false;
+    this.supportsBusStats = false;
     this.state = 'closed';
   };
 

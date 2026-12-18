@@ -34,7 +34,11 @@
         {"type":"hello","version":"1.1","python_can":true}
         {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
         {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}  # dir Tx + src:"tx" = 本机已确认发送
-        {"type":"stats","fps":123.4,"total":4567,"tx_cycle":[{"key":1,"sent":10,"last_sent_at":1700000000.0,"period_ms":100}]}  # total 只计接收
+        {"type":"stats","fps":123.4,"total":4567,"dropped":0,"errors":0,"load_pct":23.5,
+         "queue":0,"queue_peak":12,"queue_max":50000,"bitrate":250000,
+         "tx_cycle":[{"key":1,"sent":10,"last_sent_at":1700000000.0,"period_ms":100}]}
+        # total/fps 只计接收；load_pct 为总线负载估算（收+发，口径见 frame_bits），
+        # dropped=桥接队列满丢弃，errors=总线错误帧，queue_peak=统计窗内队列峰值
         {"type":"tx","ok":true,"id":256,"key":1,"target":"bus"}
 """
 
@@ -88,10 +92,27 @@ except ImportError:
 
 from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
 
-BRIDGE_VERSION = "1.5"
+BRIDGE_VERSION = "1.6"
+BUS_STATS_CAPABILITY = "bus_stats_v1"
 SEND_BATCH = 300          # 一次最多合并多少帧
 SEND_INTERVAL = 0.02      # 合并窗口（秒）
 MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
+MAX_RECV_ERRORS = 50      # recv 连续异常多少次才判定总线死亡（瞬时异常先重试）
+
+
+def frame_bits(ext, dlc):
+    """经典 CAN 一帧占用的总线比特数估算（总线负载口径）。
+
+    标准帧固定开销 47 bit（SOF/ID/RTR/控制/CRC/ACK/EOF/IFS），扩展帧多
+    20 bit（SRR/IDE/18 位扩展 ID）；数据 8*dlc；位填充按可填充区
+    （标准 34+8*dlc、扩展 54+8*dlc）每 5 bit 估 1 个填充位。
+    8 字节标准帧 = 130 bit、扩展帧 = 154 bit，与常用估算一致。
+    实际填充随数据内容变化，所以负载率是估算值，不是精确测量。
+    """
+    dlc = max(0, min(8, int(dlc)))
+    if ext:
+        return 67 + 8 * dlc + (54 + 8 * dlc) // 5
+    return 47 + 8 * dlc + (34 + 8 * dlc) // 5
 
 
 class Session:
@@ -110,6 +131,10 @@ class Session:
         self.t0 = time.monotonic()
         self.total = 0
         self.dropped = 0
+        self.errors = 0          # 总线错误帧计数（以前静默跳过，看不见）
+        self.recv_errors = 0     # recv 异常累计（瞬时异常重试，不立即断会话）
+        self.bits_window = 0     # 统计窗内收+发比特数（负载估算）
+        self.queue_peak = 0      # 统计窗内推送队列峰值（背压观测）
         self.cycle = PeriodicTx(self.tx, self._cycle_error)
 
     async def _cycle_error(self, detail):
@@ -125,22 +150,36 @@ class Session:
     def _enqueue(self, item):
         try:
             self.queue.put_nowait(item)
+            depth = self.queue.qsize()
+            if depth > self.queue_peak:
+                self.queue_peak = depth
         except asyncio.QueueFull:
             self.dropped += 1
 
     # ---------- 总线读取 ----------
     def _bus_loop(self):
+        consecutive_errors = 0
         while not self.stop_flag.is_set():
             try:
                 msg = self.bus.recv(timeout=0.1)
             except Exception as exc:  # 设备被拔掉等
-                self.stop_flag.set()
-                self.loop.call_soon_threadsafe(self.cycle.clear)
-                self._push({"type": "status", "state": "error", "message": str(exc)})
-                return
+                # 瞬时异常（驱动溢出/总线抖动）先重试：以前一次异常就断
+                # 会话，页面表现为接收停摆、必须重连。连续失败到上限才
+                # 判定总线死亡并上报。
+                consecutive_errors += 1
+                self.recv_errors += 1
+                if consecutive_errors >= MAX_RECV_ERRORS:
+                    self.stop_flag.set()
+                    self.loop.call_soon_threadsafe(self.cycle.clear)
+                    self._push({"type": "status", "state": "error", "message": str(exc)})
+                    return
+                time.sleep(0.05)
+                continue
+            consecutive_errors = 0
             if msg is None:
                 continue
             if getattr(msg, "is_error_frame", False):
+                self.errors += 1
                 continue
             # Own-echo frames (is_rx False) are not counted as receive
             # traffic; the confirmed-send emit in tx() is their record.
@@ -152,9 +191,13 @@ class Session:
     def _emit(self, can_id, ext, dlc, data, ch, is_rx, fd=False, brs=False,
               count=True, src=None):
         # total/fps are receive statistics: confirmed TX frames shown in
-        # the trace do not inflate them.
+        # the trace do not inflate them. Bus load counts both directions,
+        # but a driver own-echo (Tx without src) is the same physical
+        # frame as the confirmed send, so it must not double-count.
         if count:
             self.total += 1
+        if is_rx or src == "tx":
+            self.bits_window += frame_bits(ext, dlc)
         item = {
             "type": "frame",
             "t": round(time.monotonic() - self.t0, 6),
@@ -208,6 +251,10 @@ class Session:
         self.t0 = time.monotonic()
         self.total = 0
         self.dropped = 0
+        self.errors = 0
+        self.recv_errors = 0
+        self.bits_window = 0
+        self.queue_peak = 0
 
         if iface == "demo":
             rate = float(cfg.get("demo_rate") or 200)
@@ -323,13 +370,31 @@ class Session:
 
             now = time.monotonic()
             if now - last_stat >= 0.5:
-                fps = (self.total - stat_total) / (now - last_stat)
+                dt = now - last_stat
+                fps = (self.total - stat_total) / dt
                 stat_total = self.total
                 last_stat = now
+                # Bus load estimate over the same window. socketcan's
+                # bitrate is system-configured and unknown here, so load
+                # is null rather than a fabricated number.
+                iface = str(self.cfg.get("interface") or "").lower()
+                bitrate = self.cfg.get("bitrate") if iface != "socketcan" else None
+                load_pct = None
+                if bitrate:
+                    load_pct = round(min(100.0, self.bits_window / (bitrate * dt) * 100), 1)
+                self.bits_window = 0
+                queue_peak = self.queue_peak
+                self.queue_peak = self.queue.qsize()
                 # tx_cycle carries the bridge-side per-row sent counts, so the
                 # page can show real periodic progress instead of guessing.
                 await self.ws.send(json.dumps({"type": "stats", "fps": round(fps, 1),
                                                "total": self.total, "dropped": self.dropped,
+                                               "errors": self.errors,
+                                               "recv_errors": self.recv_errors,
+                                               "load_pct": load_pct, "bitrate": bitrate,
+                                               "queue": self.queue.qsize(),
+                                               "queue_peak": queue_peak,
+                                               "queue_max": MAX_QUEUE,
                                                "tx_cycle": self.cycle.stats()}))
 
 
@@ -348,7 +413,7 @@ async def handler(ws, *args):
     try:
         await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
                                   "python_can": can is not None,
-                                  "capabilities": [CAPABILITY, STATS_CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
+                                  "capabilities": [CAPABILITY, STATS_CAPABILITY, BUS_STATS_CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
                                   "tx_frame_formats": ["classic"]}))
         async for raw in ws:
             try:

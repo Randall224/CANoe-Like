@@ -682,6 +682,7 @@ body.focus-mode .fit-only { display: inline-flex; }
   display: flex; align-items: center; gap: 20px; padding: 0 10px; font-size: 11px; color: #666;
 }
 .status-spacer { flex: 1; }
+#statusFrames.status-warn { color: var(--red); font-weight: 600; }
 #statusPlay { color: var(--red); font-weight: 600; }
 #statusPlay.running { color: var(--green); }
 

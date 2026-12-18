@@ -91,6 +91,7 @@ class ManagedDemoTests(unittest.TestCase):
             hello = self.read_type(ws, "hello")
             self.assertIn("session_owner_v1", hello["capabilities"])
             self.assertIn("tx_stats_v1", hello["capabilities"])
+            self.assertIn("bus_stats_v1", hello["capabilities"])
             ws.send(json.dumps({"cmd": "start", "interface": "demo", "ticket": bridge["ticket"]}))
             self.assertEqual(self.read_type(ws, "status")["state"], "open")
             self.assertNotIn("ticket", self.request("/api/bridge/status")[1]["bridge"])

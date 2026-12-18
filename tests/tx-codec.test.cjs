@@ -86,9 +86,9 @@ function appHarness(savedTx) {
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
   vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, setView: v => view=v }; })();',
+    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
-  return { api: context.window.testApi, notices, storage, step(time) {
+  return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
     const due = [...timers].filter(([, value]) => value.due <= now);
     for (const [id, value] of due) if (timers.delete(id)) value.fn();
@@ -869,4 +869,34 @@ test('transmit config export/import round-trips and rejects bad files', () => {
   }
   assert.equal(other.api.state.tx.rows.length, 2);
   assert.equal(storage.has('canoe-like.tx.v1'), false);
+});
+
+test('live stats bar shows load/drops/errors and flags old bridge', () => {
+  const { api, elements } = appHarness();
+  const L = api.state.live;
+  L.on = true; L.bitrate = 250000; L.totalRx = 12345; L.rate = 800;
+  L.loadPct = 41.6; L.dropped = 7; L.busErrors = 2;
+  L.queuePeak = 120; L.queueMax = 50000; L.lastFrameWall = 0;
+  L.link = { supportsBusStats: true, supportsTxStats: true };
+  api.updateLiveStatsBar();
+  const bar = elements.get('statusFrames');
+  assert.match(bar.textContent, /Rx 12345 · 800\/s · 负载 41\.6%/);
+  assert.match(bar.textContent, /桥接丢 7/);
+  assert.match(bar.textContent, /错误帧 2/);
+  assert.match(bar.textContent, /队列峰 120\/50000/);
+  // Old bridge: no load figure, said plainly instead of guessed.
+  L.loadPct = null; L.link = { supportsBusStats: false };
+  api.updateLiveStatsBar();
+  assert.match(bar.textContent, /负载 --（桥接旧版）/);
+});
+
+test('live session trim is chunked and counted', () => {
+  const { api } = appHarness();
+  const L = api.state.live;
+  L.on = true; L.frames = []; L.session = new Array(308192).fill({ time: 0 });
+  L.link = { supportsTxStats: true };
+  api.liveOnFrames([{ t: 1, id: 0x123, ext: false, dlc: 1, data: [1], ch: 0, dir: 'Rx' }]);
+  assert.equal(L.session.length, 300000);
+  assert.equal(L.trimmedSession, 8193);
+  assert.equal(L.frames.length, 1);
 });
