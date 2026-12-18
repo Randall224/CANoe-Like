@@ -73,7 +73,7 @@ function appHarness(savedTx) {
     document: { createElement: () => ({}), addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
       if (id === "rxList") return null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
-        const el = { dataset:{}, options:[], appendChild(opt){ this.options.push(opt); },
+        const el = { addEventListener(type, fn) { this[type] = fn; }, dataset:{}, options:[], appendChild(opt){ this.options.push(opt); },
           replaceChildren(){ this.options=[]; }, classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
         if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text) });
         elements.set(id, el);
@@ -86,7 +86,10 @@ function appHarness(savedTx) {
   // Keep production application functions; only replace the DOM boot code.
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
-  vm.runInNewContext(source.slice(0, boot) +
+  const input = source.indexOf("$('txList').addEventListener('input'");
+  const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
+  assert.ok(input > 0 && focus > input);
+  vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
     '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
@@ -1119,4 +1122,21 @@ test('frozen dropdown labels follow actual bus names even in reversed connection
   for (const selector of ['traceChannel','rxChannelFilter']) {
     assert.deepEqual(elements.get(selector).options.map(o=>o.textContent),['全部（信号 CAN2）','CAN2','CAN1']);
   }
+});
+
+test('checkbox input preceding enum change keeps other rows cycling, raw changes still stop', () => {
+  const {api,elements}=appHarness(), commands=mockCycle(api);
+  const a=row('0x123','00 00 00 00 01'), b=row('0x124','00');
+  const db=P.parseDatabase('BO_ 291 Test: 5 ECU\n SG_ Flags : 0|40@1+ (1,0) [0|1099511627775] "" ECU\nVAL_ 291 Flags 0 "None" 1 "Low" 4294967296 "High" ;','flags.dbc');
+  api.state.msgById.set(291,db.messages[0]);
+  api.state.tx.rows=[a,b];
+  api.txStartCycle();
+  const input=elements.get('txList').input;
+  input({target:{closest:sel=>sel==='[data-tx-enum-bit]'?{}:null}});
+  api.txCommitSignal(a,'Flags','High+Low');
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','upsert']);
+  assert.equal(api.state.tx.cycle.has(b),true);
+  const period={value:'200',dataset:{idx:'1',field:'period'}};
+  input({target:{closest:sel=>sel==='input[data-field]'?period:null}});
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','upsert','stop']);
 });

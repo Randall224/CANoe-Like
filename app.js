@@ -4139,12 +4139,11 @@
         txSaveSoon();
         return;
       }
-      // Typing in a signal editor does not touch the scheduled payload.
-      var sigInp = e.target.closest && e.target.closest('[data-sig]');
-      if (sigInp || (e.target.closest && e.target.closest('[data-tx-mux]'))) return;
-      txPauseForEdit();
+      // Native checkbox input precedes change. Only direct raw fields
+      // pause all schedules. Signal, mux and channel edits commit on change.
       var inp = e.target.closest && e.target.closest('input[data-field]');
       if (!inp) return;
+      txPauseForEdit();
       var i = parseInt(inp.dataset.idx, 10), row = state.tx.rows[i];
       if (!row) return;
       row[inp.dataset.field] = inp.type === 'checkbox' ? inp.checked : inp.value;
