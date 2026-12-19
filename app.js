@@ -22,7 +22,7 @@
       // 总线观测（桥接 stats + 前端本地计数）
       totalRx: 0, loadPct: null, busErrors: 0, recvErrors: 0,
       queue: 0, queuePeak: 0, queueMax: 0,
-      trimmedWindow: 0, trimmedSession: 0, lastRxWall: 0 },
+      trimmedWindow: 0, trimmedSession: 0, lastRxWall: 0, latestTime: 0 },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
     rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
     tx: { rows: [], cycle: null }
@@ -1516,6 +1516,7 @@
     state.live.loadPct = null; state.live.busErrors = 0; state.live.recvErrors = 0;
     state.live.queue = 0; state.live.queuePeak = 0; state.live.queueMax = 0;
     state.live.trimmedWindow = 0; state.live.trimmedSession = 0;
+    state.live.latestTime = 0;
     state.live.lastRxWall = performance.now();
     state.live.channels.forEach(function (c) { c.lastRxWall = state.live.lastRxWall; });
     state.frames = state.live.frames;
@@ -1707,6 +1708,8 @@
         busLabel: txBusFullLabel(chan),
         dir: f.dir || 'Rx', dlc: f.dlc, bus: f.fd ? 'CAN FD' : 'CAN', fd: !!f.fd, brs: !!f.brs, data: f.data
       };
+      // Readers timestamp before enqueueing. Keep arrival order but never rewind the display.
+      if (Number.isFinite(f.t) && f.t > state.live.latestTime) state.live.latestTime = f.t;
       arr.push(fr);
       ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
     }
@@ -1728,7 +1731,7 @@
     updateLiveStatsBar();   // 距上次 Rx 时长靠这里刷新，停帧时也要看得见
     var arr = state.live.frames;
     if (!arr.length) return;
-    var last = arr[arr.length - 1].time;
+    var last = state.live.latestTime;
     var win = state.live.window || 10;
     var cutoff = last - win - 5;
     var drop = 0;

@@ -90,7 +90,7 @@ function appHarness(savedTx) {
   const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
   assert.ok(input > 0 && focus > input);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
-    '  window.testApi = { traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -1304,4 +1304,21 @@ test('cursor targets the last chronological frame on the analysis bus, never ano
   api.state.traceChannel=2;
   assert.equal(api.traceAt(1.5),b);
   assert.equal(api.traceAt(null),null);
+});
+
+test('late RX cannot rewind the live clock or hide newer frames in the same batch', () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{},{}]);
+  api.setView({setData(){},clampCursors(){},scheduleRender(){}});
+  function receive(...items) {
+    api.liveOnFrames(items);
+    api.liveTick();
+    return api.state.time;
+  }
+  assert.equal(receive({ch:0,t:20,id:1}),20);
+  assert.equal(receive({ch:1,t:19.5,id:1}),20);
+  assert.equal(receive({ch:0,t:21,id:1},{ch:1,t:20.5,id:1}),21);
+  assert.equal(receive({channel_key:'unknown',t:99,id:1}),21);
+  assert.deepEqual(Array.from(l.session,f=>f.time),[20,19.5,21,20.5]);
 });

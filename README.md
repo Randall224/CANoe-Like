@@ -431,6 +431,25 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 
 桥接、周期调度与会话回归：`python -m unittest discover -s tests -p "test_bridge*.py"`。安装 `websockets>=12` 后才运行 demo 会话集成测试；无需物理 CAN 设备。
 
+### 手动双通道 Demo 稳定性检查
+
+在仓库根目录用装有 `websockets>=12` 的 Python 3.10+ 运行。Windows 可将 `python` 换为 `py -3`，Linux 可用 `python3`。脚本只用内存中的 Demo 线程、桥接推送和周期调度，屏蔽 python-can，不打开网络或设备。正常启动及 CI 不调用该脚本。
+
+```sh
+python tools/demo_soak.py
+python tools/demo_soak.py --seconds 4 --sample 1 --rate 2000 --rounds 5 --restart --stall-ms 350 > stress.jsonl
+python tools/demo_soak.py --seconds 1800 --rate 200 --sample 10 > soak30.jsonl
+python tools/demo_soak.py --seconds 28800 --rate 200 --sample 60 > soak8h.jsonl
+```
+
+每轮新建双路会话，先观察 150 ms 无自动发送，再启动两行 50 / 100 ms 周期。每路目标 RX 为 `--rate` 帧/秒，实际速率受系统调度影响。`--seconds` 为每轮观察秒数。`--restart` 在中点停发 150 ms 并重启，`--stall-ms` 在四分之一处暂停事件循环一次，两个读取线程继续入队。长测请在可持续运行的主机前台执行，保留每次不同文件名和退出码。
+
+- 每行是独立 JSON，实时刷新。只有退出码 0 且末行为 `pass` 表示完成。运行错误为 1，参数错误为 2，键盘中断为 130。末尾缺少 `pass` 的日志只能作为部分证据。
+- `rx/tx` 为内存接收端各路记录数，`total/tx_confirmed` 为桥接收取及发送成功数。运行中可能有在途记录。每轮结束需排空队列、计数相等、周期行计数相符、无软件丢弃、无通道内 RX 倒序。跨通道时间戳可能交错，另看 `merged_rx_backwards`。
+- `rx_p99_ms_ceil` 和 `rx_max_ms` 为本轮累计桥接打戳至内存接收的延迟，`tx_max_gap_ms` 为各路最大周期间隔，排除主动停发区间。积压测试应对照暂停时长和恢复后的 `pending`。延迟和目标速率须独立复核。
+- `rss_peak_mib` 依次为当前驻留内存、进程历史峰值，无法读取显示 null。对照预热后各时间段的当前值、线程数和队列，持续增长需排查。脚本不设通用内存或延迟门槛。长测须另查两路实际速率、样本连续性和内存趋势。
+- 本检查不覆盖浏览器绘制、日志裁剪、WebSocket 传输、硬件驱动、物理总线时序或总线确认。事件循环停顿也不能替代系统休眠测试。
+
 ### DBC / SYM 单选择器复用
 
 - Receive 根据每帧的选择器原始值和分支长度自动选分支；未知值或长度不合时保留原始 Data。回放/曲线按分支分开，非当前分支的卡片显示「--」。
