@@ -1,0 +1,31 @@
+name: One-off dual Demo soak (30 min)
+
+on:
+  push:
+    branches: [qa/demo-soak-20261220]
+    paths: ['.github/workflows/one-off-demo-soak.yml']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: one-off-demo-soak-20261220
+  cancel-in-progress: false
+
+jobs:
+  demo:
+    if: github.run_attempt == 1
+    runs-on: ubuntu-latest
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683
+        with:
+          ref: 6e79a616e43112ce947569f960a89470a5451831
+          persist-credentials: false
+      - name: Run pinned synthetic in-process bridge test
+        shell: bash
+        run: |
+          test "$(git rev-parse HEAD)" = 6e79a616e43112ce947569f960a89470a5451831
+          start=$SECONDS
+          python3 -B -u tools/demo_soak.py --seconds 1800 --rate 200 --sample 10
+          test "$((SECONDS - start))" -ge 1800
