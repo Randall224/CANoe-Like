@@ -1526,3 +1526,35 @@ test('Receive paging bounds row references, keeps quiet keys and filters before 
   assert.equal(pages.length,2);
   assert.equal(cache.rxLatest.size,513);
 });
+
+test('a superseded ASC read cannot replace the latest selection, even on failure or same name', () => {
+  const source=read('app.js'), readers=[], imported=[];
+  const start=source.indexOf("    $('fileTrace').addEventListener('change'");
+  const input={addEventListener(type,fn){this[type]=fn;}};
+  class Reader {
+    static LOADING=1;
+    readAsArrayBuffer(file){ this.readyState=1; this.result=Buffer.from(file.text); readers.push(this); }
+    abort(){ this.readyState=2; this.onloadend?.(); }
+    finish(){ if(this.readyState!==1)return; this.readyState=2; this.onload(); this.onloadend?.(); }
+  }
+  const boot=source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
+  assert.ok(start>0 && boot>start);
+  vm.runInNewContext(source.slice(0,boot)+source.slice(start,source.indexOf('\n  }',start))+
+    'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=toast=()=>{};})();',
+    {window:{addEventListener(){}},document:{getElementById:()=>input},FileReader:Reader,
+      Parsers:P,TextDecoder,imported});
+  function pick(text){
+    input.change({target:{files:text==null?[]:[{name:'same.asc',text}]}});
+  }
+  pick('0.000 1 123 Rx d 1 01');
+  pick('0.000 1 123 Rx d 1 02');
+  pick(null);
+  readers[1].finish();
+  readers[0].finish();
+  assert.deepEqual(imported,[2]);
+  pick('0.000 1 123 Rx d 1 03');
+  pick('not an ASC log');
+  readers[3].finish();
+  readers[2].finish();
+  assert.deepEqual(imported,[2]);
+});

@@ -462,6 +462,7 @@
     return entry;
   }
   function applyTrace() {
+    cancelTraceRead();
     var cur = state.traces[state.traceIndex] || null;
     if (state.live.on) {
       if (!cur) { refreshFileChips(); return; }
@@ -2134,6 +2135,23 @@
     };
     r.onerror = function () { toast('文件读取失败', true); };
     r.readAsArrayBuffer(file);
+    return r;
+  }
+
+  // A later log choice (including a saved trace or Demo) supersedes a
+  // pending read. Other file inputs have independent readers.
+  var pendingTraceRead = null;
+  function cancelTraceRead() {
+    if (pendingTraceRead && pendingTraceRead.readyState === FileReader.LOADING)
+      pendingTraceRead.abort();
+  }
+  function readTraceFile(file, cb) {
+    if (!file) return;
+    cancelTraceRead();
+    var reader = pendingTraceRead = readFile(file, cb);
+    reader.onloadend = function () {
+      if (pendingTraceRead === reader) pendingTraceRead = null;
+    };
   }
 
   /* ---------- auto width（导入后自适应；手动拖过的栏不再覆盖） ---------- */
@@ -2586,7 +2604,7 @@
       e.target.value = '';
     });
     $('fileTrace').addEventListener('change', function (e) {
-      readFile(e.target.files[0], function (text, name) {
+      readTraceFile(e.target.files[0], function (text, name) {
         var parsed = Parsers.parseTrace(text, name);
         if (!parsed.frames.length) {
           toast('未解析到有效报文（' + parsed.meta.skipped + ' 行无法识别；' + parsed.meta.unsupported + ' 行类型未支持）', true);
