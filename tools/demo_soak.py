@@ -54,6 +54,8 @@ KEYS = ('demo|demo1', 'demo|demo2')
 
 class Monitor:
     def __init__(self):
+        self.source_rx = [0, 0]
+        self.channel_peak = [0, 0]
         self.rx = [0, 0]
         self.tx = [0, 0]
         self.last_rx = [-1, -1]
@@ -70,6 +72,10 @@ class Monitor:
             self.samples += 1
             for key in ('total', 'tx_confirmed', 'queue', 'dropped', 'tx_dropped'):
                 check(event[key] == sum(c[key] for c in event['channels']), key + ' mismatch')
+            # Bridge resets the high-water marks after each stats interval.
+            for c in event['channels']:
+                i = KEYS.index(c['key'])
+                self.channel_peak[i] = max(self.channel_peak[i], c['queue_peak'])
             self.peak = max(self.peak, event['queue_peak'])
             check(not any(event[k] for k in ('errors', 'recv_errors', 'dropped', 'tx_dropped')),
                   'bridge reported errors or discarded records')
@@ -109,7 +115,15 @@ class Monitor:
             fields = {k: [getattr(c, k) for c in s.channels]
                       for k in ('total', 'tx_confirmed', 'dropped', 'tx_dropped', 'pending')}
             self.peak = max(self.peak, s.queue_peak)
-        return dict(elapsed_s=round(time.monotonic() - s.t0, 3), rx=self.rx, tx=self.tx,
+            for c in s.channels:
+                i = c.index
+                self.channel_peak[i] = max(self.channel_peak[i], c.queue_peak)
+            source = self.source_rx.copy()
+            elapsed = time.monotonic() - s.t0
+        return dict(elapsed_s=round(elapsed, 3), rx=self.rx, tx=self.tx,
+                    source_rx=source, channel_peak_queue=self.channel_peak.copy(),
+                    source_fps=[round(n / elapsed, 2) for n in source],
+                    rx_fps=[round(n / elapsed, 2) for n in self.rx],
                     **fields, rx_backwards=self.channel_backwards,
                     merged_rx_backwards=self.merged_backwards, peak_queue=self.peak,
                     rx_p99_ms_ceil=p99, rx_max_ms=round(self.max_ms, 3), tx_max_gap_ms=self.tx_gap,
@@ -118,7 +132,16 @@ class Monitor:
 
 async def run_round(bridge, args, number):
     m = Monitor()
-    s = m.session = bridge.Session(m, asyncio.get_running_loop())
+
+    class DemoSession(bridge.Session):
+        # One producer thread per channel. Count before conversion and _push,
+        # independently of bridge counters. Compare only after joining readers.
+        def _emit(self, can_id, ext, dlc, data, ch=0, is_rx=True, **kwargs):
+            if is_rx:
+                m.source_rx[ch] += 1
+            return super()._emit(can_id, ext, dlc, data, ch, is_rx, **kwargs)
+
+    s = m.session = DemoSession(m, asyncio.get_running_loop())
     rows = [dict(key=i + 1, period_ms=50 * (i + 1),
                  frame=dict(id=0x234, ext=False, data=[160 + i], channel_key=k))
             for i, k in enumerate(KEYS)]
@@ -190,10 +213,12 @@ async def run_round(bridge, args, number):
         emit('end', round=number, cycle_sent=sent, **report)
         check(not any(t.is_alive() for t in readers), 'reader still running')
         check(not any(report['pending']) and s.queue.empty(), 'queue did not drain')
+        check(report['source_rx'] == report['total'], 'Demo source/bridge RX count mismatch')
         check(m.rx == report['total'] and min(m.rx) > 0, 'RX count mismatch')
         check(m.tx == report['tx_confirmed'] == sent and min(sent) > 0, 'TX count mismatch')
         check(m.samples > 0, 'missing statistics')
         check(not m.channel_backwards, 'RX time reversed within a channel')
+        check(all(0 < p <= m.peak for p in m.channel_peak), 'invalid channel queue peak')
         check(m.peak <= bridge.MAX_QUEUE, 'queue exceeded capacity')
         check(not any(report['dropped'] + report['tx_dropped']), 'record loss')
     except Exception:
