@@ -26,10 +26,10 @@
       </svg>
       <span class="title-text">CANoe Like</span>
     </div>
-    <div class="tb-views">
-      <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像">Image</button>
-      <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）">Receive</button>
-      <button class="view-switch" data-view="transmit" title="Transmit：发送报文列表（需连接总线）">Transmit</button>
+    <div class="tb-views" role="group" aria-label="工作区视图">
+      <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
+      <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3-3 3 3 3-3M2 10v4h12v-4"/></svg>接收</button>
+      <button class="view-switch" data-view="transmit" title="Transmit：发送报文列表（需连接总线）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 10V2M5 5l3-3 3 3M2 10v4h12v-4"/></svg>发送</button>
     </div>
     <div class="file-chips">
       <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
@@ -96,21 +96,21 @@
   <div class="playbar">
     <div class="play-controls" role="group" aria-label="回放">
       <strong class="replay-label">回放</strong>
-      <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
-      <button class="play-btn" id="btnStop"><span class="ic">■</span> Stop</button>
-      <button class="play-btn" id="btnStep"><span class="ic">⤼</span> Step</button>
-      <button class="play-btn" id="btnAnimate"><span class="ic">▷|</span> Animate</button>
-      <button class="play-btn" id="btnBreak"><span class="ic">❚❚</span> Break</button>
+      <button class="play-btn" id="btnStart"><span class="ic" aria-hidden="true">▶</span> 播放</button>
+      <button class="play-btn" id="btnStop"><span class="ic" aria-hidden="true">■</span> 停止</button>
+      <button class="play-btn" id="btnStep"><span class="ic" aria-hidden="true">⤼</span> 单步</button>
+      <button class="play-btn" id="btnAnimate"><span class="ic" aria-hidden="true">▷|</span> 动画</button>
+      <button class="play-btn" id="btnBreak"><span class="ic" aria-hidden="true">❚❚</span> 暂停</button>
       <span class="play-sep"></span>
       <label class="inline">速度 <select id="selSpeed">
         <option value="0.25">0.25×</option><option value="0.5">0.5×</option>
         <option value="1" selected>1×</option><option value="2">2×</option>
         <option value="5">5×</option><option value="10">10×</option>
-        <option value="all">All data</option>
+        <option value="all">全部数据</option>
       </select></label>
       <label class="inline"><input type="checkbox" id="chkLoop"> 循环</label>
       <label class="inline hidden" id="traceChannelLabel" title="只分析选中通道，避免同 ID 跨通道混合">日志通道 <select id="traceChannel"></select></label>
-      <label class="inline gap-before" title="Animate 模式：每 N 毫秒推进 N 毫秒数据（再乘以速度倍率）">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="1"></label>
+      <label class="inline gap-before" title="Animate 模式：每 N 毫秒推进 N 毫秒数据（再乘以速度倍率）">间隔 <input type="number" id="numAnimate" value="100" min="1" max="10000" step="1"> ms</label>
     </div>
   </div>
 
@@ -171,7 +171,7 @@
       <div class="right-views" id="rightViews">
         <div class="view-cell view-image" id="viewImage">
           <div class="view-head">
-            <span class="view-title">Image</span>
+            <span class="view-title">波形</span>
             <button id="bookmarkOpen" class="play-btn hidden" aria-haspopup="dialog">☆ 加书签</button>
             <span class="view-actions">
               <button class="view-btn" data-view-max="image" title="最大化：图像占满第三栏">□</button>
@@ -184,8 +184,8 @@
             <button class="cursor-chip b" id="chipB">双游标</button>
             <span class="toolbar-sep"></span>
             <span class="zoom-group">
-              <button class="zoom-btn" id="btnZoomSelect"><b>SEL</b></button>
-              <button class="zoom-btn" id="btnFit"><b>ALL</b></button>
+              <button class="zoom-btn" id="btnZoomSelect"><b>框选</b></button>
+              <button class="zoom-btn" id="btnFit"><b>全域</b></button>
               <button class="zoom-btn" id="btnFitX"><b>X</b></button>
               <button class="zoom-btn" id="btnFitY"><b>Y</b></button>
             </span>
@@ -228,7 +228,7 @@
         <div class="view-row" id="viewRow">
           <div class="view-cell view-recv" id="viewReceive">
             <div class="view-head">
-              <span class="view-title">Receive</span>
+              <span class="view-title">接收</span>
               <span class="view-meta" id="rxMeta">0 frames</span>
               <span class="rx-channel-info" id="rxChannelInfo" title="当前接收帧来自哪条 CAN 通道">通道：--</span>
               <label class="inline hidden" id="rxChannelFilterWrap" title="按通道过滤接收列表（实时多通道或多通道日志）">通道 <select id="rxChannelFilter"></select></label>
@@ -239,7 +239,7 @@
                 <span class="view-action-sep"></span>
                 <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID，手动翻回旧页会取消跟随）；取消后可停在任意位置查看旧数据；按 ID 或名称排序时暂不自动滚动，不影响接收或播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
                 <span class="view-action-sep"></span>
-                <button class="view-btn rx-clear" id="rxClear" title="清空 Receive 列表：已停发的报文行一并清掉，还在收发的随新帧重新出现">Clear</button>
+                <button class="view-btn rx-clear" id="rxClear" title="清空 Receive 列表：已停发的报文行一并清掉，还在收发的随新帧重新出现">清空</button>
                 <span class="view-action-sep"></span>
                 <span class="fs-ctl" title="列表字号：默认跟随窗口大小自适应">
                   <button class="fs-btn" data-font="rx:-" title="减小 Receive 字号">A−</button>
@@ -264,7 +264,7 @@
           <div class="right-split right-split-v hidden" id="rightSplitV" title="拖动调整 Receive / Transmit 的宽度"></div>
           <div class="view-cell view-tx" id="viewTransmit">
             <div class="view-head">
-              <span class="view-title">Transmit</span>
+              <span class="view-title">发送</span>
               <span class="view-meta" id="txMeta">0 messages</span>
               <span class="view-actions">
                 <span class="fs-ctl" title="列表字号：默认跟随窗口大小自适应">
@@ -296,9 +296,9 @@
         </div>
       </div>
       <div class="right-rail hidden" id="rightRail">
-        <button class="rr-item hidden" data-view-restore="image" title="展开 Image 视图">Image</button>
-        <button class="rr-item hidden" data-view-restore="receive" title="展开 Receive 视图">Receive</button>
-        <button class="rr-item hidden" data-view-restore="transmit" title="展开 Transmit 视图">Transmit</button>
+        <button class="rr-item hidden" data-view-restore="image" title="展开 Image 视图">波形</button>
+        <button class="rr-item hidden" data-view-restore="receive" title="展开 Receive 视图">接收</button>
+        <button class="rr-item hidden" data-view-restore="transmit" title="展开 Transmit 视图">发送</button>
       </div>
       </div>
     </section>

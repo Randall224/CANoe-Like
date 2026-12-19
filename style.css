@@ -139,7 +139,7 @@ button { cursor: pointer; }
 }
 
 /* ---------- 标题栏内的 View 切换与 Display 下拉 ---------- */
-/* 三个视图互斥，做成一个分段控件，和右侧的"动作按钮"区分开 */
+/* 宽屏可并排打开，窄窗切换当前视图。 */
 .tb-views {
   display: inline-flex; align-items: stretch; height: 24px; flex: 0 0 auto; margin-left: 16px;
   border: 1px solid var(--border-strong); border-radius: 5px; overflow: hidden; background: #fff;
@@ -241,7 +241,7 @@ button { cursor: pointer; }
   .file-chip { min-width: 64px; }
   .file-chip.empty .fc-name { display: none; }
 }
-/* 图像工具栏里的缩放按钮：只显示英文缩写，中文见悬停提示 */
+/* 图像工具栏缩放按钮 */
 .zoom-group { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
 .zoom-btn {
   width: 30px; height: 22px; padding: 0; flex: 0 0 auto;
@@ -665,7 +665,7 @@ body.focus-mode { overflow: hidden; }
 .playbar .play-btn { padding: 3px 6px; }
 .play-btn:focus { outline: none; }
 .play-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
-.playbar .gap-before { margin-left: 6px; }
+.playbar .gap-before { margin-left: 3px; }
 /* Display 副本只在全屏时出现（平时标题栏里已有），其余时间收掉 */
 .fit-only { display: none; }
 body.focus-mode .playbar { display: none; }
@@ -965,3 +965,71 @@ body .view-switch.active:focus-visible { outline-color: white; }
 #bookmarkList button:first-child { flex: 1; text-align: left; font-weight: 600; color: #503591; overflow-wrap: anywhere; }
 #bookmarkList button:hover { background: #f3f0ff; }
 #bookmarkList small { display: block; margin-top: 4px; font-weight: 400; color: #52667b; font-size: 11px; }
+
+/* 工作区导航与回放 */
+.view-switch { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
+.view-switch svg {
+  width: 15px; height: 15px; fill: none; stroke: currentColor;
+  stroke-width: 1.6; stroke-linecap: round; stroke-linejoin: round;
+}
+.playbar { background: #f6f9fc; }
+.play-controls { gap: 6px; color: #294863; }
+.playbar :is(.play-btn, select, input[type=number]), .graphics-toolbar :is(.cursor-chip, .zoom-btn, .play-btn) {
+  height: 26px; border-radius: 4px; font-size: 12px;
+}
+.playbar .play-btn, .graphics-toolbar #btnFullscreen { display: inline-flex; align-items: center; gap: 4px; }
+.playbar .ic, #btnFullscreen .ic { line-height: 1; margin: 0; }
+.playbar label.inline { color: #3e566e; gap: 4px; margin-left: 3px; }
+#btnBreak:enabled { border-color: #82adcf; color: #145581; }
+#btnStop:enabled .ic { color: #a33340; }
+.graphics-toolbar { gap: 6px; background: white; padding-block: 4px; }
+.graphics-toolbar .zoom-btn { font-size: 11px; }
+#btnZoomSelect, #btnFit { width: 44px; }
+.graphics-toolbar #btnFullscreen { margin-left: auto; }
+
+.graphics-footer { color: #455c74; background: #f6f9fc; }
+.footer-help { color: #51677e; }
+@media (max-width: 830px) {
+  .play-controls { gap: 3px; }
+  .playbar .play-sep { margin-inline: 1px; }
+  .playbar label.inline { gap: 2px; }
+  #selSpeed { width: 76px; }
+}
+
+/* 面板标题与键盘焦点 */
+.panel-head, .view-head {
+  background: #e8eff7; border-bottom-color: #c3d1df; color: #1b3956;
+  box-shadow: inset 3px 0 #7096b9;
+}
+.view-title, .panel-title { font-size: 12px; font-weight: 700; white-space: nowrap; }
+.view-head { padding: 4px 9px; }
+.view-cell:focus-within > .view-head, .panel:focus-within > .panel-head {
+  box-shadow: inset 3px 0 var(--accent); background: #dbeafa;
+}
+.view-head .view-actions { gap: 4px 6px; }
+.view-recv .view-action-sep { display: none; }
+.view-head .view-btn.rx-clear { width: auto; }
+.view-head .view-actions input[type=number] { height: 21px; }
+body button:is(.view-btn, .rx-sort, .rx-toggle, .trace-link):focus-visible {
+  outline-offset: -2px; outline-color: #064d87;
+}
+body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
+
+/* 信号读数与接收行 */
+.sel-signals { background: #f5f8fc; }
+.sel-sig-card { border-color: #cad7e3; border-radius: 5px; }
+.sel-sig-top .nm { font-size: 12px; color: #173850; }
+.sel-sig-top .nm i { height: 12px; }
+.sel-sig-src, .sel-sig-stats, .sig-cmt, .frame-table-head { color: #55697d; }
+.sel-sig-stats { margin-left: 0; gap: 3px 10px; font-variant-numeric: tabular-nums; }
+.sel-sig-stats span:first-child { flex-basis: 100%; }
+.sel-sig-stats span { overflow-wrap: anywhere; white-space: normal; }
+.sel-sig-stats .sel-sig-val { font-size: 14px; }
+.sig-pick-row:has(input:checked) { color: #114b75; background: #e6f3ff; }
+.sig-pick-row:focus-within { box-shadow: inset 3px 0 var(--accent); }
+.frame-row.viewed { background: #fff1ce; box-shadow: inset 3px 0 #dd9523; }
+.rx-head { color: #364f68; background: #f3f7fb; font-weight: 600; }
+.rx-list:not([data-rx-sort]) > .rx-row:not(.rx-row-tx):nth-child(even) { background: #f7fafd; }
+.rx-row:focus-within .rx-main, .rx-main:hover { background: #e6f2fe; }
+.rx-data { color: #192f45; }
+.rx-dir:not(.rx-dir-tx), .rx-name { color: #43586d; }
