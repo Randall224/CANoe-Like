@@ -22,10 +22,15 @@ jobs:
         with:
           ref: 6e79a616e43112ce947569f960a89470a5451831
           persist-credentials: false
+      - name: Install the bridge's existing WebSocket dependency in an isolated environment
+        shell: bash
+        run: |
+          python3 -m venv "$RUNNER_TEMP/canoe-demo-venv"
+          "$RUNNER_TEMP/canoe-demo-venv/bin/python" -m pip install --disable-pip-version-check --no-cache-dir --only-binary=:all: 'websockets==15.0.1'
       - name: Run pinned synthetic in-process bridge test
         shell: bash
         run: |
           test "$(git rev-parse HEAD)" = 6e79a616e43112ce947569f960a89470a5451831
           start=$SECONDS
-          python3 -B -u tools/demo_soak.py --seconds 1800 --rate 200 --sample 10
+          "$RUNNER_TEMP/canoe-demo-venv/bin/python" -B -u tools/demo_soak.py --seconds 1800 --rate 200 --sample 10
           test "$((SECONDS - start))" -ge 1800
