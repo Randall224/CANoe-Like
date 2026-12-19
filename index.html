@@ -29,7 +29,7 @@
     <div class="tb-views">
       <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像">Image</button>
       <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）">Receive</button>
-      <button class="view-switch" data-view="transmit" title="Transmit：发送报文列表（需连接 Real Bus）">Transmit</button>
+      <button class="view-switch" data-view="transmit" title="Transmit：发送报文列表（需连接总线）">Transmit</button>
     </div>
     <div class="file-chips">
       <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
@@ -47,9 +47,9 @@
           <span>导入数据</span>
         </button>
       </div>
-      <button class="top-btn bus-btn" id="btnRealBus">
+      <button class="top-btn bus-btn" id="btnRealBus" aria-live="polite">
         <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v2.8M10 2v2.8"/><path d="M4.4 4.8h7.2v2.4a3.6 3.6 0 0 1-7.2 0z"/><path d="M8 10.8V14"/></svg>
-        <span>Real Bus</span>
+        <span>总线 · 未连接</span>
       </button>
     </div>
     <!-- 显示选项 / 帮助：菜单类按钮，中性色以区别于上面的操作按钮 -->
@@ -94,7 +94,8 @@
 
   <!-- 常驻栏：只放播放控制，横跨三栏上方（与打开哪个视图无关） -->
   <div class="playbar">
-    <div class="play-controls">
+    <div class="play-controls" role="group" aria-label="回放">
+      <strong class="replay-label">回放</strong>
       <button class="play-btn" id="btnStart"><span class="ic">▶</span> Start</button>
       <button class="play-btn" id="btnStop"><span class="ic">■</span> Stop</button>
       <button class="play-btn" id="btnStep"><span class="ic">⤼</span> Step</button>
@@ -262,8 +263,7 @@
                 <button class="view-btn" data-view-min="transmit" title="最小化：Transmit 收到右侧窄栏">—</button>
               </span>
             </div>
-            <div class="view-body tx-body" id="txBody">
-              <div class="tx-tools">
+            <div class="tx-tools">
                 <button class="play-btn" id="txAdd">添加</button>
                 <button class="play-btn" id="txRemove">删除</button>
                 <button class="play-btn" id="txClear">清空</button>
@@ -275,6 +275,7 @@
                 <button class="play-btn" id="txStopCycle">停止周期</button>
                 <span class="tx-hint" id="txHint">未连接 Real Bus</span>
               </div>
+            <div class="view-body tx-body" id="txBody">
               <div class="tx-head"><span></span><span><button type="button" class="tx-select-all" id="txSelectAll" title="全选 / 取消全选发送报文" aria-label="全选 / 取消全选发送报文" aria-pressed="false">✓</button></span><span data-col="channel">通道</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
               <div class="tx-list" id="txList"></div>
             </div>
@@ -290,16 +291,38 @@
     </section>
   </main>
 
+  <section id="busHealth" hidden aria-label="通道健康" tabindex="0">
+    <table>
+      <thead><tr>
+        <th>通道</th><th>状态</th><th>RX 累计</th><th>RX 积压</th><th>软件丢 RX</th>
+        <th>TX 已确认</th><th>单发待确认</th><th>TX 记录丢弃</th><th>适配器丢帧</th>
+      </tr></thead>
+      <tbody id="busHealthRows"></tbody>
+    </table>
+    <div class="health-note"><strong id="healthTrim"></strong> · RX 包含软件丢弃。TX 已确认指桥接发送成功，记录丢弃只影响显示。适配器未提供丢帧统计。</div>
+  </section>
   <footer class="statusbar">
+    <button id="summaryOpen" class="play-btn hidden" aria-haspopup="dialog">上次会话摘要</button>
+    <button id="healthToggle" class="play-btn hidden" aria-expanded="false" aria-controls="busHealth">通道健康</button>
     <span id="statusFrames">Frames: 0</span>
     <span id="statusMessages">Messages: 0</span>
     <span id="statusDb">Database: --</span>
     <span class="status-spacer"></span>
     <span id="statusRange">Range: --</span>
     <span id="statusPlay">Stopped</span>
+    <button class="play-btn hidden" id="quickStop" title="停止全部通道的周期发送">■ 停止全部周期</button>
   </footer>
 </div>
 
+<dialog id="summaryDialog" aria-labelledby="summaryHeading">
+  <h2 id="summaryHeading">上次会话摘要</h2>
+  <textarea id="summaryText" readonly aria-label="会话统计"></textarea>
+  <form method="dialog">
+    <span id="summaryNote" role="status"></span>
+    <button class="play-btn" type="button" id="summaryCopy">复制摘要</button>
+    <button class="play-btn">关闭</button>
+  </form>
+</dialog>
 <input type="file" id="fileDbc" accept=".dbc,.sym" hidden>
 <input type="file" id="fileTrace" accept=".asc,.trc,.log,.txt,.csv" hidden>
 <div class="toast hidden" id="toast"></div>

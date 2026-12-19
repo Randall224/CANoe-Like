@@ -53,7 +53,7 @@ class SessionStatsTests(unittest.IsolatedAsyncioTestCase):
 
     async def test_queue_peak_and_drop_counting(self):
         sess = can_bridge.Session(FakeWs(), asyncio.get_running_loop())
-        sess.queue = asyncio.Queue(maxsize=2)
+        sess.queue = can_bridge.FrameQueue(maxsize=2)
         for _ in range(4):
             sess._enqueue({"type": "frame"})
         self.assertEqual(sess.queue_peak, 2)
@@ -98,3 +98,15 @@ class SessionStatsTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class HealthTests(unittest.IsolatedAsyncioTestCase):
+    async def test_tx_confirmations_survive_lost_display_records(self):
+        s = can_bridge.Session(FakeWs(), asyncio.get_running_loop())
+        s.queue = can_bridge.FrameQueue(1)
+        s._emit(1, False, 1, [1])
+        s._emit(1, False, 1, [1], is_rx=False, count=False, src="tx")
+        s._emit(1, False, 1, [1], is_rx=False, count=False)
+        channels, size, _ = s._sample_stats(1)
+        c = channels[0]
+        self.assertEqual((size, c['rx_queue'], c['total'], c['dropped']), (1,1,1,0))
+        self.assertEqual((c['tx_confirmed'], c['tx_dropped'], c['echo_dropped']), (1,1,1))

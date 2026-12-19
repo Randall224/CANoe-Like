@@ -107,8 +107,8 @@
     txClear: '清空全部发送行，并删除浏览器本地自动保存的发送配置',
     txExport: '把发送配置下载为 JSON 文件，可备份或带到另一台电脑',
     txImport: '从 JSON 文件导入发送配置，覆盖当前发送列表',
-    txSendOnce: '把启用的报文各发送一次（需连接 Real Bus）',
-    txCycle: '按各行周期持续发送（需连接 Real Bus）',
+    txSendOnce: '把启用的报文各发送一次（需连接总线）',
+    txCycle: '按各行周期持续发送（需连接总线）',
     txStopCycle: '停止周期发送'
   };
   function bindTooltips() {
@@ -330,8 +330,7 @@
     return { min: Parsers.formatValue(item.sig, min), max: Parsers.formatValue(item.sig, max) };
   }
   function updateFoot() {
-    var t = valueTime();
-    $('footTime').textContent = 't = ' + t.toFixed(3) + ' s';
+    $('footTime').textContent = 't = ' + state.time.toFixed(3) + ' s';
     $('selFoot').textContent = '已选 ' + state.selectedSigs.size + ' 个信号 · ' +
       state.activeSeries.length + ' 个绘制在图像中' + (state.playing ? ' · 回放中' : '');
   }
@@ -572,8 +571,9 @@
       if (state.loop && state.lastTime > state.firstTime) state.time = state.firstTime + ((state.time - state.firstTime) % (state.lastTime - state.firstTime));
       else { state.time = state.lastTime; stopPlayback(); }
     }
-    view.setCurrentTime(state.time); syncCurrentFrame(); updateSelectedValues();
-    requestAnimationFrame(tick);
+    view.setCurrentTime(state.time);
+    syncCurrentFrame();
+    if (state.playing) requestAnimationFrame(tick);
   }
   function stepPlayback() {
     if (state.live.on || !state.frames.length) return;
@@ -613,10 +613,16 @@
     setPlayingUI(true); requestAnimationFrame(tick);
   }
   function stopPlayback(reset) {
+    var wasPlaying = state.playing;
     setPlayingUI(false);
     if (reset) {
       state.time = state.firstTime; state.currentIndex = -1; state.stepIndex = null;
-      view.setCurrentTime(state.time); updateSelectedValues(true);
+      view.setCurrentTime(state.time);
+    }
+    if (wasPlaying || reset) {
+      // The next animation tick may never arrive. Flush both throttled views.
+      updateSelectedValues(true);
+      renderReceive(true);
     }
   }
 
@@ -670,7 +676,26 @@
     state.selectedIndex = -1; renderMsgList();
   }
   /* ---------- live bus (bridge/can_bridge.py over WebSocket) ---------- */
+  function connectionLabel(channels) {
+    var open = channels.filter(function (c) { return c.state !== 'error'; });
+    if (!open.length) return '总线 · 未连接';
+    var demo = open.filter(function (c) { return c.interface === 'demo'; }).length;
+    var partial = open.length !== channels.length;
+    var mode = demo === open.length ? (partial ? 'Demo' : 'Demo · 模拟')
+      : demo ? '混合 · 含实体' : '实体总线';
+    return mode + (partial ? ' · 部分断开' : '');
+  }
+  function showConnection(channels) {
+    var rb = $('btnRealBus');
+    var label = connectionLabel(channels);
+    rb.querySelector('span').textContent = label;
+    rb.dataset.mode = label.startsWith('Demo') ? 'demo' : channels.length ? 'physical' : 'offline';
+    rb.dataset.tip = label + ' · 打开总线连接设置';
+  }
   function setLiveUI(on) {
+    $('healthToggle').classList.toggle('hidden', !on);
+    $('busHealth').hidden = true;
+    $('healthToggle').setAttribute('aria-expanded', 'false');
     $('statusMode').textContent = on ? 'Live' : 'Offline';
     $('statusMode').classList.toggle('live', on);
     ['btnStart', 'btnStop', 'btnStep', 'btnAnimate', 'btnBreak'].forEach(function (id) {
@@ -679,7 +704,10 @@
     $('statusPlay').textContent = on ? 'Live' : 'Stopped';
     $('statusPlay').classList.toggle('running', on);
     var rb = $('btnRealBus');
-    if (rb) rb.classList.toggle('active', on);
+    if (rb) {
+      rb.classList.toggle('active', on);
+      showConnection(on ? state.live.channels : []);
+    }
   }
   // 在线页面（非 127.0.0.1/localhost）：访问本机桥接要先拿到浏览器的本地网络访问权限
   function onCloudPage() {
@@ -850,6 +878,7 @@
         key: String(c.key || c.channel_key || channelKeyFor(iface, channel)),
         index: i, interface: iface, channel: channel,
         bitrate: Number(c.bitrate) || 0,
+        rxSeen: 0, txSeen: 0, rxWindow: 0, txWindow: 0,
         state: c.state || 'open'
       };
     });
@@ -1123,6 +1152,7 @@
     var ch = liveChannelByKey(key);
     if (!ch || ch.state === 'error') return;
     ch.state = 'error';
+    showConnection(state.live.channels);
     var reason = ch.label + ' 已断开' + (detail ? '：' + detail : '');
     state.tx.rows.forEach(function (row) {
       if ((row.channelKey || state.live.channels[0].key) === key && row.enabled) txRetireRow(row, reason);
@@ -1358,6 +1388,32 @@
     });
   }
 
+  function renderBusHealth(L) {
+    var panel = $('busHealth');
+    if (!panel || panel.hidden) return;
+    function count(value) {
+      return Number.isFinite(value) ? value : '未知';
+    }
+    var rows = L.channels.map(function (ch) {
+      var c = L.channelStats.find(function (entry) { return entry.key === ch.key; }) || {};
+      var pending = txPendingAcks.filter(function (a) { return a.channelKey === ch.key; }).length;
+      var failed = ch.state === 'error';
+      var quiet = ch.lastRxWall != null && performance.now() - ch.lastRxWall > 3000;
+      var status = failed ? '已断开' : quiet ? '无接收' : c.key ? '已连接' : '等待统计';
+      return '<tr><th scope="row" title="' + escapeHtml(txBusFullLabel(ch)) + '">' + escapeHtml(ch.label) +
+        '</th><td class="' + (failed || quiet ? 'health-alert' : '') + '">' + status +
+        '</td><td>' + count(c.total) + '</td><td>' + count(c.rx_queue) +
+        '</td><td class="' + (c.dropped ? 'health-alert' : '') + '">' + count(c.dropped) +
+        '</td><td>' + count(c.tx_confirmed) + '</td><td>' + pending +
+        '</td><td>' + count(c.tx_dropped) + '</td><td>未知</td></tr>';
+    }).join('');
+    if (rows !== L.healthHtml) {
+      $('busHealthRows').innerHTML = rows;
+      L.healthHtml = rows;
+    }
+    $('healthTrim').textContent = '会话裁剪 ' + L.trimmedSession + ' 帧';
+  }
+
   // 状态栏总线观测：负载率 / 帧率 / 累计 / 丢弃 / 错误帧 / 队列峰值 /
   // 前端截断 / 缓冲占用 / 距上一帧。判断口径：
   //   负载高 + 桥接丢弃涨 = 桥接或页面跟不上；负载不高但距上次 Rx 变长
@@ -1366,6 +1422,7 @@
   function updateLiveStatsBar() {
     var L = state.live, el = $('statusFrames');
     if (!el || !L.on) return;
+    renderBusHealth(L);
     var oldBridge = !(L.link && L.link.supportsBusStats);
     var now = performance.now(), stale = false;
     if ((L.channels || []).length > 1) {
@@ -1429,6 +1486,7 @@
 
   function startLiveSession(info) {
     stopPlayback(false);
+    state.frozenMeta = null;
     setTraceChannels([]);
     state.live.on = true;
     state.stepIndex = null;
@@ -1464,8 +1522,10 @@
     view.setData([], false);
     view.viewStart = 0; view.viewEnd = state.live.window;
     setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + ')', 'live · WS');
+    $('summaryOpen').classList.add('hidden');
     setLiveUI(true);
     if (!state.db && !rightVisible('receive') && !rightVisible('transmit')) {
+      if (state.right.compact && state.right.compact.matches) state.right.tab = 'receive';
       state.right.selected.receive = true;
       state.right.minimized.receive = false;
       applyRightLayout();
@@ -1475,9 +1535,32 @@
     state.live.timer = setInterval(liveTick, 250);
   }
   var liveStopPromise = null;
+  var disconnectTimer = null;
+  function requestDisconnect() {
+    if (disconnectTimer != null) return;
+    var link = state.live.link;
+    var pending = state.tx.cycle || txPendingAcks.length ||
+      state.tx.rows.some(function (row) { return txStat(row).awaitingFinal; });
+    if (!state.live.on || !link || !pending) {
+      disconnectLive();
+      $('liveStatus').textContent = '已断开';
+      return;
+    }
+    // The bridge processes commands in order. Send both immediately, but
+    // keep the socket readable for the final counts until closed or timeout.
+    disconnectTimer = setTimeout(disconnectLive, 1000);
+    $('liveStatus').textContent = '正在断开，等待发送确认…';
+    $('txCycle').disabled = $('txSendOnce').disabled = true;
+    if (state.tx.cycle && !txCancelCycle()) return;
+    link.stop();
+  }
   function disconnectLive() {
+    var requested = disconnectTimer != null;
+    clearTimeout(disconnectTimer);
+    disconnectTimer = null;
+    if (requested) $('liveStatus').textContent = '已断开';
     if (state.live.link) {
-      state.live.link.stop();
+      if (!requested) state.live.link.stop();
       state.live.link.close();
     }
     if (state.live.on) stopLiveSession();
@@ -1507,7 +1590,8 @@
     var selected = liveChannelByKey(state.live.rxFilter);
     var trimmed = state.live.trimmedSession;
     var entry = { name: name, frames: frames,
-      meta: { format: 'live', selected: selected ? selected.index + 1 : null, trimmed: trimmed },
+      meta: { format: 'live', labels: state.live.channels.map(function (c) { return c.label; }),
+        selected: selected ? selected.index + 1 : null, trimmed: trimmed },
       detail: frames.length + ' frames · LIVE' + (trimmed ? ' · 会话截断 ' + trimmed : '') };
     state.traces.push(entry);
     state.traceIndex = state.traces.length - 1;
@@ -1530,11 +1614,29 @@
     }
     return true;
   }
+  function sessionSummary(L) {
+    function count(n) { return Number.isFinite(n) ? n : '未知'; }
+    var lines = [
+      '会话结束 · ' + new Date().toLocaleString(),
+      '页面累计按收到的记录计算，含已裁剪记录。会话裁剪 ' + count(L.trimmedSession) + ' 帧。',
+      '桥接为最近一次统计，可能早于断开。TX 已确认仅指桥接发送成功。适配器丢帧未知。'
+    ];
+    L.channels.forEach(function (ch) {
+      var stats = L.channelStats.find(function (s) { return s.key === ch.key; }) || {};
+      lines.push('', ch.label + (ch.interface === 'demo' ? ' · Demo' : ' · 实体') +
+        ' ｜ 页面 RX ' + count(ch.rxSeen) + ' · TX ' + count(ch.txSeen) +
+        ' ｜ 桥接软件丢 RX ' + count(stats.dropped) + ' · TX 已确认 ' + count(stats.tx_confirmed) +
+        ' · TX 记录丢弃 ' + count(stats.tx_dropped));
+    });
+    return lines.join('\n');
+  }
   function stopLiveSession() {
     clearInterval(state.live.timer);
     state.live.timer = 0;
     state.live.on = false;
     txFailPendingAcks('连接已断开，未确认是否发出');
+    $('summaryText').value = sessionSummary(state.live);
+    $('summaryOpen').classList.remove('hidden');
     var kept = freezeLiveSession();
     state.live.interface = ''; state.live.channel = ''; state.live.bitrate = 0;
     state.live.channels = []; state.live.channelStats = []; state.live.rxFilter = 'all';
@@ -1551,6 +1653,20 @@
     refreshFileChips();
     renderSelected();
     renderReceive(true);
+  }
+  function trimLiveWindow(drop) {
+    var L = state.live;
+    for (var i = 0; i < drop; i++) {
+      var frame = L.frames[i], ch = L.channels[frame.channel - 1];
+      if (!ch) continue;
+      if (frame.dir === 'Tx') ch.txWindow--;
+      else ch.rxWindow--;
+    }
+    L.frames.splice(0, drop);
+    L.trimmedWindow += drop;
+    rxScanIndex = Math.max(0, rxScanIndex - drop);
+    rxChronEnd = Math.max(0, rxChronEnd - drop);
+    rxFloor = Math.max(0, rxFloor - drop);
   }
   function liveOnFrames(items) {
     if (!state.live.on || !items || !items.length) return;
@@ -1571,7 +1687,14 @@
         { key: channelKeyFor(state.live.interface, state.live.channel), index: 0,
           interface: state.live.interface, channel: state.live.channel,
           bitrate: state.live.bitrate, label: shortChannelLabel(state.live.channel) };
-      if (f.dir !== 'Tx') chan.lastRxWall = state.live.lastRxWall = receivedAt;
+      if (f.dir === 'Tx') {
+        chan.txSeen++;
+        chan.txWindow++;
+      } else {
+        chan.rxSeen++;
+        chan.rxWindow++;
+        chan.lastRxWall = state.live.lastRxWall = receivedAt;
+      }
       var fr = {
         time: f.t, channel: chan.index + 1, id: f.id, extended: !!f.ext,
         channelKey: chan.key,
@@ -1583,14 +1706,7 @@
       arr.push(fr);
       ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
     }
-    if (arr.length > 200000) {
-      var drop = arr.length - 150000;
-      arr.splice(0, drop);
-      state.live.trimmedWindow += drop;
-      rxScanIndex = Math.max(0, rxScanIndex - drop);
-      rxChronEnd = Math.max(0, rxChronEnd - drop);
-      rxFloor = Math.max(0, rxFloor - drop);
-    }   // 兜底，防止不刷新的极端情况
+    if (arr.length > 200000) trimLiveWindow(arr.length - 150000);
     // 分块裁剪：满上限后若每批都 splice，等于每批搬移整个 30 万数组，
     // 高帧率下自己把页面拖慢、反过来造成背压丢帧。攒够一块再裁。
     if (ses.length > 300000 + 8192) {
@@ -1613,13 +1729,7 @@
     var cutoff = last - win - 5;
     var drop = 0;
     while (drop < arr.length && arr[drop].time < cutoff) drop++;
-    if (drop > 0) {
-      arr.splice(0, drop);
-      state.live.trimmedWindow += drop;
-      rxScanIndex = Math.max(0, rxScanIndex - drop);
-      rxChronEnd = Math.max(0, rxChronEnd - drop);
-      rxFloor = Math.max(0, rxFloor - drop);
-    }
+    if (drop > 0) trimLiveWindow(drop);
 
     state.time = last;
     state.lastTime = last;
@@ -1716,7 +1826,7 @@
       }
       return false;
     });
-    if (!label) label = shortChannelLabel(state.traceChannel, channels.indexOf(state.traceChannel));
+    if (!label) label = state.traceLabels.get(state.traceChannel);
     info.textContent = (state.traceAll ? '全部 · 信号：' : '通道：') + label +
       (channels.length > 1 ? '（共 ' + channels.length + ' 个通道）' : '');
     if (wrap && wrap.classList) wrap.classList.toggle('hidden', channels.length <= 1);
@@ -1757,6 +1867,10 @@
   function setTraceChannels(frames, preserve) {
     state.traceFrames = frames;
     var labels = state.traceLabels = new Map();
+    // Keep silent buses selectable even if their last frames were trimmed.
+    if (state.frozenMeta && state.frozenMeta.labels && frames.length) {
+      state.frozenMeta.labels.forEach(function (name, i) { labels.set(i + 1, name); });
+    }
     frames.forEach(function (f) {
       var ch = f.channel == null ? 1 : f.channel;
       if (!labels.has(ch)) labels.set(ch, f.channelLabel ? rxChannelLabel(f) : shortChannelLabel(ch));
@@ -1845,7 +1959,7 @@
       '<b>只用离线回放（导入 DBC / 日志、游标、缩放、Receive / Transmit 查看）不用装任何东西</b>，打开网页就能用；只有接真实总线才需要在<b>本机</b>跑一个桥接程序——浏览器拿不到 USB CAN 设备。三步：<br>' +
       '① <b>下载桥接包</b>：点 <b>About ▾ → 桥接程序</b>，得到 <code>bridge.zip</code>（约 300 KB），<b>解压</b>到任意目录（例如 D 盘新建一个文件夹）。解压后要能看到 <code>start_realtime.bat</code> 和 <code>bridge\\</code> 文件夹——<b>不要直接在压缩包里双击</b>。<br>' +
       '② <b>装 Python 3.9+（推荐 3.12 x64）</b>：从 python.org 下载 Windows 安装包，第一屏<b>务必勾选 Add python.exe to PATH</b>；装完<b>新开</b>一个命令提示符敲 <code>python -V</code>，能出版本号才算成功。<br>' +
-      '③ <b>双击 start_realtime.bat</b>：它会先<b>自检</b>——找 Python、检查 <code>python-can</code> 与 <code>websockets</code>。缺库时它<b>不会替你安装</b>，而是停下窗口、把该敲的 pip 命令整行打出来（可直接复制），装完再双击一次；优先选择已装齐依赖的虚拟环境；管理器在 <code>127.0.0.1:8766</code> 监听成功后才打开页面。仅排查环境可运行 <code>start_realtime.bat --check</code>。页面点 <b>Real Bus</b> → 选接口 → <b>连接</b>。<br>' +
+      '③ <b>双击 start_realtime.bat</b>：它会先<b>自检</b>——找 Python、检查 <code>python-can</code> 与 <code>websockets</code>。缺库时它<b>不会替你安装</b>，而是停下窗口、把该敲的 pip 命令整行打出来（可直接复制），装完再双击一次；优先选择已装齐依赖的虚拟环境；管理器在 <code>127.0.0.1:8766</code> 监听成功后才打开页面。仅排查环境可运行 <code>start_realtime.bat --check</code>。页面点顶栏<b>总线</b> → 选接口 → <b>连接</b>。<br>' +
       '成功的标志：窗口显示「Python 就绪 / 依赖就绪」并停在「关闭本窗口即停止桥接」，页面对话框提示「桥接管理器已就绪」、接口下拉出现 <b>✓</b>、右上角状态灯变 <b>Live</b>。没装 Python、装了但缺库、双击后连不上，分别看后面三条；管理器没起来时，Real Bus 对话框里还会直接给出一个「看安装步骤」的链接。' },
     { cat: '快速开始', title: '没装 Python 会怎样：bat 会直接告诉你', body:
       '网页端<b>不会</b>提示你装 Python——它只会说「连不上本机桥接 / 未检测到桥接管理器」，因为浏览器看不到本机环境。真正的判断在 bat 里，双击后它会自己报：<br>' +
@@ -1874,7 +1988,7 @@
     { cat: '快速开始', title: '三步开始（离线回放）', body: '① 点 <b>导入 DBC/SYM</b> 选数据库（没有就先看下一条用示例）；② 点 <b>导入数据</b> 选日志；③ 在左栏展开报文、勾选信号。曲线与中栏卡片随即出现，按 <b>Start</b> 回放。' },
     { cat: '快速开始', title: '没有 DBC 与日志时先看示例', body: '<b>About ▾ → 示例数据</b> 会载入内置 demo（0x123 BCM_Status，1501 帧），可以直接体验勾选信号、游标、缩放、Receive 展开，不需要准备文件。' },
     { cat: '快速开始', title: '界面由三栏组成', body: '标题栏下面是一条<b>常驻栏</b>（只放 Start / Stop / Step / Animate / Break 与速度、循环、间隔），横跨三栏、始终可点。再往下才是三栏：<b>左栏</b> 是 DBC 报文与信号（选什么）、<b>中栏</b> 是已选信号卡片（看数值）、<b>右栏</b> 是 Image / Receive / Transmit（看曲线与报文）。三栏之间的分隔条都可以拖动，双击恢复默认。把右栏三个视图全部取消选中，右栏会整块收起，只剩左栏与中栏，中栏占满剩余宽度。' },
-    { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（描边方块里是图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>Real Bus</b>（灰边=未连接，连上后整块变实心绿）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
+    { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（描边方块里是图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>总线</b>（显示未连接、Demo、实体或混合）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
 
     { cat: '导入与文件', title: '导入 DBC / SYM', body: '支持 <code>.dbc</code> 与 <code>.sym</code>，会<b>全量解析</b>所有报文与信号，不是只解析当前用到的，所以在左栏能直接挑任意信号。文本编码自动识别 UTF-8 与 GBK。' },
     { cat: '导入与文件', title: '导入日志数据', body: '支持 <code>.asc</code>、<code>.trc</code>、<code>.log</code>、<code>.txt</code>、<code>.csv</code>。导入后 Receive 直接铺满整份日志，Image 停在起点，按 Start 开始回放。' },
@@ -1912,7 +2026,7 @@
     { cat: 'Transmit', title: '发送列表', body: '每行含使能、<b>发送通道</b>（CAN1/CAN2…，多通道连接时逐行选发往哪条总线，选择随配置保存）、ID（<code>0x123</code> 或十进制）、DBC 报文名、Data 字节、周期 ms 与<b>发送状态</b>（累计已确认帧数、最近发送时间、周期发送中标识、失败原因）；工具栏标明已连接通道。表头 ✓ 按钮<b>全选 / 取消全选</b>（全选高亮、部分选中黄色）。可添加 / 删除、<b>单次发送</b>、<b>周期发送</b>，两个按钮都需要连接 Real Bus。' },
     { cat: 'Transmit', title: '按信号名赋值', body: 'ID 在 DBC 中时点 <code>+</code> 展开，以 <code>信号名 = 输入框</code> 显示（枚举信号用下拉选名称），改值自动编码回 Data；直接编辑 Data 也会反过来刷新信号值。DBC 里没有的 ID 保留纯 Data 发送。' },
 
-    { cat: 'Real Bus', title: '连接真实总线', body: '点 <b>Real Bus</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。在<b>通道</b>列表勾选一条即单连接、勾选多条即同时连接（每条可设波特率，默认勾选第一条真实通道），Receive 按 CAN1/CAN2 区分并可过滤，状态栏分通道显示负载/丢帧；全部不勾选则按接口 + 手动通道连接。连接窗口右下角可拖动调大小并记住。demo 提供两条演示通道。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
+    { cat: 'Real Bus', title: '连接真实总线', body: '点顶栏<b>总线</b>：自动探测本机桥接管理器与硬件（PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN）。在<b>通道</b>列表勾选一条即单连接、勾选多条即同时连接（每条可设波特率，默认勾选第一条真实通道），Receive 按 CAN1/CAN2 区分并可过滤，状态栏分通道显示负载/丢帧；全部不勾选则按接口 + 手动通道连接。连接窗口右下角可拖动调大小并记住。demo 提供两条演示通道。没检测到硬件时会询问是否改用 <b>demo</b> 演示信号。断开后回放按钮恢复可用。' },
     { cat: 'Real Bus', title: '实时模式的行为', body: 'Image 按「显示窗口」（5 / 10 / 30 / 60 s）滚动，回放按钮禁用；游标、区域放大、纵轴含义照常可用；Transmit 可单次 / 周期真实发送；Receive 显示实时帧，展开同样能解码信号。断开后这段数据会留成「实时会话」快照。' },
 
     { cat: '布局与全屏', title: '面板折叠与竖栏', body: '每栏标题栏左侧的 ‹ 可折叠；左右两栏折叠后<b>共用左侧一条竖栏</b>，点竖栏里的名字就能展开对应面板。' },
@@ -2119,12 +2233,31 @@
       $('panelRail').classList.toggle('show', f || s);
     }
     function setCollapsed(which, on) {
+      autoFolded.delete(which);
       var p = $(which === 'frames' ? 'framePanel' : 'selectedPanel');
       p.classList.toggle('collapsed', on);
       $(which === 'frames' ? 'resizer1' : 'resizer2').classList.toggle('hidden', on);
       updateRail();
       view.resize();
     }
+    // Use the existing rail on compact screens. Restore only panels folded
+    // by this breakpoint, and respect manual changes made while compact.
+    var compact = window.matchMedia('(max-width: 1130px)');
+    var autoFolded = new Set();
+    function compactPanels() {
+      if (document.body.classList.contains('focus-mode')) return;
+      ['frames', 'signals'].forEach(function (which) {
+        var panel = $(which === 'frames' ? 'framePanel' : 'selectedPanel');
+        if (compact.matches && !panel.classList.contains('collapsed')) {
+          setCollapsed(which, true);
+          autoFolded.add(which);
+        } else if (!compact.matches && autoFolded.delete(which)) {
+          setCollapsed(which, false);
+        }
+      });
+    }
+    compact.addEventListener('change', compactPanels);
+    compactPanels();
     $('railFrames').onclick = function () { setCollapsed('frames', false); };
     $('railSignals').onclick = function () { setCollapsed('signals', false); };
     // 中栏折叠
@@ -2318,10 +2451,29 @@
           JSON.stringify({ ticket: liveManager.ticket })); } catch (e) {}
       }
     });
-    $('liveDisconnect').onclick = function () {
-      disconnectLive();
-      $('liveStatus').className = 'modal-hint';
-      $('liveStatus').textContent = '已断开';
+    $('summaryOpen').onclick = function () {
+      $('summaryNote').textContent = '';
+      $('summaryDialog').showModal();
+    };
+    $('summaryCopy').onclick = async function () {
+      var field = $('summaryText');
+      field.focus();
+      field.select();
+      try {
+        await navigator.clipboard.writeText(field.value);
+        $('summaryNote').textContent = '已复制';
+      } catch (err) {
+        $('summaryNote').textContent = '请按 Ctrl+C 或 ⌘C 复制选中的摘要';
+      }
+    };
+    $('quickStop').onclick = txStopCycle;
+    $('liveDisconnect').onclick = requestDisconnect;
+    $('healthToggle').onclick = function () {
+      var panel = $('busHealth');
+      panel.hidden = !panel.hidden;
+      this.setAttribute('aria-expanded', String(!panel.hidden));
+      renderBusHealth(state.live);
+      view.resize();
     };
 
     $('traceFilter').addEventListener('input', applyFilter);
@@ -2445,13 +2597,19 @@
   }
   function applyRightLayout() {
     var R = state.right, max = R.maximized;
+    // Compact tabs use a temporary single pane. Keep desktop split sizes and selections.
+    var tabs = R.compact && R.compact.matches;
+    if (tabs) {
+      max = R.tab || max || ['image', 'receive', 'transmit'].find(rightVisible) || 'image';
+      R.tab = max;
+    }
     var vis = {
       image: rightVisible('image'),
       receive: rightVisible('receive'),
       transmit: rightVisible('transmit')
     };
     // 三个视图都没选中：整条第三栏（含播放条）一起消失，中栏吃掉剩余宽度
-    var anyView = R.selected.image || R.selected.receive || R.selected.transmit;
+    var anyView = tabs || R.selected.image || R.selected.receive || R.selected.transmit;
     $('rightPanel').classList.toggle('hidden', !anyView);
     document.querySelector('.workspace').classList.toggle('no-right', !anyView);
     if (!anyView) exitFocusForLayout();
@@ -2492,13 +2650,15 @@
 
     var anyMinimized = false;
     ['image', 'receive', 'transmit'].forEach(function (id) {
-      var inRail = R.selected[id] && R.minimized[id];
+      var inRail = !tabs && R.selected[id] && R.minimized[id];
       anyMinimized = anyMinimized || inRail;
       var btn = document.querySelector('[data-view-restore="' + id + '"]');
       if (btn) btn.classList.toggle('hidden', !inRail);
       var sw = document.querySelector('.view-switch[data-view="' + id + '"]');
       if (sw) {
-        sw.classList.toggle('active', R.selected[id]);
+        var active = tabs ? id === max : R.selected[id];
+        sw.classList.toggle('active', active);
+        sw.setAttribute('aria-pressed', String(active));
         sw.classList.toggle('minimized', inRail);
       }
     });
@@ -2525,7 +2685,9 @@
   }
   function toggleRightView(id) {
     var R = state.right;
-    if (R.maximized) {
+    if (R.compact && R.compact.matches) {
+      R.tab = id;
+    } else if (R.maximized) {
       R.maximized = null;
       R.selected[id] = true;
       R.minimized[id] = false;
@@ -2544,6 +2706,13 @@
     if (id === 'receive') renderReceive();
   }
   function bindRightLayout() {
+    var R = state.right;
+    R.compact = window.matchMedia('(max-width: 1000px)');
+    R.compact.addEventListener('change', function () {
+      R.tab = null;
+      applyRightLayout();
+      renderReceive();
+    });
     document.querySelectorAll('.view-switch').forEach(function (btn) {
       btn.onclick = function () { toggleRightView(btn.dataset.view); };
     });
@@ -2720,6 +2889,20 @@
       rxFrameById.clear(); rxExpanded.clear();
       renderReceiveOverwrite(list, all, end);
     } else renderReceiveFrames(list, all, end);
+    if (state.live.on) {
+      var selected = liveChannelByKey(state.live.rxFilter);
+      var buses = selected ? [selected] : state.live.channels;
+      var rx = 0, tx = 0, totalRx = 0, totalTx = 0;
+      buses.forEach(function (ch) {
+        rx += ch.rxWindow; tx += ch.txWindow;
+        totalRx += ch.rxSeen; totalTx += ch.txSeen;
+      });
+      var prefix = rxOverwrite ? rxOrder.length + ' IDs' : list.querySelectorAll('.rx-row').length + ' 行';
+      if (selected) prefix = selected.label;
+      $('rxMeta').textContent = prefix + ' ｜ 缓冲 RX ' + rx + ' · TX ' + tx +
+        ' ｜ 累计 RX ' + totalRx + ' · TX ' + totalTx;
+      $('rxMeta').title = '按所选通道统计页面收到的记录。缓冲含显示窗口前 5 秒，累计从连接开始计算。';
+    } else $('rxMeta').title = '';
     applyRxChannelFilter();
   }
 
@@ -3066,7 +3249,7 @@
       ? String(value) : '';
   }
   function updateTxUI() {
-    var on = !!state.live.on;
+    var on = !!state.live.on && disconnectTimer == null;
     txRefreshTxHint();
     ['txSendOnce', 'txCycle'].forEach(function (id) { $(id).disabled = !on; });
     if (!on && state.tx.cycle) txCancelCycle(false);
@@ -3348,10 +3531,12 @@
     return out;
   }
   function txRefreshTxHint() {
+    var stop = $('quickStop');
+    if (stop) stop.classList.toggle('hidden', !(state.live.on && state.tx.cycle));
     var hint = $('txHint');
     if (!hint) return;
     if (!state.live.on) {
-      hint.textContent = '未连接 Real Bus：发送已禁用';
+      hint.title = hint.textContent = '未连接 Real Bus：发送已禁用';
       hint.style.color = '#999';
       return;
     }
@@ -3368,7 +3553,7 @@
       text += ' · 未周期发送';
     }
     hint.textContent = text;
-    hint.title = failed ? text : '已连接：' + (state.live.channels || []).map(function (c) { return txBusFullLabel(c); }).join('；');
+    hint.title = failed ? text : text + '\n' + (state.live.channels || []).map(function (c) { return txBusFullLabel(c); }).join('；');
     hint.style.color = failed ? 'var(--red)' : 'var(--green)';
   }
   function txStatusInfo(row) {
@@ -3384,6 +3569,9 @@
       text = '● 周期 ' + period + 'ms' +
         (st.bridgeSent == null ? ' · 等待桥接计数' : ' · 已发 ' + st.count + ' 帧') +
         (st.lastAt ? ' · ' + txClock(st.lastAt) : '');
+    } else if (st.awaitingFinal) {
+      cls = 'tx-status-pending';
+      text = '末次计数未确认 · 已确认 ' + st.count + ' 帧';
     } else if (st.state === 'pending') {
       cls = 'tx-status-pending';
       text = '发送中…等待确认' + (st.count ? ' · 已发 ' + st.count + ' 帧' : '');
@@ -3490,7 +3678,7 @@
       else if (sent >= st.bridgeSent) st.count += sent - st.bridgeSent;
       else st.count += sent;   // bridge counter restarted
       if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
-      if (final) { txRefreshRowStatus(row); return; }
+      if (final) { st.awaitingFinal = false; txRefreshRowStatus(row); return; }
       st.bridgeSent = sent;
       st.mode = 'cycle';
       st.error = '';
@@ -3719,6 +3907,7 @@
     return rows;
   }
   function txSendOnce() {
+    if (disconnectTimer != null) return;
     var rows;
     try { rows = txPreparedRows(false); }
     catch (e) {
@@ -3741,7 +3930,7 @@
         }
         break;
       }
-      txPendingAcks.push({ row: rows[i].row, key: key });
+      txPendingAcks.push({ row: rows[i].row, key: key, channelKey: rows[i].frame.channel_key });
       var st = txStat(rows[i].row);
       st.state = 'pending';
       st.mode = 'once';
@@ -3768,6 +3957,7 @@
     toast(reason, true);
   }
   function txStartCycle() {
+    if (disconnectTimer != null) return;
     if (state.tx.cycle) {
       toast('周期发送已在运行：' + state.tx.cycle.size + ' 条');
       return;
@@ -3797,6 +3987,7 @@
     state.tx.cycle = new Map(rows.map(function (r) { return [r.row, r]; }));
     rows.forEach(function (r) {
       var st = txStat(r.row);
+      st.awaitingFinal = false;
       st.bridgeSent = null;   // first bridge stats report credits from zero
       st.mode = 'cycle';
       st.error = '';
@@ -3849,6 +4040,7 @@
       running.forEach(function (entry, row) {
         var st = txStat(row);
         if (!st.error) st.mode = 'stopped';
+        if (!st.error && state.live.link && state.live.link.supportsTxStats) st.awaitingFinal = true;
         st.bridgeSent = null;
         txRefreshRowStatus(row);
       });

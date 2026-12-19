@@ -13,6 +13,17 @@
     return lo;
   }
 
+  // Same rule as the signal cards: include the sample at t, and use
+  // the last arrival if several samples share its timestamp.
+  function upperBound(points, t) {
+    var lo = 0, hi = points.length;
+    while (lo < hi) {
+      var mid = (lo + hi) >> 1;
+      if (points[mid].t <= t) lo = mid + 1; else hi = mid;
+    }
+    return lo;
+  }
+
   function niceStep(span, target) {
     if (!(span > 0)) return 1;
     var raw = span / Math.max(1, target);
@@ -180,6 +191,7 @@
       lo = Math.min(lo, sr.points[0].t); hi = Math.max(hi, sr.points[sr.points.length - 1].t);
     });
     if (!isFinite(lo)) return;
+    if (hi - lo < 1e-9) hi = lo + 1;
     var pad = (hi - lo) * 0.02;
     this.viewStart = lo - pad; this.viewEnd = hi + pad;
     this.clampCursors(); this.scheduleRender();
@@ -192,7 +204,7 @@
       var pts = sr.points;
       if (!pts.length) return;
       var idx0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
-      var idx1 = Math.min(pts.length, lowerBound(pts, self.viewEnd) + 1);
+      var idx1 = Math.min(pts.length, upperBound(pts, self.viewEnd) + 1);
       var mn = Infinity, mx = -Infinity;
       for (var k = idx0; k < idx1; k++) { if (pts[k].v < mn) mn = pts[k].v; if (pts[k].v > mx) mx = pts[k].v; }
       if (!isFinite(mn)) return;
@@ -463,7 +475,7 @@
         ctx.save();
         ctx.beginPath(); ctx.rect(L, y0, PW, laneH); ctx.clip();
         var i0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
-        var i1 = Math.min(pts.length, lowerBound(pts, self.viewEnd) + 1);
+        var i1 = Math.min(pts.length, upperBound(pts, self.viewEnd) + 1);
         var count = i1 - i0;
         // 数据在屏幕上实际占据的像素范围（缩放后必须按时间映射，不能按点序号铺满）
         var xFrom = Math.max(L, self.timeToX(pts[0].t));
@@ -513,7 +525,7 @@
             if (self.cursorB != null) marks.push({ t: self.cursorB, c: '#00838f' });
           }
           marks.forEach(function (mk) {
-            var idx = lowerBound(pts, mk.t);
+            var idx = upperBound(pts, mk.t);
             if (idx > 0 && idx <= pts.length) {
               var p = pts[idx - 1];
               var px = self.timeToX(mk.t), py = valToY(p.v);
@@ -568,7 +580,7 @@
       var lane = Math.floor((self.hoverY - T) / laneH);
       if (lane >= 0 && lane < self.series.length) {
         var sr = self.series[lane];
-        var idx = lowerBound(sr.points, ht);
+        var idx = upperBound(sr.points, ht);
         var v = idx > 0 ? sr.points[idx - 1].v : null;
         var txt = v == null ? '--' : (self.cb.formatValue ? self.cb.formatValue(sr.sig, v) : Number(v).toFixed(2));
         lines.push(sr.name + ': ' + txt);
@@ -603,7 +615,7 @@
   GraphicsView.sampleAt = function (series, t) {
     if (t == null) return [];
     return series.map(function (sr) {
-      var idx = lowerBound(sr.points, t);
+      var idx = upperBound(sr.points, t);
       var v = idx > 0 ? sr.points[idx - 1].v : null;
       return { name: sr.name, value: v, sig: sr.sig };
     });

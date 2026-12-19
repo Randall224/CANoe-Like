@@ -90,7 +90,7 @@ function appHarness(savedTx) {
   const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
   assert.ok(input > 0 && focus > input);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -1152,4 +1152,128 @@ test('Tx and traffic on another bus do not hide a quiet receiver', () => {
   const parts=elements.get('statusFrames').textContent.split(' | ');
   assert.match(parts[0],/CAN1.*距上次 Rx 4.1s/);
   assert.doesNotMatch(parts[1],/距上次 Rx/);
+});
+
+test('disconnect requests a final cycle snapshot, counts it once and bounds the wait', () => {
+  const {api,step} = appHarness();
+  const commands = mockCycle(api);
+  const r = row('0x321','01');
+  api.state.tx.rows = [r];
+  const link = api.state.live.link;
+  link.supportsTxStats = true;
+  link.stop = () => commands.push({cmd:'close-session'});
+  link.close = () => commands.push({cmd:'close-socket'});
+  api.txStartCycle();
+  api.txHandleCycleStats([{key:r.rid, generation:1, sent:20}]);
+  api.requestDisconnect();
+  api.requestDisconnect();
+  assert.deepEqual(commands.map(x=>x.cmd), ['replace','stop','close-session']);
+  assert.equal(api.state.tx.cycle,null);
+  assert.match(api.txStatusInfo(r).text,/未确认/);
+  for (let n=0; n<2; n++) api.txHandleCycleStats([{key:r.rid,generation:1,sent:23}],true);
+  assert.match(api.txStatusInfo(r).text,/已停 · 已发 23 帧/);
+  api.state.live.on = false;
+  step(2000);
+  assert.equal(commands.at(-1).cmd,'close-socket');
+});
+test('graphics uses last sample at or before the cursor, including ties and endpoints', () => {
+  const env = {window:{}};
+  vm.runInNewContext(read('graphics.js'),env);
+  const G = env.window.GraphicsView;
+  const points = [0,1,1,3].map((t,v)=>({t,v}));
+  const values = [-1,0,.999,1,2,3,4].map(t=>G.sampleAt([{points}],t)[0].value);
+  assert.deepEqual(values,[null,0,0,2,2,3,3]);
+});
+
+test('fit X retains a usable span for single point traces', () => {
+  const env = {window:{}};
+  vm.runInNewContext(read('graphics.js'),env);
+  const v = Object.create(env.window.GraphicsView.prototype);
+  Object.assign(v,{series:[{points:[{t:3,v:7}]}],margin:{left:10,right:10},width:500,
+    scheduleRender(){},clampCursors(){}});
+  v.fitX();
+  assert.ok(v.viewStart < 3 && v.viewEnd > 3);
+  assert.ok(Number.isFinite(v.timeToX(3)));
+});
+
+test('playback ending inside the refresh interval paints the last value', () => {
+  const {api,step} = appHarness();
+  const frames = [{id:1,time:0,data:[1]},{id:1,time:.06,data:[3]}];
+  Object.assign(api.state,{frames,time:0,playing:true,loop:false,speed:1,firstTime:0,lastTime:.06,lastRaf:0});
+  api.setView({setCurrentTime(){}});
+  step(10); api.tick(10);
+  step(70); api.tick(70);
+  assert.equal(api.state.playing,false);
+  assert.equal(api.state.lastValueUpdate,70);
+});
+
+test('frozen trace keeps a selected silent bus and its physical label', () => {
+  const {api,elements} = appHarness();
+  api.state.frozenMeta = {format:'live',selected:2,labels:['CAN2','CAN7']};
+  const channels = api.setTraceChannels([{channel:1,channelLabel:'CAN2'}]);
+  assert.deepEqual(Array.from(channels),[1,2]);
+  assert.equal(api.state.traceChannel,2);
+  assert.equal(elements.get('traceChannel').options.at(-1).textContent,'CAN7');
+});
+
+test('rolling a live window changes only buffered counts, never session totals', () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true; l.channels=api.normalizeLiveChannels([{},{}]);
+  l.link={supportsTxStats:true};
+  api.liveOnFrames([{t:0,ch:0,dir:'Rx'},{t:1,ch:1,dir:'Tx',src:'tx'},
+    {t:2,ch:1,dir:'Tx'},{t:3,ch:1,dir:'Rx'}]);
+  assert.deepEqual(l.channels.map(c=>[c.rxSeen,c.txSeen]).flat().join(','),'1,0,1,1');
+  api.trimLiveWindow(2);
+  assert.equal(l.frames.length,1);
+  assert.equal(l.session.length,3);
+  assert.equal(l.channels[0].rxWindow,0);
+  assert.equal(l.channels[1].rxWindow,1);
+  assert.equal(l.channels[1].txWindow,0);
+  assert.equal(l.channels[1].txSeen,1);
+});
+
+test('health separates bridge loss, queue, trim and unacknowledged sends by original route', () => {
+  const {api,elements}=appHarness(), l=api.state.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{},{}]);
+  l.link={sendFrame:()=>true};
+  l.channelStats=[{key:l.channels[0].key,total:13,dropped:2,rx_queue:4,tx_confirmed:7,tx_dropped:1}];
+  l.trimmedSession=1500;
+  const a=row('0x321','01');
+  api.state.tx.rows=[a];
+  api.txSendOnce();
+  a.channelKey=l.channels[1].key;
+  api.updateLiveStatsBar();
+  const html=elements.get('busHealthRows').innerHTML;
+  assert.match(html,/CAN1.*>13<.*>4<.*>2<.*>7<.*>1<.*>1</);
+  assert.match(html,/CAN2.*未知/);
+  assert.match(elements.get('healthTrim').textContent,/1500/);
+  api.txHandleTxAck({key:a.rid,ok:true,channel_key:l.channels[0].key});
+  api.updateLiveStatsBar();
+  assert.match(elements.get('busHealthRows').innerHTML,/CAN1.*>7<.*>0<.*>1</);
+});
+
+test('connection label distinguishes demo, physical, mixed and disconnected buses', () => {
+  const {api}=appHarness();
+  const demo={interface:'demo'}, real={interface:'pcan'};
+  assert.equal(api.connectionLabel([]),'总线 · 未连接');
+  assert.equal(api.connectionLabel([demo,demo]),'Demo · 模拟');
+  assert.equal(api.connectionLabel([real]),'实体总线');
+  assert.equal(api.connectionLabel([demo,real]),'混合 · 含实体');
+  assert.equal(api.connectionLabel([demo,{...real,state:'error'}]),'Demo · 部分断开');
+  assert.equal(api.connectionLabel([{...demo,state:'error'}]),'总线 · 未连接');
+});
+
+test('session summary joins by bus key, keeps missing metrics unknown and excludes frame content', () => {
+  const {api}=appHarness();
+  const channels=api.normalizeLiveChannels([{key:'a',interface:'demo'},{key:'b',interface:'pcan'}]);
+  channels[0].rxSeen=10;
+  channels[1].txSeen=7;
+  const text=api.sessionSummary({channels,channelStats:[{key:'b',tx_confirmed:6,dropped:2,tx_dropped:0}],
+    trimmedSession:45,frames:[{data:'secret payload'}]});
+  assert.match(text,/CAN1.*Demo.*RX 10.*软件丢 RX 未知.*TX 已确认 未知/);
+  assert.match(text,/CAN2.*实体.*TX 7.*软件丢 RX 2.*TX 已确认 6.*TX 记录丢弃 0/);
+  assert.match(text,/裁剪 45 帧/);
+  assert.match(text,/适配器丢帧未知/);
+  assert.doesNotMatch(text,/secret payload/);
 });

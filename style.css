@@ -11,12 +11,12 @@ body { font-family: var(--font); font-size: 12px; color: var(--text); background
 button, select, input { font-family: inherit; font-size: inherit; color: inherit; }
 button { cursor: pointer; }
 .hidden { display: none !important; }
-.app { display: flex; flex-direction: column; height: 100vh; min-width: 1000px; }
+.app { display: flex; flex-direction: column; height: 100vh; min-width: 0; }
 
 /* ---------- title bar with top import buttons ---------- */
 .titlebar {
-  height: 36px; flex: 0 0 36px; display: flex; align-items: center; gap: 9px;
-  padding: 0 12px; background: #fafafa; border-bottom: 1px solid var(--border);
+  min-height: 42px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
+  padding: 6px 12px; background: #fff; border-bottom: 1px solid var(--border);
 }
 /* 品牌块：图标 + 名称用同一个描边框住，读作一个整体，与右侧视图分段明确分开 */
 .brand {
@@ -402,7 +402,7 @@ body.drawer-signals #selectedPanel {
 }
 .view-title { font-weight: 600; }
 .view-meta { font-family: var(--mono); font-size: 10px; color: #999; }
-.view-actions { margin-left: auto; display: flex; align-items: center; gap: 10px; }
+.view-actions { margin-left: auto; display: flex; flex-wrap: wrap; align-items: center; gap: 4px 7px; }
 .view-action-sep { width: 1px; height: 14px; background: var(--border); }
 .view-actions input[type="number"] { width: 56px; height: 18px; border: 1px solid #c8c8c8; border-radius: 2px; padding: 0 3px; font-size: 10px; }
 .view-btn {
@@ -515,8 +515,8 @@ body.drawer-signals #selectedPanel {
 .rx-sig-val { color: #0a7a48; font-weight: 600; }
 .rx-empty, .tx-empty { padding: 12px; color: #999; font-size: calc(var(--vfs) + 1px); line-height: 1.6; }
 .tx-sig-empty { color: #999; }
-.tx-tools { display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px 6px; background: #fafafa; border-bottom: 1px solid var(--border); }
-.tx-hint { font-size: calc(var(--vfs) - 1px); color: #999; }
+.tx-tools { --vfs: 12px; display: flex; flex-wrap: wrap; gap: 4px; align-items: center; padding: 4px 6px; background: #fafafa; border-bottom: 1px solid var(--border); }
+.tx-hint { width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: calc(var(--vfs) - 1px); color: #999; }
 .tx-tools .play-btn { font-size: calc(var(--vfs) - 1px); padding: 2px 6px; }
 .tx-head span:nth-child(1) { width: var(--message-toggle-w); flex: 0 0 var(--message-toggle-w); }
 .tx-head span:nth-child(2) { width: var(--tx-enable-w); flex: 0 0 var(--tx-enable-w); text-align: center; }
@@ -690,7 +690,7 @@ body.focus-mode .fit-only { display: inline-flex; }
 }
 
 .statusbar {
-  height: 23px; flex: 0 0 23px; background: #f5f5f5; border-top: 1px solid var(--border-strong);
+  height: 34px; flex: 0 0 34px; background: #f5f8fb; border-top: 1px solid var(--border-strong);
   display: flex; align-items: center; gap: 20px; padding: 0 10px; font-size: 11px; color: #666;
 }
 .status-spacer { flex: 1; }
@@ -825,3 +825,106 @@ body.focus-mode .fit-only { display: inline-flex; }
 .fs-btn:hover { background: var(--accent-bg); border-color: var(--accent-border); color: var(--accent); }
 .fs-btn.fs-state { min-width: 20px; color: var(--accent); font-family: inherit; }
 .fs-btn.fs-state.manual { background: var(--accent-bg); border-color: var(--accent-border); }
+
+/* Real Bus diagnostic table takes its own row above the status bar. */
+#busHealth { flex: none; max-height: 25vh; overflow: auto; border-top: 1px solid var(--accent-border); background: #fff; }
+#busHealth table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; white-space: nowrap; }
+#busHealth th, #busHealth td { text-align: right; padding: 5px 12px; border-bottom: 1px solid #e2e9ee; }
+#busHealth th:first-child, #busHealth td:first-of-type { text-align: left; }
+#busHealth thead th { position: sticky; top: 0; background: #eff5fa; color: #334e64; font-weight: 600; }
+.health-alert { color: var(--red); font-weight: 600; }
+.health-note { padding: 5px 12px; font-size: 11px; color: #445e73; }
+#healthToggle { color: var(--accent); border-color: var(--accent-border); }
+#healthToggle::after { content: ' ▴'; }
+#healthToggle[aria-expanded=true] { background: var(--accent-bg); }
+#healthToggle[aria-expanded=true]::after { content: ' ▾'; }
+
+/* Keep connection, replay and stop controls separate from scrolling data. */
+:root { --border: #d3dce5; --border-strong: #b9c8d6; --accent: #0869af; --muted: #51647a; }
+.titlebar :is(.tb-views, .top-btn, .dd-btn, .brand) { height: 28px; }
+.titlebar .file-chip { height: 25px; }
+.bus-btn:not(.active) { color: #045e96; border-color: #7caacb; background: #eef7ff; }
+.bus-btn:not(.active) .ico { color: inherit; }
+.playbar { min-height: 39px; background: #f1f5fa; }
+.replay-label { color: #435a70; margin-right: 5px; }
+.play-btn, .cursor-chip, .tx-tools .play-btn { min-height: 25px; border-radius: 4px; }
+.playbar .play-btn, .tx-tools .play-btn { padding: 3px 8px; }
+#btnStart:enabled:not(.playing), #txCycle:enabled { background: var(--accent); color: white; border-color: var(--accent); }
+#btnStart:enabled .ic { color: inherit; }
+#btnStart:enabled:hover, #txCycle:enabled:hover { background: #03578f; color: white; }
+#txStopCycle, #liveDisconnect { background: #fff3f3; color: #a51d26; border-color: #e6a3a8; font-weight: 600; }
+#quickStop, #txStopCycle:hover, #liveDisconnect:hover { color: #fff; background: #b4232f; border-color: #a21e29; font-weight: 600; }
+#quickStop:hover { background: #951923; }
+.panel-head, .view-head { background: #eaf0f6; color: #243d55; padding: 4px 8px; min-height: 30px; }
+.view-title { font-size: 12px; color: #193d5e; }
+.panel-meta, .view-meta, .rx-head, .tx-head { color: #52667b; }
+.view-meta { font-size: 11px; }
+.view-btn, .view-btn.rx-clear { min-height: 21px; min-width: 21px; }
+.tx-tools { flex: none; padding: 6px 8px; }
+.tx-row, .rx-main { min-height: 24px; }
+.rx-main:hover, .tx-row:hover { background: #edf6ff; }
+.rx-channel-info { overflow: hidden; text-overflow: ellipsis; }
+#rxChannelFilter { max-width: 158px; }
+.statusbar { gap: 12px; color: #425970; font-variant-numeric: tabular-nums; }
+.statusbar > span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#statusFrames { flex: 1 1 auto; }
+#statusPlay, #statusRange { flex: none; }
+body.focus-mode:has(#quickStop:not(.hidden)) .graphics-panel.focused { bottom: 34px; }
+body :is(button, input, select, [tabindex]):focus-visible {
+  outline: 2px solid #005799; outline-offset: 2px; box-shadow: 0 0 0 2px white;
+}
+body .view-switch:focus-visible { outline: 2px solid #113e65; outline-offset: -3px; }
+body .view-switch.active:focus-visible { outline-color: white; }
+@media (max-width: 1300px) {
+  .statusbar #statusDb, .statusbar #statusMessages { display: none; }
+  .view-actions { margin-left: 0; gap: 4px 6px; }
+  .view-action-sep { display: none; }
+  .tx-tools .play-btn { padding-inline: 6px; }
+}
+@media (max-width: 1130px) {
+  .titlebar { padding: 5px 8px; }
+  .title-actions { margin-left: auto; }
+  .top-actions { margin-left: auto; }
+  .file-chips { order: 1; flex: 1 0 100%; margin: 0; }
+  .file-chip { max-width: 46%; }
+  .workspace:not(.no-right) > .panel { max-width: 26vw; min-width: 0; }
+  .workspace .graphics-panel { min-width: 0; }
+  .graphics-footer { gap: 5px 12px; }
+  .view-head { padding: 3px 6px; }
+  #busHealth th, #busHealth td { padding: 4px 6px; font-size: 11px; }
+  body:not(.focus-mode) .view-image:has(~ .view-row:not(.hidden)) { max-height: 43%; }
+}
+@media (max-width: 830px) {
+  .titlebar .brand, .titlebar .tb-sep, .titlebar .ico { display: none; }
+  .titlebar .tb-views { margin-left: 0; }
+  .view-switch { padding: 0 7px; }
+  .playbar { padding-inline: 6px; }
+  .playbar .play-btn { padding-inline: 5px; }
+  .tx-tools { padding: 4px 6px; }
+  .tx-tools .play-btn { padding-inline: 5px; }
+  .statusbar { gap: 7px; padding: 0 6px; }
+  #statusRange { display: none; }
+  #busHealth th, #busHealth td { padding: 4px; }
+}
+
+/* Connection identity stays visible independently of the live/offline lamp. */
+#btnRealBus[data-mode="demo"] { background: #075d92; border-color: #075d92; color: white; }
+#btnRealBus[data-mode="physical"] { background: #914301; border-color: #914301; color: white; }
+@media (max-width: 1000px) {
+  .titlebar .tb-views { height: 32px; background: #eef4fa; border-color: #b8cddd; }
+  .view-switch { padding-inline: 9px; }
+  .view-switch.active { box-shadow: inset 0 -3px #72c9ff; }
+  [data-view-max], [data-view-min] { display: none; }
+  .view-head { padding: 6px 10px; }
+  .tx-tools { padding: 7px 10px; gap: 6px; }
+  .tx-tools .play-btn { min-height: 29px; padding-inline: 9px; }
+  .tx-row, .rx-main { min-height: 29px; }
+}
+
+#summaryDialog { width: min(640px, 92vw); border: 1px solid var(--border); border-radius: 9px; padding: 18px; color: #193d5e; margin: auto; }
+#summaryDialog::backdrop { background: rgb(17 40 66 / 35%); }
+#summaryHeading { font-size: 16px; margin: 0 0 12px; }
+#summaryText { width: 100%; height: min(280px, 50vh); font: 13px/1.7 var(--font); color: inherit; background: #f5f8fb; padding: 12px; border: 1px solid var(--border); resize: vertical; }
+#summaryDialog form { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
+#summaryNote { flex: 1; }
+#summaryCopy { background: var(--accent); color: white; }
