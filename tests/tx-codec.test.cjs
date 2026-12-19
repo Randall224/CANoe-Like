@@ -90,7 +90,7 @@ function appHarness(savedTx) {
   const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
   assert.ok(input > 0 && focus > input);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
-    '  window.testApi = { liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -1321,4 +1321,44 @@ test('late RX cannot rewind the live clock or hide newer frames in the same batc
   assert.equal(receive({ch:0,t:21,id:1},{ch:1,t:20.5,id:1}),21);
   assert.equal(receive({channel_key:'unknown',t:99,id:1}),21);
   assert.deepEqual(Array.from(l.session,f=>f.time),[20,19.5,21,20.5]);
+});
+
+test('bookmarks isolate sources and keep identical timestamp frames distinct across channel filters', () => {
+  const {api}=appHarness();
+  const a={time:1,id:291,channel:1,data:[2]}, b={...a,data:[3]}, c={...a,channel:2};
+  const source=[a,c,b];
+  Object.assign(api.state,{traceFrames:source,frames:[a,b],traceChannel:1,
+    activeSeries:[{sig:{...signal(8),messageId:291,messageDlc:1}}]});
+  assert.equal(api.saveBookmark(a,' first '),'');
+  assert.equal(api.saveBookmark(b,'second'),'');
+  assert.equal(api.saveBookmark(b,'renamed'),'');
+  assert.equal(api.traceBookmarks().size,2);
+  assert.equal(api.traceBookmarks().get(a).label,'first');
+  const mark=api.traceBookmarks().get(b);
+  assert.equal(mark.label,'renamed');
+  assert.equal(api.bookmarkTarget(mark),b);
+  Object.assign(api.state,{frames:[c],traceChannel:2});
+  assert.equal(api.saveBookmark(c,'bus two'),'');
+  assert.equal(api.bookmarkTarget(mark),b);
+  api.state.traceFrames=[{...a},{...c},{...b}];
+  assert.equal(api.traceBookmarks().size,0);
+  assert.equal(api.bookmarkTarget(mark),null);
+  api.state.traceFrames=source;
+  assert.equal(api.traceBookmarks().size,3);
+  api.state.live.on=true;
+  assert.equal(api.bookmarkTarget(mark),null);
+  assert.ok(api.saveBookmark(c,'live'));
+});
+
+test('bookmarks reject blanks and stale frames, bound the list and allow renaming at capacity', () => {
+  const {api}=appHarness();
+  const frames=Array.from({length:9},(_,i)=>({time:i,id:291,channel:1,data:[i]}));
+  Object.assign(api.state,{traceFrames:frames,frames,traceChannel:1,
+    activeSeries:[{sig:{...signal(8),messageId:291,messageDlc:1}}]});
+  assert.ok(api.saveBookmark(frames[0],'  '));
+  assert.ok(api.saveBookmark({...frames[0]},'stale'));
+  frames.slice(0,8).forEach((f,i)=>assert.equal(api.saveBookmark(f,'mark '+i),''));
+  assert.ok(api.saveBookmark(frames[8],'extra'));
+  assert.equal(api.saveBookmark(frames[0],'changed'),'');
+  assert.equal(api.traceBookmarks().size,8);
 });

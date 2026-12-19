@@ -172,6 +172,7 @@
         <div class="view-cell view-image" id="viewImage">
           <div class="view-head">
             <span class="view-title">Image</span>
+            <button id="bookmarkOpen" class="play-btn hidden" aria-haspopup="dialog">☆ 加书签</button>
             <span class="view-actions">
               <button class="view-btn" data-view-max="image" title="最大化：图像占满第三栏">□</button>
               <button class="view-btn" data-view-min="image" title="最小化：图像收到右侧窄栏">—</button>
@@ -320,6 +321,16 @@
   </footer>
 </div>
 
+<dialog id="bookmarkDialog" aria-labelledby="bookmarkTitle">
+  <header><strong id="bookmarkTitle">当前日志书签</strong><button class="play-btn" id="bookmarkClose">关闭</button></header>
+  <p>每份日志最多 8 个，仅本页有效。点击标签定位波形。</p>
+  <form id="bookmarkForm" autocomplete="off">
+    <input id="bookmarkLabel" aria-label="书签标签" placeholder="简短标签，最多 24 个字符" maxlength="24" required>
+    <button class="play-btn" id="bookmarkSave">保存</button>
+  </form>
+  <p id="bookmarkNote" role="status"></p>
+  <ul id="bookmarkList"></ul>
+</dialog>
 <dialog id="summaryDialog" aria-labelledby="summaryHeading">
   <h2 id="summaryHeading">上次会话摘要</h2>
   <textarea id="summaryText" readonly aria-label="会话统计"></textarea>

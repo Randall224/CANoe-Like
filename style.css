@@ -933,3 +933,18 @@ body .view-switch.active:focus-visible { outline-color: white; }
 .trace-link:hover, .rx-row:has(.trace-link:focus) .rx-main { background: #e8f2ff; }
 #tracePin { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #f3f0ff; border-left: 3px solid #6441bc; color: #4b318d; }
 #tracePinText { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 11px var(--mono); }
+
+#bookmarkOpen { color: #503591; background: #f7f5ff; border-color: #cebfef; min-height: 22px; }
+#bookmarkDialog { margin: auto; width: min(440px, 92vw); max-height: 80vh; padding: 16px; border: 1px solid var(--border); border-radius: 9px; color: #193d5e; }
+#bookmarkDialog::backdrop { background: rgb(17 40 66 / 35%); }
+#bookmarkDialog header, #bookmarkForm:not([hidden]), #bookmarkList li { display: flex; align-items: center; justify-content: space-between; gap: 8px; }
+#bookmarkTitle { font-size: 15px; }
+#bookmarkDialog p { margin: 10px 0; color: #52667b; overflow-wrap: anywhere; }
+#bookmarkLabel { flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: 4px; padding: 7px; }
+#bookmarkSave { background: #523493; color: white; min-height: 30px; }
+#bookmarkList { list-style: none; margin: 0; padding: 0; }
+#bookmarkList li { border-top: 1px solid var(--border); padding: 4px 0; }
+#bookmarkList button { background: transparent; border: none; padding: 6px; border-radius: 4px; color: #52667b; }
+#bookmarkList button:first-child { flex: 1; text-align: left; font-weight: 600; color: #503591; overflow-wrap: anywhere; }
+#bookmarkList button:hover { background: #f3f0ff; }
+#bookmarkList small { display: block; margin-top: 4px; font-weight: 400; color: #52667b; font-size: 11px; }

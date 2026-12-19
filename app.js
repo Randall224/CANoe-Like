@@ -1872,7 +1872,11 @@
     renderReceive(true);
   }
   function setTraceChannels(frames, preserve) {
-    state.traceFrames = frames;
+    if (state.traceFrames !== frames) {
+      if ($('bookmarkDialog').open) $('bookmarkDialog').close();
+      state.traceFrames = frames;
+      updateBookmarkButton();
+    }
     var labels = state.traceLabels = new Map();
     // Keep silent buses selectable even if their last frames were trimmed.
     if (state.frozenMeta && state.frozenMeta.labels && frames.length) {
@@ -2850,6 +2854,110 @@
   }
   // A frame pin is independent of playback and A/B sample-and-hold cursors.
   var pinnedFrame = null;
+  // A channel filter creates a new array but retains the source frame objects.
+  // Weak keys let removed logs and their bookmarks be collected together.
+  var marksByTrace = new WeakMap();
+  function traceBookmarks() {
+    var source = state.traceFrames;
+    if (!marksByTrace.has(source)) marksByTrace.set(source, new Map());
+    return marksByTrace.get(source);
+  }
+  function bookmarkTarget(mark) {
+    if (state.live.on || !mark) return null;
+    var f = state.traceFrames[mark.index];
+    return f && traceBookmarks().get(f) === mark ? f : null;
+  }
+  function saveBookmark(f, label) {
+    label = label.trim();
+    if (!label || label.length > 24) return '请输入 1 至 24 个字符';
+    var match = traceMatch(f);
+    if (match.error) return match.error;
+    var marks = traceBookmarks();
+    if (!marks.has(f) && marks.size >= 8) return '已满 8 个，请先删除一个书签';
+    var index = state.traceFrames.indexOf(f);
+    if (index < 0) return '原帧已不在当前日志中';
+    marks.set(f, { index: index, label: label });
+    return '';
+  }
+  function updateBookmarkButton() {
+    var count = traceBookmarks().size;
+    var button = $('bookmarkOpen');
+    button.classList.toggle('hidden', !pinnedFrame && !count);
+    button.textContent = count ? '★ 书签 ' + count : '☆ 加书签';
+  }
+  function jumpBookmark(mark) {
+    var f = bookmarkTarget(mark);
+    if (!f) { $('bookmarkNote').textContent = '原帧已不在当前日志中'; return; }
+    var channel = f.channel == null ? 1 : f.channel;
+    if (channel !== state.traceChannel) {
+      // Preflight before changing filters, which resets playback and cursors.
+      var signal = traceSignalMatch(f);
+      if (signal.error) { $('bookmarkNote').textContent = signal.error; return; }
+      var index = JSON.parse($('traceChannel').dataset.channels).indexOf(channel);
+      if (index < 0) { $('bookmarkNote').textContent = '原通道已不可用'; return; }
+      switchTraceChannelByIndex(index);
+    }
+    var match = traceMatch(f);
+    if (match.error) { $('bookmarkNote').textContent = match.error; return; }
+    $('bookmarkDialog').close();
+    showTracePin(f, match);
+  }
+  function renderBookmarks() {
+    var marks = traceBookmarks(), current = marks.get(pinnedFrame);
+    $('bookmarkForm').hidden = !pinnedFrame;
+    $('bookmarkLabel').value = current ? current.label : '';
+    $('bookmarkSave').textContent = current ? '更新标签' : '保存';
+    $('bookmarkNote').textContent = pinnedFrame ? $('tracePinText').textContent : '点击逐帧时间后可新增书签';
+    var list = $('bookmarkList');
+    list.replaceChildren();
+    marks.forEach(function (mark, f) {
+      var row = document.createElement('li');
+      var jump = document.createElement('button');
+      var info = document.createElement('small');
+      var remove = document.createElement('button');
+      var other = (f.channel == null ? 1 : f.channel) !== state.traceChannel;
+      jump.textContent = mark.label;
+      info.textContent = rxChannelLabel(f) + ' · ' + hexId(Parsers.frameKey(f)) +
+        ' · ' + f.time.toFixed(6) + ' s · 源帧 #' + (mark.index + 1) +
+        (other ? ' · 切换通道并重置进度' : '');
+      jump.appendChild(info);
+      jump.onclick = function () { jumpBookmark(mark); };
+      remove.textContent = '删除';
+      remove.setAttribute('aria-label', '删除书签 ' + mark.label);
+      remove.onclick = function () {
+        marks.delete(f);
+        updateBookmarkButton();
+        renderBookmarks();
+        $('bookmarkClose').focus();
+      };
+      row.append(jump, remove);
+      list.appendChild(row);
+    });
+  }
+  function bindBookmarks() {
+    var dialog = $('bookmarkDialog');
+    $('bookmarkOpen').onclick = function () {
+      if (state.live.on) return;
+      renderBookmarks();
+      dialog.showModal();
+      if (pinnedFrame) { $('bookmarkLabel').focus(); $('bookmarkLabel').select(); }
+    };
+    $('bookmarkForm').onsubmit = function (e) {
+      e.preventDefault();
+      var error = saveBookmark(pinnedFrame, $('bookmarkLabel').value);
+      if (error) { $('bookmarkNote').textContent = error; return; }
+      updateBookmarkButton();
+      dialog.close();
+    };
+    $('bookmarkClose').onclick = function () { dialog.close(); };
+    dialog.onkeydown = function (e) { if (e.key === 'Escape') e.stopPropagation(); };
+    dialog.onclose = function () {
+      if (dialog.open) return;
+      $('bookmarkList').replaceChildren();
+      $('bookmarkLabel').value = '';
+      $('bookmarkNote').textContent = '';
+    };
+  }
   function traceMatch(f) {
     if (state.live.on || !f || !Number.isFinite(f.time))
       return { error: '仅可定位离线逐帧记录' };
@@ -2858,12 +2966,17 @@
     if (state.frames[index] !== f) return { error: '该帧已不在当前日志中' };
     if ((f.channel == null ? 1 : f.channel) !== state.traceChannel)
       return { error: '波形使用其他通道，请先选择 ' + rxChannelLabel(f) + ' 再定位' };
+    var match = traceSignalMatch(f);
+    match.index = index;
+    return match;
+  }
+  function traceSignalMatch(f) {
     var key = Parsers.frameKey(f);
     for (var i = 0; i < state.activeSeries.length; i++) {
       var sig = state.activeSeries[i].sig;
       if (sig.messageId !== key) continue;
       var value = frameValue(sig, f);
-      if (Number.isFinite(value)) return { index: index, sig: sig, value: value };
+      if (Number.isFinite(value)) return { sig: sig, value: value };
     }
     return { error: '该帧无匹配波形，请勾选能解码此帧的信号' };
   }
@@ -2889,6 +3002,7 @@
   function clearTracePin() {
     if (!pinnedFrame) return;
     pinnedFrame = null;
+    updateBookmarkButton();
     view.traceTime = null;
     $('tracePin').classList.add('hidden');
     view.scheduleRender();
@@ -2897,7 +3011,11 @@
     if (state.live.on || rxOverwrite) return;
     var match = traceMatch(f);
     if (match.error) return toast(match.error, true);
+    showTracePin(f, match);
+  }
+  function showTracePin(f, match) {
     pinnedFrame = f;
+    updateBookmarkButton();
     var span = view.viewEnd - view.viewStart;
     if (f.time < view.viewStart || f.time > view.viewEnd) {
       view.viewStart = f.time - span / 2;
@@ -4319,6 +4437,7 @@
     $('rxSortId').onclick = function () { toggleRxSort('id'); };
     $('rxSortName').onclick = function () { toggleRxSort('name'); };
     $('rxFollow').onchange = function () { renderReceive(); };
+    bindBookmarks();
     $('traceReturn').onclick = function () { locateRow(pinnedFrame); };
     $('clearPin').onclick = clearTracePin;
     $('traceAtCursor').onclick = function () { locateRow(traceAt(view.cursorA)); };
