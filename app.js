@@ -403,6 +403,7 @@
     var db = state.dbs[state.dbIndex] || null;
     var tr = state.traces[state.traceIndex] || null;
     setFileChip('chipDbc', db ? db.name : '', db ? db.detail : '');
+    $('ascOpen').classList.toggle('hidden', !currentAscTrace());
     if (state.live.on) setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + ')', 'live · WS');
     else setFileChip('chipTrace', tr ? tr.name : '', tr ? tr.detail : '');
   }
@@ -1564,6 +1565,7 @@
     view.viewStart = 0; view.viewEnd = state.live.window;
     setFileChip('chipTrace', '实时总线 (' + state.live.channels.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + ')', 'live · WS');
     $('summaryOpen').classList.add('hidden');
+    $('ascOpen').classList.add('hidden');
     setLiveUI(true);
     if (!state.db && !rightVisible('receive') && !rightVisible('transmit')) {
       if (state.right.compact && state.right.compact.matches) state.right.tab = 'receive';
@@ -1655,12 +1657,91 @@
     }
     return true;
   }
-  function sessionSummary(L) {
-    function count(n) { return Number.isFinite(n) ? n : '未知'; }
-    var verified = L.historyDrained && !L.rejected && L.channels.every(function (ch) {
+  // Keep the reconciliation result with this trace, not the most recent
+  // summary. A later connection can replace every live counter.
+  function historyStatus(L) {
+    var verified = !!(L.drainOnStop && L.historyDrained && !L.rejected && L.channels.length);
+    var rx = 0, tx = 0, known = true;
+    L.channels.forEach(function (ch) {
       var s = L.channelStats.find(function (item) { return item.key === ch.key; });
-      return s && ch.rxSeen + s.dropped === s.total && ch.txSeen + s.tx_dropped === s.tx_confirmed;
+      if (!s || !Number.isSafeInteger(s.dropped) || s.dropped < 0 ||
+          !Number.isSafeInteger(s.tx_dropped) || s.tx_dropped < 0) {
+        known = verified = false;
+        return;
+      }
+      rx += s.dropped;
+      tx += s.tx_dropped;
+      if (ch.rxSeen + s.dropped !== s.total || ch.txSeen + s.tx_dropped !== s.tx_confirmed) verified = false;
     });
+    return { verified: verified, rx: known ? rx : null, tx: known ? tx : null,
+      rejected: L.rejected || 0, failed: L.channels.some(function (ch) { return ch.state === 'error'; }) };
+  }
+
+  function currentAscTrace() {
+    var tr = state.traces[state.traceIndex];
+    return !state.live.on && tr && tr.ascStatus && tr.frames === state.traceFrames && tr.frames.length ? tr : null;
+  }
+
+  function bindAscExport() {
+    var dialog = $('ascDialog'), save = $('ascSave'), note = $('ascNote'), job;
+    $('ascOpen').onclick = function () {
+      var tr = currentAscTrace();
+      if (!tr) return;
+      var s = tr.ascStatus, trimmed = tr.meta.trimmed;
+      var partial = !!(trimmed || s.rx || s.tx || s.rejected || s.failed);
+      var warnings = [];
+      if (partial) warnings.push('记录不完整');
+      if (!s.verified) warnings.push('末批未确认，可能缺帧');
+      if (s.failed) warnings.push('有通道异常断开');
+      if (s.rejected) warnings.push('未知通道拒收 ' + s.rejected + ' 帧');
+      $('ascScope').textContent = tr.name + ' · 全部通道保留的 ' + tr.frames.length + ' 帧（不受筛选和播放位置影响）';
+      $('ascCounts').textContent = '会话裁剪 ' + trimmed + ' 帧 · 软件丢弃（已报告）RX ' + (s.rx ?? '未知') +
+        ' / TX 记录 ' + (s.tx ?? '未知') + ' · 适配器丢帧未知';
+      $('ascWarning').textContent = warnings.join('。');
+      note.textContent = '';
+      save.disabled = false;
+      job = { trace: tr, partial: partial };
+      dialog.showModal();
+    };
+    dialog.onkeydown = function (e) { if (e.key === 'Escape') e.stopPropagation(); };
+    dialog.onclose = function () { if (!dialog.open) job = null; };
+    save.onclick = async function () {
+      if (!job || save.disabled) return;
+      var active = job, tr = active.trace, s = tr.ascStatus;
+      function current() { return dialog.open && job === active && currentAscTrace() === tr; }
+      save.disabled = true;
+      try {
+        var parts = await Parsers.encodeClassicAsc(tr.frames, async function (progress) {
+          note.textContent = '正在生成 ' + Math.floor(progress * 100) + '%';
+          if (window.scheduler && window.scheduler.yield) await window.scheduler.yield();
+          else await new Promise(function (resolve) { setTimeout(resolve, 0); });
+          return current();
+        });
+        if (!current() || !parts) {
+          if (job === active && dialog.open) note.textContent = '会话已切换，未生成文件。';
+          return;
+        }
+        parts.splice(1, 0, '// retained=' + tr.frames.length + ' trimmed=' + tr.meta.trimmed +
+          ' rx_dropped_reported=' + (s.rx ?? 'unknown') + ' tx_records_dropped_reported=' + (s.tx ?? 'unknown') +
+          ' rejected=' + s.rejected + ' channel_failure=' + Number(s.failed) +
+          ' final_counts=' + (s.verified ? 'matched' : 'unconfirmed') + ' adapter_loss=unknown\r\n');
+        var link = document.createElement('a');
+        link.download = 'session-' + tr.frames.length + (active.partial ? '-partial' : '') +
+          (s.verified ? '' : '-unverified') + '.asc';
+        var url = URL.createObjectURL(new Blob(parts, { type: 'text/plain;charset=utf-8' }));
+        setTimeout(function () { URL.revokeObjectURL(url); }, 30000);
+        link.href = url;
+        link.click();
+        dialog.close();
+      } catch (err) {
+        if (current()) note.textContent = '导出失败：' + err.message;
+      }
+    };
+  }
+
+  function sessionSummary(L, status) {
+    function count(n) { return Number.isFinite(n) ? n : '未知'; }
+    var verified = (status || historyStatus(L)).verified;
     var history = L.drainOnStop ? (verified ? '末批记录已核对。' : '末批记录未确认，会话可能不完整。') :
       '桥接为最近一次统计，可能早于断开。';
     var lines = [
@@ -1682,9 +1763,11 @@
     state.live.timer = 0;
     state.live.on = false;
     txFailPendingAcks('连接已断开，未确认是否发出');
-    $('summaryText').value = sessionSummary(state.live);
+    var status = historyStatus(state.live);
+    $('summaryText').value = sessionSummary(state.live, status);
     $('summaryOpen').classList.remove('hidden');
     var kept = freezeLiveSession();
+    if (kept) state.traces[state.traceIndex].ascStatus = status;
     state.live.interface = ''; state.live.channel = ''; state.live.bitrate = 0;
     state.live.channels = []; state.live.channelStats = []; state.live.rxFilter = 'all';
     state.live.frames = [];
@@ -2562,6 +2645,7 @@
           JSON.stringify({ ticket: liveManager.ticket })); } catch (e) {}
       }
     });
+    bindAscExport();
     $('summaryOpen').onclick = function () {
       $('summaryNote').textContent = '';
       $('summaryDialog').showModal();

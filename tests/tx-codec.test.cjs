@@ -96,7 +96,7 @@ function appHarness(savedTx) {
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
     source.slice(receive, limit) +
     '  window.rxCache = {rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
-    '  window.testApi = { rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
     now = time;
@@ -1664,4 +1664,63 @@ test('live health distinguishes missing, stale and recovered stats from RX silen
     assert.equal(warn,false);
     assert.doesNotMatch(bar.textContent,/统计未更新/);
   }
+});
+
+test('frozen ASC preserves exact bytes, equal-time order and low extended IDs', async () => {
+  const frames = [
+    { time:0, channel:2, id:13, extended:false, dir:'Tx', dlc:0, data:[] },
+    { time:0, channel:1, id:13, extended:true, dir:'Rx', dlc:2, data:[0,255] },
+    { time:12345.000001, channel:2, id:0x1fffffff, extended:true, dir:'Tx', dlc:8, data:[1,2,3,4,5,6,171,128] },
+  ];
+  const text = (await P.encodeClassicAsc(frames)).join('');
+  assert.equal(text, 'base hex timestamps absolute\r\n' +
+    '0.000000 2 00D Tx d 0\r\n0.000000 1 00Dx Rx d 2 00 FF\r\n' +
+    '12345.000001 2 1FFFFFFFx Tx d 8 01 02 03 04 05 06 AB 80\r\n');
+  const parsed = P.parseTrace(text, 'session.asc');
+  assert.equal(parsed.meta.skipped + parsed.meta.unsupported, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.frames)), frames.map(f=>({...f, bus:'CAN',fd:false,brs:false})));
+});
+
+test('ASC export rejects unsupported or lossy records and never returns partial output', async () => {
+  const f = {time:1, channel:1, id:0, extended:false, dir:'Rx', dlc:0, data:[]};
+  for (const patch of [{fd:true},{brs:true},{rtr:true},{bus:'CAN FD'},{error:true},
+    {id:2048},{id:-1},{extended:true,id:0x20000000},{channel:0},{channel:1.1},
+    {time:NaN},{time:1.0000001},{time:0.5},{dir:'other'},{dlc:1},{dlc:9,data:Array(9).fill(0)},
+    {dlc:1,data:[256]},{dlc:1,data:[-1]},{dlc:1,data:[1.1]},{dlc:1,data:Array(1)}]) {
+    await assert.rejects(P.encodeClassicAsc([f,{...f,...patch}]), /第 2 帧/);
+  }
+  assert.equal(await P.encodeClassicAsc(Array(5000).fill(f), ()=>false), null);
+});
+
+test('ASC uses the selected frozen source and keeps its own final count status across sessions', () => {
+  const {api}=appHarness(), s=api.state;
+  const ch=api.normalizeLiveChannels([{key:'a'},{key:'b'}]);
+  ch[0].rxSeen=1;
+  const L={channels:ch,drainOnStop:true,historyDrained:true,channelStats:[
+    {key:'b',total:0,dropped:0,tx_confirmed:1,tx_dropped:1},
+    {key:'a',total:3,dropped:2,tx_confirmed:0,tx_dropped:0}]};
+  const first={frames:[{channel:1}],ascStatus:api.historyStatus(L)};
+  assert.equal(first.ascStatus.verified,true);
+  assert.equal(first.ascStatus.rx,2);
+  assert.equal(first.ascStatus.tx,1);
+  L.channelStats[0].total++;
+  assert.equal(api.historyStatus(L).verified,false);
+  L.channelStats=[];
+  const second={frames:[{channel:2}],ascStatus:api.historyStatus(L)};
+  assert.equal(second.ascStatus.verified,false);
+  assert.equal(second.ascStatus.rx,null);
+  assert.equal(first.ascStatus.verified,true);
+  s.traces=[first,second];
+  s.traceIndex=0;
+  s.traceFrames=first.frames;
+  s.frames=[];
+  assert.equal(api.currentAscTrace(),first);
+  s.live.on=true;
+  assert.equal(api.currentAscTrace(),null);
+  s.live.on=false;
+  s.traceFrames=[];
+  assert.equal(api.currentAscTrace(),null);
+  s.traceIndex=1;
+  s.traceFrames=second.frames;
+  assert.equal(api.currentAscTrace(),second);
 });

@@ -316,6 +316,7 @@
   </section>
   <footer class="statusbar">
     <button id="summaryOpen" class="play-btn hidden" aria-haspopup="dialog">上次会话摘要</button>
+    <button id="ascOpen" class="play-btn hidden" aria-haspopup="dialog" title="导出当前冻结会话的全部保留记录">导出 ASC</button>
     <button id="healthToggle" class="play-btn hidden" aria-expanded="false" aria-controls="busHealth">通道健康</button>
     <button type="button" class="play-btn hidden" id="cancelTraceImport" title="取消本次导入，保留当前日志">取消导入</button>
     <span id="statusFrames">Frames: 0</span>
@@ -337,6 +338,18 @@
   </form>
   <p id="bookmarkNote" role="status"></p>
   <ul id="bookmarkList"></ul>
+</dialog>
+<dialog id="ascDialog" aria-labelledby="ascHeading" aria-describedby="ascScope ascCounts ascWarning ascLimits">
+  <h2 id="ascHeading">导出冻结会话</h2>
+  <p id="ascScope"></p>
+  <p id="ascCounts"></p>
+  <p id="ascWarning"></p>
+  <p id="ascLimits">仅支持 Classic CAN 数据帧。含 CAN FD 等不支持的记录时将停止导出。冻结记录不区分远程帧，零长度按数据帧处理。文件含原始报文，仅在本机生成。</p>
+  <form method="dialog">
+    <span id="ascNote" role="status"></span>
+    <button class="play-btn" autofocus>取消</button>
+    <button type="button" class="play-btn" id="ascSave">下载 ASC</button>
+  </form>
 </dialog>
 <dialog id="summaryDialog" aria-labelledby="summaryHeading">
   <h2 id="summaryHeading">上次会话摘要</h2>

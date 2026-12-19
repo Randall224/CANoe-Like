@@ -271,6 +271,45 @@
     };
   }
 
+  // Only numeric trace data belongs in the file. In particular, never serialize
+  // the bridge's channel keys, device labels or any other session properties.
+  async function encodeClassicAsc(frames, pause) {
+    if (!frames.length) throw new Error('没有可导出的记录');
+    var parts = ['base hex timestamps absolute\r\n'], lines = [];
+    var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
+    function invalid(index, reason) {
+      throw new Error('第 ' + (index + 1) + ' 帧' + reason + '，未生成文件。');
+    }
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i];
+      if (!f || f.fd || f.brs || f.rtr || f.remote || f.error || (f.bus != null && f.bus !== 'CAN'))
+        invalid(i, '不是 Classic CAN 数据帧');
+      if (!Number.isFinite(f.time) || f.time < 0 || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
+          (i && f.time < frames[i - 1].time)) invalid(i, '时间戳无效或逆序');
+      var stamp = f.time.toFixed(6);
+      if (Number(stamp) !== f.time) invalid(i, '时间精度超过微秒');
+      if (!Number.isSafeInteger(f.channel) || f.channel < 1 || (f.dir !== 'Rx' && f.dir !== 'Tx'))
+        invalid(i, '通道或方向无效');
+      if (typeof f.extended !== 'boolean' || !Number.isInteger(f.id) || f.id < 0 ||
+          f.id > (f.extended ? MAX_ID : 0x7FF)) invalid(i, '标识符无效');
+      if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, '数据长度无效');
+      // Three digits also prevent ID 0xD being read as the data marker.
+      var line = stamp + ' ' + f.channel + ' ' + idText(frameKey(f)).slice(2) + ' ' + f.dir + ' d ' + f.dlc;
+      for (var j = 0; j < f.dlc; j++) {
+        var byte = f.data[j];
+        if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, '数据字节无效');
+        line += ' ' + hex[byte];
+      }
+      lines.push(line + '\r\n');
+      if (lines.length === 2048 || i + 1 === frames.length) {
+        parts.push(lines.join(''));
+        lines.length = 0;
+        if (pause && i + 1 < frames.length && await pause((i + 1) / frames.length) === false) return null;
+      }
+    }
+    return parts;
+  }
+
   function parseTrace(text, filename) {
     var batches = traceBatches(text, filename), step;
     do { step = batches.next(); } while (!step.done);
@@ -1135,6 +1174,7 @@
     idText: idText,
     switchTxRowId: switchTxRowId,
     enumText: enumText,
+    encodeClassicAsc: encodeClassicAsc,
     parseTrace: parseTrace,
     parseTraceAsync: parseTraceAsync,
     parseDatabase: parseDatabase,
