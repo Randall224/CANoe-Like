@@ -99,6 +99,10 @@ class PeriodicTx:
             entry.last_sent_at = previous.last_sent_at
         return key, entry
 
+    @property
+    def in_flight(self):
+        return bool(self._busy)
+
     def stats(self):
         return [{"key": key, "sent": entry.sent, "generation": entry.generation,
                  "last_sent_at": entry.last_sent_at,

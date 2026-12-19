@@ -1191,6 +1191,10 @@
             toast(hint.textContent, true);
             disconnectLive();
           } else if (st.state === 'closed') {
+            if (state.live.drainOnStop && Array.isArray(st.channels)) {
+              state.live.channelStats = st.channels;
+              state.live.historyDrained = st.history_drained === true;
+            }
             disconnectLive();
             hint.className = 'modal-hint';
             hint.textContent = '已断开';
@@ -1204,7 +1208,7 @@
             (event.ok ? ' 在途帧已发出' : ' 在途帧失败：' + event.message), true);
         },
         onCycleAck: function (ack) {
-          txHandleCycleStats(ack.final, true);
+          txHandleCycleStats(ack.final, true, ack.request_id);
           if (!ack.ok && ack.key != null) {
             txRetireRow(txRowByRid(ack.key), ack.message);
             txRefreshTxHint();
@@ -1493,6 +1497,8 @@
     state.frozenMeta = null;
     setTraceChannels([]);
     state.live.on = true;
+    state.live.drainOnStop = info.drain_on_stop === true;
+    state.live.historyDrained = false;
     state.stepIndex = null;
     state.live.channels = normalizeLiveChannels(info.channels, {
       interface: info.interface || '', channel: info.channel || '', bitrate: info.bitrate || 0
@@ -1502,6 +1508,7 @@
     state.live.rejected = 0;
     state.tx.rows.forEach(function (r) {
       var st = txStat(r);
+      st.stopRequest = null;
       st.generation = null;
       st.generationSent = 0;
     });
@@ -1546,7 +1553,7 @@
     var link = state.live.link;
     var pending = state.tx.cycle || txPendingAcks.length ||
       state.tx.rows.some(function (row) { return txStat(row).awaitingFinal; });
-    if (!state.live.on || !link || !pending) {
+    if (!state.live.on || !link || (!pending && !state.live.drainOnStop)) {
       disconnectLive();
       $('liveStatus').textContent = '已断开';
       return;
@@ -1554,7 +1561,7 @@
     // The bridge processes commands in order. Send both immediately, but
     // keep the socket readable for the final counts until closed or timeout.
     disconnectTimer = setTimeout(disconnectLive, 1000);
-    $('liveStatus').textContent = '正在断开，等待发送确认…';
+    $('liveStatus').textContent = pending ? '正在断开，等待发送确认…' : '正在断开，接收剩余记录…';
     $('txCycle').disabled = $('txSendOnce').disabled = true;
     if (state.tx.cycle && !txCancelCycle()) return;
     link.stop();
@@ -1621,10 +1628,16 @@
   }
   function sessionSummary(L) {
     function count(n) { return Number.isFinite(n) ? n : '未知'; }
+    var verified = L.historyDrained && !L.rejected && L.channels.every(function (ch) {
+      var s = L.channelStats.find(function (item) { return item.key === ch.key; });
+      return s && ch.rxSeen + s.dropped === s.total && ch.txSeen + s.tx_dropped === s.tx_confirmed;
+    });
+    var history = L.drainOnStop ? (verified ? '末批记录已核对。' : '末批记录未确认，会话可能不完整。') :
+      '桥接为最近一次统计，可能早于断开。';
     var lines = [
       '会话结束 · ' + new Date().toLocaleString(),
-      '页面累计按收到的记录计算，含已裁剪记录。会话裁剪 ' + count(L.trimmedSession) + ' 帧。',
-      '桥接为最近一次统计，可能早于断开。TX 已确认仅指桥接发送成功。适配器丢帧未知。'
+      '页面累计含已裁剪记录。窗口裁剪 ' + count(L.trimmedWindow) + ' 帧，会话裁剪 ' + count(L.trimmedSession) + ' 帧。',
+      history + 'TX 已确认仅指桥接发送成功。适配器丢帧未知。'
     ];
     L.channels.forEach(function (ch) {
       var stats = L.channelStats.find(function (s) { return s.key === ch.key; }) || {};
@@ -3154,14 +3167,21 @@
     }
   }
 
+  function releaseReceiveRows() {
+    // Removing the markup alone leaves detached rows and their frames in the map.
+    rxRowEls.clear();
+    rxLatest.clear();
+    rxOrder = [];
+    rxTxTotal = 0;
+  }
   function renderReceiveOverwrite(list, all, end) {
     if (list.dataset.mode !== 'id') { list.innerHTML = ''; list.dataset.mode = 'id'; rxRowEls.clear(); }
     if (all !== rxSource || end < rxScanIndex) {
-      rxSource = all; rxLatest.clear(); rxOrder = []; rxTxTotal = 0;
+      rxSource = all;
+      releaseReceiveRows();
       // Clear 过的列表不因切模式/重扫而复活：从分界下标之后开始扫
       rxScanIndex = (all === rxFloorSource) ? rxFloor : 0;
       list.innerHTML = '';
-      rxRowEls.clear();
     }
     // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
     for (var i = rxScanIndex; i < end; i++) {
@@ -3862,7 +3882,7 @@
   }
   // Bridge-side periodic counters. The bridge counter resets on replace /
   // reconnect; credit only the delta so the page total stays cumulative.
-  function txHandleCycleStats(list, final) {
+  function txHandleCycleStats(list, final, requestId) {
     if (!Array.isArray(list)) return;
     list.forEach(function (item) {
       var row = txRowByRid(item.key);
@@ -3881,7 +3901,15 @@
       else if (sent >= st.bridgeSent) st.count += sent - st.bridgeSent;
       else st.count += sent;   // bridge counter restarted
       if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
-      if (final) { st.awaitingFinal = false; txRefreshRowStatus(row); return; }
+      if (final) {
+        // Credit an earlier run without confirming a later stop for the same row.
+        if (requestId == null || st.stopRequest == null || requestId === st.stopRequest) {
+          st.awaitingFinal = false;
+          st.stopRequest = null;
+        }
+        txRefreshRowStatus(row);
+        return;
+      }
       st.bridgeSent = sent;
       st.mode = 'cycle';
       st.error = '';
@@ -4216,6 +4244,8 @@
         }
         cycle.set(row, entry);
         var st = txStat(row);
+        st.awaitingFinal = false;
+        st.stopRequest = null;
         st.bridgeSent = null;
         st.mode = 'cycle';
         st.error = '';
@@ -4227,7 +4257,13 @@
       }
       cycle.delete(row);
       var stopped = txStat(row);
-      if (!stopped.error) stopped.mode = 'stopped';
+      if (!stopped.error) {
+        stopped.mode = 'stopped';
+        if (state.live.link && state.live.link.supportsTxStats) {
+          stopped.awaitingFinal = true;
+          stopped.stopRequest = state.live.link.cycleRequestId;
+        }
+      }
       stopped.bridgeSent = null;
     }
     row.enabled = enabled;
@@ -4243,14 +4279,23 @@
       running.forEach(function (entry, row) {
         var st = txStat(row);
         if (!st.error) st.mode = 'stopped';
-        if (!st.error && state.live.link && state.live.link.supportsTxStats) st.awaitingFinal = true;
+        // LiveLink clears its capabilities before notifying us of a transport loss.
+        if (!st.error && (!state.live.on || (state.live.link && state.live.link.supportsTxStats))) {
+          st.awaitingFinal = true;
+          st.stopRequest = null;
+        }
         st.bridgeSent = null;
         txRefreshRowStatus(row);
       });
       txRefreshTxHint();
     }
     if (!running || notifyBridge === false || !state.live.on) return true;
-    if (txBridgeCycle('stop', {})) return true;
+    if (txBridgeCycle('stop', {})) {
+      running.forEach(function (entry, row) {
+        txStat(row).stopRequest = state.live.link.cycleRequestId;
+      });
+      return true;
+    }
     txCycleConnectionLost('无法确认周期停发，连接已断开');
     return false;
   }
@@ -4478,6 +4523,7 @@
     };
     $('rxOverwrite').onchange = function () {
       rxOverwrite = this.checked;
+      releaseReceiveRows();
       rxSource = null;
       $('rxList').innerHTML = '';
       renderReceive(true);
@@ -4487,7 +4533,9 @@
       // 还在收发的 ID 随新帧重新出现，停发的僵尸行就此消失。
       var end = rxFrameEnd();
       rxFloor = end; rxFloorSource = state.frames || [];
-      rxLatest.clear(); rxOrder = []; rxIdExpanded.clear(); rxTxTotal = 0;
+      releaseReceiveRows();
+      rxLastOrderLen = 0;
+      rxIdExpanded.clear();
       rxSource = rxFloorSource; rxScanIndex = end;
       rxChronSource = rxFloorSource; rxChronEnd = end;
       $('rxList').innerHTML = '';

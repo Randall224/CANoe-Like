@@ -71,7 +71,7 @@ function appHarness(savedTx) {
       removeItem: k => storage.delete(k),
     },
     document: { createElement: () => ({}), addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
-      if (id === "rxList") return null; // These tests exercise state, not DOM rendering.
+      if (id === "rxList") return elements.get(id) || null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
         const el = { addEventListener(type, fn) { this[type] = fn; }, dataset:{}, options:[], appendChild(opt){ this.options.push(opt); },
           replaceChildren(){ this.options=[]; }, classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
@@ -89,10 +89,15 @@ function appHarness(savedTx) {
   const input = source.indexOf("$('txList').addEventListener('input'");
   const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
   assert.ok(input > 0 && focus > input);
+  const receive = source.indexOf("$('rxOverwrite').onchange =");
+  const limit = source.indexOf("$('rxLimit').onchange =", receive);
+  assert.ok(receive > 0 && limit > receive);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
+    source.slice(receive, limit) +
+    '  window.rxCache = {rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder};' +
     '  window.testApi = { traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
-  return { api: context.window.testApi, notices, storage, elements, step(time) {
+  return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
     now = time;
     const due = [...timers].filter(([, value]) => value.due <= now);
     for (const [id, value] of due) if (timers.delete(id)) value.fn();
@@ -1361,4 +1366,113 @@ test('bookmarks reject blanks and stale frames, bound the list and allow renamin
   assert.ok(api.saveBookmark(frames[8],'extra'));
   assert.equal(api.saveBookmark(frames[0],'changed'),'');
   assert.equal(api.traceBookmarks().size,8);
+});
+
+test('removing the last row keeps disconnect readable for its final counters', () => {
+  const {api}=appHarness(), commands=mockCycle(api);
+  const link=api.state.live.link;
+  link.supportsTxStats=true;
+  link.stop=()=>commands.push({cmd:'close-session'});
+  link.close=()=>commands.push({cmd:'close-socket'});
+  const a=row('0x321','01');
+  api.state.tx.rows=[a];
+  api.txStartCycle();
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:16}]);
+  api.txSetRowEnabled(a,false);
+  assert.match(api.txStatusInfo(a).text,/未确认/);
+  api.requestDisconnect();
+  assert.deepEqual(commands.map(c=>c.cmd),['replace','remove','close-session']);
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:30}],true);
+  assert.match(api.txStatusInfo(a).text,/已停 · 已发 30 帧/);
+});
+
+test('transport loss cannot turn a partial periodic count into a confirmed stop', () => {
+  const {api}=appHarness();
+  mockCycle(api);
+  const a=row('0x321','01');
+  api.state.tx.rows=[a];
+  api.txStartCycle();
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:16}]);
+  api.state.live.on=false;
+  api.state.live.link.supportsTxStats=false; // cleared by LiveLink.close
+  api.txCancelCycle(false);
+  assert.match(api.txStatusInfo(a).text,/末次计数未确认 · 已确认 16 帧/);
+  assert.equal(api.state.tx.cycle,null);
+});
+
+test('late remove after re-enable does not confirm a newer pending stop', () => {
+  const {api}=appHarness();
+  mockCycle(api);
+  const link=api.state.live.link;
+  link.supportsTxStats=true;
+  link.cycleRequestId=0;
+  link.sendCycle=()=>++link.cycleRequestId;
+  const a=row('0x321','01'), b=row('0x321','02');
+  api.state.tx.rows=[a,b];
+  api.txStartCycle();
+  api.txSetRowEnabled(a,false);
+  api.txSetRowEnabled(a,true);
+  api.txSetRowEnabled(a,false);
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:3}],true,2);
+  assert.match(api.txStatusInfo(a).text,/未确认/);
+  api.txHandleCycleStats([{key:a.rid,generation:3,sent:4}],true,4);
+  assert.match(api.txStatusInfo(a).text,/已停 · 已发 7 帧/);
+  assert.ok(api.state.tx.cycle.has(b));
+});
+
+test('receive-only disconnect waits for negotiated final history, never indefinitely', () => {
+  const {api,step}=appHarness();
+  const commands=mockCycle(api);
+  const L=api.state.live;
+  L.drainOnStop=true;
+  L.link.stop=()=>commands.push({cmd:'stop'});
+  L.link.close=()=>{ commands.push({cmd:'close'}); L.on=false; };
+  api.requestDisconnect();
+  api.requestDisconnect();
+  assert.deepEqual(commands.map(c=>c.cmd),['stop']);
+  L.on=false;
+  step(2000);
+  assert.deepEqual(commands.map(c=>c.cmd),['stop','close']);
+});
+
+test('history reconciles each bus independently of window trims and known software drops', () => {
+  const {api}=appHarness();
+  const channels=api.normalizeLiveChannels([{key:'a',interface:'demo'},{key:'b',interface:'demo'}]);
+  channels[0].rxSeen=10;
+  channels[1].txSeen=7;
+  const L={channels,channelStats:[
+    {key:'b',total:0,dropped:0,tx_confirmed:8,tx_dropped:1},
+    {key:'a',total:12,dropped:2,tx_confirmed:0,tx_dropped:0}],
+    trimmedWindow:10,trimmedSession:4,drainOnStop:true,historyDrained:true};
+  assert.match(api.sessionSummary(L),/末批记录已核对/);
+  assert.match(api.sessionSummary(L),/窗口裁剪 10 帧.*会话裁剪 4 帧/);
+  channels[0].rxSeen--;
+  channels[1].rxSeen++;
+  assert.match(api.sessionSummary(L),/末批记录未确认/);
+  channels[0].rxSeen++;
+  channels[1].rxSeen--;
+  L.historyDrained=false;
+  assert.match(api.sessionSummary(L),/末批记录未确认/);
+});
+
+test('Receive clear and mode changes release detached ID rows without touching history', () => {
+  const {api,cache,elements}=appHarness();
+  const frames=[{id:291,channel:1,time:0}];
+  Object.assign(api.state,{frames,traceFrames:frames});
+  // Detach the stub on clearing its markup so the state-only harness skips rendering.
+  for (const clear of [true,false]) {
+    elements.set('rxList',{set innerHTML(value) { elements.delete('rxList'); }});
+    cache.rxLatest.set('A',frames[0]);
+    cache.order().push('A');
+    cache.rxRowEls.set('A',{rxFrame:frames[0]});
+    cache.rxIdExpanded.add('A');
+    if (clear) elements.get('rxClear').onclick();
+    else elements.get('rxOverwrite').onchange.call({checked:false});
+    assert.equal(cache.rxRowEls.size,0);
+    assert.equal(cache.rxLatest.size,0);
+    assert.equal(cache.order().length,0);
+    assert.equal(cache.rxIdExpanded.has('A'),!clear);
+    assert.equal(api.state.traceFrames,frames);
+    assert.equal(api.state.frames.length,1);
+  }
 });

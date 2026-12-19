@@ -281,6 +281,7 @@ class Session:
         self.queue = FrameQueue(MAX_QUEUE)
         self._notices = []
         self._wake = asyncio.Event()
+        self._draining = False
         self._handoff_lock = threading.Lock()
         self.state = "closed"
         self.t0 = time.monotonic()
@@ -526,7 +527,7 @@ class Session:
             nxt += period
             sleep = nxt - time.monotonic()
             if sleep > 0:
-                time.sleep(sleep)
+                ch.stop_flag.wait(sleep)
             else:
                 nxt = time.monotonic()
 
@@ -567,6 +568,7 @@ class Session:
         if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
             raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
         channel_cfgs = normalize_channels(cfg)
+        self._draining = False
         self._cfg = dict(cfg)
         self._cfg["channels"] = channel_cfgs
         self._cfg["interface"] = channel_cfgs[0]["interface"]
@@ -686,11 +688,40 @@ class Session:
         self.queue_peak = depth
         return channel_stats, depth, queue_peak
 
+    async def _finish_history(self, pump):
+        # A reader or an already submitted send can still produce a last
+        # frame. Keep the same pump (including its in-progress batch).
+        while self.cycle.in_flight or any(ch.thread and ch.thread.is_alive()
+                                          for ch in self.channels):
+            await asyncio.sleep(0.005)
+        self._draining = True
+        self._wake.set()
+        await pump
+
+    async def close_history(self, pump):
+        final = self.cycle.stats()
+        self.cycle.clear()
+        for ch in self.channels:
+            ch.stop_flag.set()
+        try:
+            await asyncio.wait_for(self._finish_history(pump), timeout=0.5)
+            drained = True
+        except asyncio.TimeoutError:
+            pump.cancel()
+            drained = False
+        with self._handoff_lock:
+            fields = ("key", "total", "dropped", "tx_confirmed", "tx_dropped")
+            counts = [{k: getattr(ch, k) for k in fields} for ch in self.channels]
+        return {"type": "status", "state": "closed", "history_drained": drained,
+                "channels": counts, "final": final}
+
     async def pump(self):
         last_stat = time.monotonic()
         while True:
             self._wake.clear()
             if self.queue.empty() and not self._notices:
+                if self._draining:
+                    return
                 try:
                     await asyncio.wait_for(self._wake.wait(), timeout=0.5)
                 except asyncio.TimeoutError:
@@ -781,7 +812,7 @@ async def handler(ws, *args):
                     await sess.start(msg)
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
-                        "type": "status", "state": "open",
+                        "type": "status", "state": "open", "drain_on_stop": True,
                         "interface": sess.cfg["interface"],
                         "channel": sess.cfg["channel"],
                         "bitrate": sess.cfg["bitrate"] if sess.cfg["interface"] != "socketcan" else None,
@@ -803,9 +834,8 @@ async def handler(ws, *args):
             if _OWNER is not sess:
                 continue
             if cmd == "stop":
-                sess.cycle.clear()
-                sess.stop_flag.set()
-                await ws.send(json.dumps({"type": "status", "state": "closed"}))
+                closed = await sess.close_history(tasks[0])
+                await asyncio.wait_for(ws.send(json.dumps(closed)), timeout=0.25)
                 print("[bridge] closed")
                 break
             elif isinstance(cmd, str) and cmd in COMMANDS:

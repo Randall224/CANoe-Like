@@ -32,6 +32,58 @@ class FakeWs:
         self.sent.append(json.loads(text))
 
 
+class StopHistoryTests(unittest.IsolatedAsyncioTestCase):
+    class Client(FakeWs):
+        async def __aiter__(self):
+            yield json.dumps({"cmd": "start", "channels": [
+                {"interface": "demo", "channel": "demo1"},
+                {"interface": "demo", "channel": "demo2"}]})
+            self.session = can_bridge._OWNER
+            # Queue more than one pump batch in the same event-loop turn.
+            for i in range(350):
+                for ch in self.session.channels:
+                    self.session._emit(0x414, False, 2, list(i.to_bytes(2, "little")),
+                                       ch.index, channel=ch)
+            for ch in self.session.channels:
+                yield json.dumps({"cmd": "tx", "channel_key": ch.key, "id": 0x411,
+                                  "data": [ch.index], "ext": False})
+            yield json.dumps({"cmd": "stop"})
+
+    async def test_close_follows_ordered_history_and_final_counts(self):
+        ws = self.Client()
+        await can_bridge.handler(ws)
+        last = ws.sent[-1]
+        self.assertEqual(last["state"], "closed")
+        frames = [f for m in ws.sent if m["type"] == "frames" for f in m["items"]]
+        for ch in ws.session.channels:
+            items = [f for f in frames if f["channel_key"] == ch.key]
+            self.assertEqual([int.from_bytes(f["data"], "little") for f in items
+                              if f["id"] == 0x414], list(range(350)))
+            self.assertEqual([f["data"] for f in items if f["dir"] == "Tx"], [[ch.index]])
+            final = last["channels"][ch.index]
+            self.assertEqual(final["key"], ch.key)
+            self.assertEqual(final["total"], len(items) - 1)
+            self.assertEqual(final["tx_confirmed"], 1)
+        self.assertTrue(ws.sent[1]["drain_on_stop"])
+        self.assertTrue(last["history_drained"])
+        self.assertIsNone(can_bridge._OWNER)
+
+    async def test_blocked_pump_stops_both_readers_before_bounded_wait(self):
+        class Blocked(self.Client):
+            async def send(self, text):
+                if json.loads(text)["type"] == "frames":
+                    self.stopped = all(ch.stop_flag.is_set() for ch in self.session.channels)
+                    await asyncio.Event().wait()
+                await super().send(text)
+
+        ws = Blocked()
+        await asyncio.wait_for(can_bridge.handler(ws), 2)
+        self.assertEqual(ws.sent[-1]["state"], "closed")
+        self.assertFalse(ws.sent[-1]["history_drained"])
+        self.assertTrue(ws.stopped)
+        self.assertIsNone(can_bridge._OWNER)
+
+
 class NormalizeTests(unittest.TestCase):
     def test_legacy_single_bus_becomes_one_channel(self):
         chans = can_bridge.normalize_channels(
