@@ -275,7 +275,8 @@
   // the bridge's channel keys, device labels or any other session properties.
   async function encodeClassicAsc(frames, pause) {
     if (!frames.length) throw new Error('没有可导出的记录');
-    var parts = ['base hex timestamps absolute\r\n'], lines = [];
+    // Keep the header terminator after the metadata inserted at parts[1].
+    var parts = ['base hex timestamps absolute\r\n', 'no internal events logged\r\n'], lines = [];
     var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
     function invalid(index, reason) {
       throw new Error('第 ' + (index + 1) + ' 帧' + reason + '，未生成文件。');

@@ -1672,8 +1672,13 @@ test('frozen ASC preserves exact bytes, equal-time order and low extended IDs', 
     { time:0, channel:1, id:13, extended:true, dir:'Rx', dlc:2, data:[0,255] },
     { time:12345.000001, channel:2, id:0x1fffffff, extended:true, dir:'Tx', dlc:8, data:[1,2,3,4,5,6,171,128] },
   ];
-  const text = (await P.encodeClassicAsc(frames)).join('');
+  const parts = await P.encodeClassicAsc(frames);
+  // The download inserts session metadata at index 1. ASCReader 4.6.1
+  // consumes the first frame as header without the internal-events line.
+  parts.splice(1, 0, '// retained=3 trimmed=0\r\n');
+  const text = parts.join('');
   assert.equal(text, 'base hex timestamps absolute\r\n' +
+    '// retained=3 trimmed=0\r\nno internal events logged\r\n' +
     '0.000000 2 00D Tx d 0\r\n0.000000 1 00Dx Rx d 2 00 FF\r\n' +
     '12345.000001 2 1FFFFFFFx Tx d 8 01 02 03 04 05 06 AB 80\r\n');
   const parsed = P.parseTrace(text, 'session.asc');
