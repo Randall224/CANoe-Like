@@ -1527,10 +1527,15 @@ test('Receive paging bounds row references, keeps quiet keys and filters before 
   assert.equal(cache.rxLatest.size,513);
 });
 
-test('a superseded ASC read cannot replace the latest selection, even on failure or same name', () => {
-  const source=read('app.js'), readers=[], imported=[];
+test('a superseded ASC read cannot replace the latest selection, even on failure or same name', async () => {
+  const source=read('app.js'), readers=[], imported=[], pending=[];
   const start=source.indexOf("    $('fileTrace').addEventListener('change'");
-  const input={addEventListener(type,fn){this[type]=fn;}};
+  const notices=[];
+  const input={addEventListener(type,fn){this[type]=fn;}, classList:{add(){},remove(){}}};
+  class Tasks {
+    port1={close(){}};
+    port2={postMessage:()=>pending.push(this.port1.onmessage),close(){}};
+  }
   class Reader {
     static LOADING=1;
     readAsArrayBuffer(file){ this.readyState=1; this.result=Buffer.from(file.text); readers.push(this); }
@@ -1540,9 +1545,9 @@ test('a superseded ASC read cannot replace the latest selection, even on failure
   const boot=source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(start>0 && boot>start);
   vm.runInNewContext(source.slice(0,boot)+source.slice(start,source.indexOf('\n  }',start))+
-    'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=toast=()=>{};})();',
+    'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=()=>{};toast=m=>notices.push(m);input.connect=setLiveConnecting;})();',
     {window:{addEventListener(){}},document:{getElementById:()=>input},FileReader:Reader,
-      Parsers:P,TextDecoder,imported});
+      Parsers:P,TextDecoder,imported,input,notices,MessageChannel:Tasks});
   function pick(text){
     input.change({target:{files:text==null?[]:[{name:'same.asc',text}]}});
   }
@@ -1557,4 +1562,61 @@ test('a superseded ASC read cannot replace the latest selection, even on failure
   readers[3].finish();
   readers[2].finish();
   assert.deepEqual(imported,[2]);
+
+  // The first reader has fired loadend but its parse has not finished.
+  pick('0.000 1 123 Rx d 1 04\n'.repeat(15000));
+  readers[4].finish();
+  assert.equal(pending.length,1);
+  pick('0.000 1 123 Rx d 1 05');
+  readers[5].finish();
+  pending.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.length,0);
+  assert.deepEqual(imported,[2,5]);
+
+  // A later connection takes priority both before load and between batches.
+  pick('0.000 1 123 Rx d 1 06');
+  input.connect(true);
+  readers[6].finish();
+  assert.deepEqual(imported,[2,5]);
+  assert.match(notices.at(-1),/取消日志导入/);
+  input.connect(false);
+  notices.length=0;
+  pick('0.000 1 123 Rx d 1 07\n'.repeat(15000));
+  readers[7].finish();
+  input.connect(true);
+  input.connect(false);
+  pending.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.length,0);
+  assert.deepEqual(imported,[2,5]);
+  assert.match(notices.at(-1),/取消日志导入/);
+});
+
+test('chunked ASC preserves relative time, omitted events, equal-time order and line counts', async () => {
+  const lines=['base hex timestamps relative', ...Array(2045).fill('0.000001 1 123 Rx d 1 FF'),
+    '0.000002 1 ErrorFrame','0.01 2 123 Rx d 1 01','0 1 123 Tx d 1 02',
+    '0.003 1 123 Rx d 2 01', '', '// '+ 'a'.repeat(65537),
+    ...Array(2048).fill('0 1 123 Rx d 1 03'),'0.000004 2 123 Rx d 1 04'];
+  for(const [sep,tail] of [['\n',''],['\r\n','\r\n']]){
+    const text=lines.join(sep)+tail;
+    const stops=[];
+    const result=await P.parseTraceAsync(text,'test.asc',pos=>{stops.push(pos);return true;});
+    assert.deepEqual(result,P.parseTrace(text,'test.asc'));
+    assert.equal(result.meta.lines,lines.length+Number(!!tail));
+    assert.equal(result.meta.unsupported,1);
+    assert.equal(result.meta.skipped,1);
+    assert.ok(Math.abs(result.frames.at(-1).time-0.015051)<1e-12);
+    assert.equal(result.frames[2045].time,result.frames[2046].time);
+    assert.deepEqual(Array.from(result.frames.slice(2045,2047),f=>f.data[0]),[1,2]);
+    assert.ok(stops.length>=2 && stops[1]>stops[0]);
+  }
+});
+
+test('chunked ASC cancellation never returns partial frames', async () => {
+  let stops=0;
+  const text='base dec timestamps absolute\n'+'1 2 291 Rx d 1 10\n'.repeat(10000);
+  const result=await P.parseTraceAsync(text,'cancel.asc',async ()=>++stops<2);
+  assert.equal(stops,2);
+  assert.equal(result,null);
 });

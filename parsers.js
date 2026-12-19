@@ -219,16 +219,23 @@
     return buildTrcFrame(time, channel, tokens[idPos], dir, dlc, byteTokens, 'CAN', base);
   }
 
-  function parseTrace(text, filename) {
+  // One iterator owns time compensation, metadata and file order for the
+  // whole input. Suspend between complete lines, never inside a record.
+  function* traceBatches(text, filename) {
     var fmt = detectFormat(text, filename);
     var trcColumns = fmt === 'trc' ? parseTrcColumns(text) : null;
-    var lines = text.split(/\r?\n/);
+    var start = 0, lines = 0;
     var decimal = fmt === 'asc' && /^\s*base\s+dec\b/im.test(text);
     var relative = fmt === 'asc' && /^\s*base\s+(?:hex|dec)\s+timestamps\s+relative\b/im.test(text);
     var elapsed = 0, compensation = 0;
     var frames = [], skipped = 0, headers = 0, unsupported = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
+    while (start <= text.length) {
+      if (lines && lines % 2048 === 0) yield start / text.length;
+      var end = text.indexOf('\n', start);
+      if (end < 0) end = text.length;
+      var line = text.slice(start, end).trim();  // also strips CR in CRLF
+      start = end + 1;
+      lines++;
       if (!line) continue;
       var f = fmt === 'trc' ? parseTrcLine(line, trcColumns) : parseTraceLine(line, decimal ? 10 : 16);
       // ASC deltas describe the stream before filtering, including
@@ -255,13 +262,27 @@
       meta: {
         filename: filename || '',
         format: fmt,
-        lines: lines.length,
+        lines: lines,
         skipped: skipped,
         headers: headers,
         unsupported: unsupported,
         channels: frames.reduce(function (s, f) { s[f.channel] = 1; return s; }, {})
       }
     };
+  }
+
+  function parseTrace(text, filename) {
+    var batches = traceBatches(text, filename), step;
+    do { step = batches.next(); } while (!step.done);
+    return step.value;
+  }
+
+  async function parseTraceAsync(text, filename, pause) {
+    var batches = traceBatches(text, filename);
+    for (var step = batches.next(); !step.done; step = batches.next()) {
+      if (await pause(step.value) === false) return null;
+    }
+    return step.value;
   }
 
   /* ---------- Shared signal and multiplex layout ---------- */
@@ -1115,6 +1136,7 @@
     switchTxRowId: switchTxRowId,
     enumText: enumText,
     parseTrace: parseTrace,
+    parseTraceAsync: parseTraceAsync,
     parseDatabase: parseDatabase,
     decodeSignal: decodeSignal,
     decodeRawSignal: decodeRawSignal,

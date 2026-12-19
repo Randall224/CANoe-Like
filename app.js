@@ -1138,7 +1138,10 @@
   }
 
   function setLiveConnecting(on) {
+    // A validated connection request supersedes an earlier file choice.
     liveConnecting = on;
+    connectionCancelledImport = on && cancelTraceRead();
+    if (connectionCancelledImport) toast('正在连接，已取消日志导入');
     var locked = on || state.live.on;
     $('liveConnect').disabled = locked;
     $('liveManualBitrate').disabled = locked;
@@ -1175,6 +1178,7 @@
         onStatus: function (st) {
           txHandleCycleStats(st.final, true);
           if (st.state === 'open') {
+            var importNotice = connectionCancelledImport ? '；已取消日志导入' : '';
             startLiveSession(st);
             setLiveConnecting(false);
             hint.className = 'modal-hint ok';
@@ -1182,7 +1186,7 @@
               return c.label + ' ' + c.interface + (c.channel ? ' / ' + c.channel : '') +
                 (c.bitrate ? ' @ ' + c.bitrate + ' bit/s' : '');
             }).join('；');
-            toast('实时总线已连接：' + state.live.channels.map(function (c) { return c.label; }).join(' / '));
+            toast('实时总线已连接：' + state.live.channels.map(function (c) { return c.label; }).join(' / ') + importNotice);
             setTimeout(closeLiveDialog, 350);   // 连上就收起对话框，方便去左栏选信号
           } else if (st.state === 'channel_error') {
             liveChannelFailed(st.channel_key, st.message);
@@ -2140,15 +2144,56 @@
 
   // A later log choice (including a saved trace or Demo) supersedes a
   // pending read. Other file inputs have independent readers.
-  var pendingTraceRead = null;
+  var pendingTraceRead = null, pendingTraceParse = null;
+  var connectionCancelledImport = false;
   function cancelTraceRead() {
-    if (pendingTraceRead && pendingTraceRead.readyState === FileReader.LOADING)
-      pendingTraceRead.abort();
+    var reading = pendingTraceRead && pendingTraceRead.readyState === FileReader.LOADING;
+    var cancelled = !!(pendingTraceParse || reading);
+    if (pendingTraceParse) {
+      pendingTraceParse = null;
+      $('cancelTraceImport').classList.add('hidden');
+    }
+    if (reading) pendingTraceRead.abort();
+    return cancelled;
+  }
+  // FileReader's loadend fires while parsing is suspended. Keep a separate
+  // identity until the entire trace is ready to replace the current one.
+  async function parseLargeAsc(text, name, cb) {
+    var job = {}, source = state.traceFrames, parsed;
+    var button = $('cancelTraceImport'), tasks = new MessageChannel();
+    pendingTraceParse = job;
+    button.textContent = '取消导入 · 0%';
+    button.classList.remove('hidden');
+    try {
+      parsed = await Parsers.parseTraceAsync(text, name, async function (progress) {
+        button.textContent = '取消导入 · ' + Math.floor(progress * 100) + '%';
+        // Queue an ordinary task so input and animation can run between batches.
+        await new Promise(function (resolve) {
+          tasks.port1.onmessage = resolve;
+          tasks.port2.postMessage(null);
+        });
+        return pendingTraceParse === job;
+      });
+    } catch (err) {
+      if (pendingTraceParse === job) toast('日志解析失败：' + err.message, true);
+    } finally {
+      tasks.port1.close();
+      tasks.port2.close();
+      if (pendingTraceParse === job) {
+        pendingTraceParse = null;
+        button.classList.add('hidden');
+      } else parsed = null;
+    }
+    if (parsed && source === state.traceFrames && !state.live.on && !liveConnecting) cb(parsed, name);
   }
   function readTraceFile(file, cb) {
     if (!file) return;
     cancelTraceRead();
-    var reader = pendingTraceRead = readFile(file, cb);
+    var reader = pendingTraceRead = readFile(file, function (text, name) {
+      if (!state.live.on && !liveConnecting && /\.asc$/i.test(name) && text.length >= 256 * 1024)
+        parseLargeAsc(text, name, cb);
+      else cb(Parsers.parseTrace(text, name), name);
+    });
     reader.onloadend = function () {
       if (pendingTraceRead === reader) pendingTraceRead = null;
     };
@@ -2603,9 +2648,9 @@
       });
       e.target.value = '';
     });
+    $('cancelTraceImport').onclick = cancelTraceRead;
     $('fileTrace').addEventListener('change', function (e) {
-      readTraceFile(e.target.files[0], function (text, name) {
-        var parsed = Parsers.parseTrace(text, name);
+      readTraceFile(e.target.files[0], function (parsed, name) {
         if (!parsed.frames.length) {
           toast('未解析到有效报文（' + parsed.meta.skipped + ' 行无法识别；' + parsed.meta.unsupported + ' 行类型未支持）', true);
           return;
