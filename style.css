@@ -475,6 +475,19 @@ body.drawer-signals #selectedPanel {
 }
 .rx-sort:hover, .rx-sort.active { color: var(--accent); }
 .rx-sort.active { font-weight: 600; }
+.rx-pager {
+  display: flex; align-items: center; gap: 4px; flex: none; padding: 3px 6px;
+  border-top: 1px solid var(--border); background: #f6f8fa; color: #52667b;
+  font-size: 11px; font-variant-numeric: tabular-nums; white-space: nowrap; overflow-x: auto;
+}
+.rx-pager :is(button, select) {
+  height: 23px; border: 1px solid #c6d1dd; border-radius: 4px;
+  background: white; font-size: inherit; color: inherit; cursor: pointer;
+}
+.rx-pager button { min-width: 26px; font-size: 16px; line-height: 1; }
+.rx-pager button:disabled { opacity: .45; cursor: default; }
+.rx-pager button:hover:enabled { color: var(--accent); border-color: var(--accent); }
+.rx-pager span { margin-left: auto; }
 .rx-list[data-rx-sort] { display: flex; flex-direction: column; reading-flow: flex-visual; }
 .rx-list[data-rx-sort] > .rx-row { flex: none; }
 .rx-list[data-rx-sort="id-asc"] > .rx-row { order: var(--rx-asc); }

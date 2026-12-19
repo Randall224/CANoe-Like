@@ -89,13 +89,14 @@ function appHarness(savedTx) {
   const input = source.indexOf("$('txList').addEventListener('input'");
   const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
   assert.ok(input > 0 && focus > input);
+  context.Option = function(text, value) { this.text=text; this.value=value; };
   const receive = source.indexOf("$('rxOverwrite').onchange =");
   const limit = source.indexOf("$('rxLimit').onchange =", receive);
   assert.ok(receive > 0 && limit > receive);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
     source.slice(receive, limit) +
-    '  window.rxCache = {rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder};' +
-    '  window.testApi = { traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.rxCache = {rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
+    '  window.testApi = { rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
     now = time;
@@ -1475,4 +1476,53 @@ test('Receive clear and mode changes release detached ID rows without touching h
     assert.equal(api.state.traceFrames,frames);
     assert.equal(api.state.frames.length,1);
   }
+});
+
+test('Receive filters and ranks all ID keys before slicing a page, preserving arrival ties', () => {
+  const {api}=appHarness();
+  const latest=new Map();
+  const add=(key,id,channelKey='a',extended=false)=>latest.set(key,{id,channelKey,extended});
+  add('other',1,'b');
+  for(let i=0;i<600;i++) add('k'+i,1000-i);
+  add('ext',2,'a',true);
+  add('rx',2);
+  add('tx',2);
+  const order=Array.from(latest.keys());
+  const keys=(sort,filter='a')=>Array.from(api.rxDisplayKeys(order,latest,filter,sort));
+  assert.deepEqual(keys('id-asc').slice(0,4),['rx','tx','ext','k599']);
+  assert.deepEqual(keys('id-desc').slice(-3),['rx','tx','ext']);
+  assert.equal(keys('id-asc','all')[0],'other');
+  assert.deepEqual(keys('id-asc','b'),['other']);
+  api.state.db={messages:[{id:2,name:'M2'},{id:1000,name:'M10'}]};
+  api.buildMsgMap();
+  assert.deepEqual(keys('name-desc').slice(0,4),['k0','rx','tx','k1']);
+  assert.deepEqual(keys('name-asc').slice(0,4),['rx','tx','k0','k1']);
+  assert.deepEqual(keys('','all'),Array.from(latest.keys()));
+});
+
+test('Receive paging bounds row references, keeps quiet keys and filters before counting pages', () => {
+  const {api,cache,elements}=appHarness();
+  const pages={length:0,add(){this.length++;},remove(){this.length--;}};
+  elements.set('rxPage',pages);
+  const list={replaceChildren(){}};
+  Object.assign(api.state.live,{on:true,rxFilter:'all'});
+  for (let i=0;i<513;i++) {
+    const key='k'+i;
+    cache.order().push(key);
+    cache.rxLatest.set(key,{channelKey:i%2?'b':'a',id:i});
+  }
+  const first=cache.rxPageKeys(list);
+  assert.equal(first.length,256);
+  assert.equal(pages.length,3);
+  first.forEach(key=>cache.rxRowEls.set(key,{}));
+  cache.changeRxPage(2);
+  assert.deepEqual(Array.from(cache.rxPageKeys(list)),['k512']);
+  assert.equal(cache.rxRowEls.size,0);
+  api.state.live.rxFilter='b';
+  assert.equal(cache.rxPageKeys(list).length,256);
+  assert.equal(pages.length,1);
+  api.state.live.rxFilter='a';
+  assert.equal(cache.rxPageKeys(list)[0],'k0');
+  assert.equal(pages.length,2);
+  assert.equal(cache.rxLatest.size,513);
 });

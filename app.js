@@ -2826,11 +2826,14 @@
     var b = Parsers.muxBranch(msg, f.data);
     return msg.name + (b ? ' · ' + b.label + ' [Mux ' + b.value + ']' : ' · 复用值或长度未知');
   }
-  function rxIdOrderStyle(key) {
+  function rxIdRank(key, desc) {
     // The key's high bit marks an extended frame. Sort by the actual numeric ID,
     // putting standard before extended for equal IDs in either direction.
     var id = (key % 0x80000000) * 2, extended = key >= 0x80000000 ? 1 : 0;
-    return '--rx-asc:' + (id + extended) + ';--rx-desc:' + (-id + extended);
+    return (desc ? -id : id) + extended;
+  }
+  function rxIdOrderStyle(key) {
+    return '--rx-asc:' + rxIdRank(key, false) + ';--rx-desc:' + rxIdRank(key, true);
   }
   function buildRxNameRanks(messages) {
     var names = Array.from(new Set(Array.from(messages, function (msg) { return msg.name; })
@@ -2857,6 +2860,10 @@
     var list = $('rxList');
     if (rxSort) list.dataset.rxSort = rxSort;
     else delete list.dataset.rxSort;
+    if (rxPageCache) {
+      renderReceive(true);
+      if (rxSort || !$('rxFollow').checked) $('rxBody').scrollTop = 0;
+    }
     [['Id', 'ID'], ['Name', 'Name']].forEach(function (pair) {
       var button = $('rxSort' + pair[0]), key = pair[0].toLowerCase();
       var asc = rxSort === key + '-asc', desc = rxSort === key + '-desc';
@@ -3114,7 +3121,7 @@
         totalRx += ch.rxSeen; totalTx += ch.txSeen;
       });
       var prefix = rxOverwrite ? rxOrder.length + ' IDs' : list.querySelectorAll('.rx-row').length + ' 行';
-      if (selected) prefix = selected.label;
+      if (selected) prefix = selected.label + (rxPageCache ? ' · ' + rxPageCache.total + ' IDs' : '');
       $('rxMeta').textContent = prefix + ' ｜ 缓冲 RX ' + rx + ' · TX ' + tx +
         ' ｜ 累计 RX ' + totalRx + ' · TX ' + totalTx;
       $('rxMeta').title = '按所选通道统计页面收到的记录。缓冲含显示窗口前 5 秒，累计从连接开始计算。';
@@ -3167,7 +3174,77 @@
     }
   }
 
+  // Page only the DOM. The latest frame for every quiet ID stays in rxLatest.
+  var RX_PAGE_SIZE = 256, rxPageIndex = 0, rxPageCache = null;
+  function rxDisplayKeys(order, latest, filter, sort) {
+    var keys = filter === 'all' ? order : order.filter(function (key) {
+      var f = latest.get(key);
+      return (f.channelKey || f.channelRaw) === filter;
+    });
+    if (!sort) return keys;
+    // Use the same numeric ranks as the CSS order on small lists. Stable
+    // sort preserves first arrival across directions, channels and pages.
+    var desc = sort.endsWith('-desc'), byId = sort.startsWith('id-');
+    return keys.map(function (key) {
+      var id = Parsers.frameKey(latest.get(key));
+      if (byId) return { key: key, rank: rxIdRank(id, desc) };
+      var msg = state.msgById.get(id), rank = msg && rxNameRanks.get(msg.name);
+      return { key: key, rank: rank == null ? 2147483647 : desc ? -rank : rank };
+    }).sort(function (a, b) { return a.rank - b.rank; }).map(function (entry) { return entry.key; });
+  }
+  function rxPageKeys(list) {
+    var filter = state.live.on ? state.live.rxFilter : 'all';
+    var old = rxPageCache;
+    var reset = !old || old.filter !== filter || old.sort !== rxSort || old.ranks !== rxNameRanks;
+    if (reset || old.count !== rxOrder.length) {
+      var keys = rxDisplayKeys(rxOrder, rxLatest, filter, rxSort);
+      rxPageCache = { keys: keys, count: rxOrder.length, filter: filter, sort: rxSort,
+        ranks: rxNameRanks, total: keys.length };
+      if (reset) rxPageIndex = 0;
+      var pages = Math.ceil(keys.length / RX_PAGE_SIZE);
+      var select = $('rxPage');
+      while (select.length > pages) select.remove(select.length - 1);
+      while (select.length < pages) select.add(new Option('第 ' + (select.length + 1) + ' 页', select.length));
+      $('rxPager').classList.toggle('hidden', pages <= 1);
+      if (!rxSort && $('rxFollow').checked && (reset || keys.length > old.total)) {
+        rxPageIndex = Math.max(0, pages - 1);
+        rxPageCache.scrollEnd = true;
+      }
+    }
+    var cache = rxPageCache;
+    var start = rxPageIndex * RX_PAGE_SIZE;
+    if (cache.start !== start) {
+      cache.start = start;
+      cache.page = cache.keys.slice(start, start + RX_PAGE_SIZE);
+      // Also drop detached nodes when the new page overlaps the old one.
+      var i = 0, changed = false;
+      rxRowEls.forEach(function (row, key) { if (cache.page[i++] !== key) changed = true; });
+      if (changed) { list.replaceChildren(); rxRowEls.clear(); }
+      if (cache.total > RX_PAGE_SIZE) {
+        $('rxPage').selectedIndex = rxPageIndex;
+        $('rxPrev').disabled = !start;
+        $('rxNext').disabled = start + RX_PAGE_SIZE >= cache.total;
+        $('rxRange').textContent = (start + 1) + '–' + (start + cache.page.length) + ' / ' + cache.total + ' IDs';
+      }
+    }
+    return cache.page;
+  }
+  function changeRxPage(index) {
+    if (!rxPageCache || index < 0 || index * RX_PAGE_SIZE >= rxPageCache.total) return;
+    rxPageIndex = index;
+    if (!rxSort && $('rxFollow').checked && index + 1 < $('rxPage').length) {
+      $('rxFollow').checked = false;
+      toast('已取消跟随，勾选「跟随」可返回最新 ID');
+    }
+    renderReceive(true);
+    $('rxBody').scrollTop = 0;
+  }
   function releaseReceiveRows() {
+    if (rxPageCache) {
+      rxPageCache = null;
+      $('rxPage').replaceChildren();
+      $('rxPager').classList.add('hidden');
+    }
     // Removing the markup alone leaves detached rows and their frames in the map.
     rxRowEls.clear();
     rxLatest.clear();
@@ -3203,7 +3280,8 @@
     }
     var empty = list.querySelector('.rx-empty');
     if (empty) empty.remove();
-    rxOrder.forEach(function (key) {
+    var visible = rxOrder.length > RX_PAGE_SIZE ? rxPageKeys(list) : rxOrder;
+    visible.forEach(function (key) {
       var f = rxLatest.get(key), id = Parsers.frameKey(f);
       var msg = state.msgById.get(id), expanded = rxIdExpanded.has(key);
       var row = rxRowEls.get(key);
@@ -3265,7 +3343,10 @@
     });
     // 只在新增 ID 行时滚到底：每 tick 写 scrollTop 会强制布局，
     // 高帧率下白白吃掉主线程，反过来拖慢帧处理。
-    if (!rxSort && $('rxFollow').checked && rxOrder.length !== rxLastOrderLen) {
+    if (rxPageCache && rxPageCache.scrollEnd) {
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;
+      rxPageCache.scrollEnd = false;
+    } else if (!rxPageCache && !rxSort && $('rxFollow').checked && rxOrder.length !== rxLastOrderLen) {
       list.scrollTop = list.scrollHeight;
     }
     rxLastOrderLen = rxOrder.length;
@@ -4481,7 +4562,16 @@
     };
     $('rxSortId').onclick = function () { toggleRxSort('id'); };
     $('rxSortName').onclick = function () { toggleRxSort('name'); };
-    $('rxFollow').onchange = function () { renderReceive(); };
+    $('rxPrev').onclick = function () { changeRxPage(rxPageIndex - 1); };
+    $('rxNext').onclick = function () { changeRxPage(rxPageIndex + 1); };
+    $('rxPage').onchange = function () { changeRxPage(this.selectedIndex); };
+    $('rxFollow').onchange = function () {
+      if (this.checked && !rxSort && rxPageCache) {
+        rxPageIndex = Math.max(0, $('rxPage').length - 1);
+        rxPageCache.scrollEnd = true;
+      }
+      renderReceive();
+    };
     bindBookmarks();
     $('traceReturn').onclick = function () { locateRow(pinnedFrame); };
     $('clearPin').onclick = clearTracePin;

@@ -233,11 +233,11 @@
               <span class="rx-channel-info" id="rxChannelInfo" title="当前接收帧来自哪条 CAN 通道">通道：--</span>
               <label class="inline hidden" id="rxChannelFilterWrap" title="按通道过滤接收列表（实时多通道或多通道日志）">通道 <select id="rxChannelFilter"></select></label>
               <span class="view-actions">
-                <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
+                <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化。超过 256 行分页显示，实时切回覆盖时从当前缓冲区重建"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
                 <span class="view-action-sep"></span>
                 <label class="inline" title="逐帧模式最多保留多少行报文（默认 2000；过大可能卡顿）">报文容量 <input type="number" id="rxLimit" value="2000" min="100" max="10000" step="100"></label>
                 <span class="view-action-sep"></span>
-                <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID）；取消后可停在任意位置查看旧数据；按 ID 或名称排序时暂不自动滚动，不影响接收或播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
+                <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID，手动翻回旧页会取消跟随）；取消后可停在任意位置查看旧数据；按 ID 或名称排序时暂不自动滚动，不影响接收或播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
                 <span class="view-action-sep"></span>
                 <button class="view-btn rx-clear" id="rxClear" title="清空 Receive 列表：已停发的报文行一并清掉，还在收发的随新帧重新出现">Clear</button>
                 <span class="view-action-sep"></span>
@@ -253,6 +253,12 @@
             <div class="view-body rx-body" id="rxBody">
               <div class="rx-head"><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整通道列宽（双击恢复默认）"></i></span><span data-col="dir">方向<i class="col-resizer" data-resize-col="rx:dir" title="拖动调整方向列宽（双击恢复默认）"></i></span><span></span><span data-col="id"><button type="button" id="rxSortId" class="rx-sort" title="按 ID 升序、降序、原顺序切换（仅改变显示）" aria-label="ID：当前为原顺序">ID</button><i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name"><button type="button" id="rxSortName" class="rx-sort" title="按名称升序、降序、原顺序切换（仅改变显示）" aria-label="Name：当前为原顺序">Name</button><i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>
               <div class="rx-list" id="rxList"></div>
+            </div>
+            <div class="rx-pager hidden" id="rxPager" role="group" aria-label="按 ID 覆盖分页">
+              <button type="button" id="rxPrev" aria-label="上一页" title="上一页">‹</button>
+              <select id="rxPage" aria-label="选择报文页"></select>
+              <button type="button" id="rxNext" aria-label="下一页" title="下一页">›</button>
+              <span id="rxRange" title="当前范围 / 筛选后的 ID 行数，其他页仍持续更新"></span>
             </div>
           </div>
           <div class="right-split right-split-v hidden" id="rightSplitV" title="拖动调整 Receive / Transmit 的宽度"></div>
