@@ -1242,6 +1242,7 @@
         onStats: function (s) {
           txHandleCycleStats(s.tx_cycle);
           var L = state.live;
+          L.lastStatsWall = performance.now();
           L.rate = s.fps || 0;
           L.dropped = s.dropped || 0;
           L.txDropped = s.tx_dropped || 0;
@@ -1400,20 +1401,36 @@
     });
   }
 
+  // Display freshness only. Traffic and statistics arrive independently.
+  function statsNotice(L, now) {
+    if (L.lastStatsWall === null)
+      return L.link && L.link.supportsBusStats ? '等待统计' : '桥接不支持总线统计';
+    return now - L.lastStatsWall > 3000 ? '统计未更新（上次值）' : '';
+  }
+
   function renderBusHealth(L) {
     var panel = $('busHealth');
     if (!panel || panel.hidden) return;
     function count(value) {
       return Number.isFinite(value) ? value : '未知';
     }
+    var now = performance.now(), notice = statsNotice(L, now);
     var rows = L.channels.map(function (ch) {
       var c = L.channelStats.find(function (entry) { return entry.key === ch.key; }) || {};
       var pending = txPendingAcks.filter(function (a) { return a.channelKey === ch.key; }).length;
       var failed = ch.state === 'error';
-      var quiet = ch.lastRxWall != null && performance.now() - ch.lastRxWall > 3000;
-      var status = failed ? '已断开' : quiet ? '无接收' : c.key ? '已连接' : '等待统计';
+      var quiet = ch.lastRxWall != null && now - ch.lastRxWall > 3000;
+      var errors = c.recv_errors ?? (L.channels.length === 1 ? L.recvErrors : 0);
+      var status = failed ? '已断开' : quiet ? '无接收' : '';
+      var detail = notice;
+      if (!detail && !c.key)
+        detail = L.link && L.link.supportsBusStats ? '等待通道统计' : '桥接不支持通道统计';
+      if (!failed && detail) status += (status ? '<br>' : '') + detail;
+      if (Number.isFinite(errors) && errors > 0)
+        status += (status ? '<br>' : '') + '累计接收异常 ' + errors;
+      if (!status) status = '已连接';
       return '<tr><th scope="row" title="' + escapeHtml(txBusFullLabel(ch)) + '">' + escapeHtml(ch.label) +
-        '</th><td class="' + (failed || quiet ? 'health-alert' : '') + '">' + status +
+        '</th><td class="' + (failed || quiet || errors > 0 || (notice && L.lastStatsWall != null) ? 'health-alert' : '') + '">' + status +
         '</td><td>' + count(c.total) + '</td><td>' + count(c.rx_queue) +
         '</td><td class="' + (c.dropped ? 'health-alert' : '') + '">' + count(c.dropped) +
         '</td><td>' + count(c.tx_confirmed) + '</td><td>' + pending +
@@ -1436,18 +1453,24 @@
     if (!el || !L.on) return;
     renderBusHealth(L);
     var oldBridge = !(L.link && L.link.supportsBusStats);
-    var now = performance.now(), stale = false;
+    var now = performance.now(), notice = statsNotice(L, now);
+    var stale = !!notice && L.lastStatsWall != null;
+    var prefix = notice ? notice + ' · ' : '';
+    var recvErrors = L.recvErrors || (L.channelStats || []).reduce(function (sum, c) {
+      return sum + (c.recv_errors || 0);
+    }, 0);
+    if (recvErrors) prefix += '累计接收异常 ' + recvErrors + ' · ';
     if ((L.channels || []).length > 1) {
       var byKey = {};
       (L.channelStats || []).forEach(function (c) { byKey[c.key] = c; });
       var segments = L.channels.map(function (ch) {
         var c = byKey[ch.key] || {};
-        var seg = ch.label + ' Rx ' + (c.total || 0) + ' · ' + (c.fps || 0) + '/s · 负载 ' +
+        var seg = ch.label + ' Rx ' + (c.total ?? '--') + ' · ' + (c.fps ?? '--') + '/s · 负载 ' +
           (typeof c.load_pct === 'number' ? c.load_pct + '%' : '--');
         if (c.dropped) seg += ' · 丢 ' + c.dropped;
         if (c.tx_dropped) seg += ' · Tx 记录丢 ' + c.tx_dropped;
         if (c.errors) seg += ' · 错误帧 ' + c.errors;
-        if (c.recv_errors) seg += ' · recv异常 ' + c.recv_errors;
+        if (c.recv_errors) seg += ' · 累计接收异常 ' + c.recv_errors;
         var quiet = ch.lastRxWall == null ? 0 : (now - ch.lastRxWall) / 1000;
         if (ch.state === 'error') seg += ' · 已断开';
         else if (quiet > 1) seg += ' · 距上次 Rx ' + quiet.toFixed(1) + 's';
@@ -1457,42 +1480,42 @@
       if (L.rejected) segments.push('未知通道拒收 ' + L.rejected);
       if (L.queueMax) segments.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
       if (L.trimmedSession) segments.push('会话截断 ' + L.trimmedSession);
-      el.textContent = segments.join(' | ');
-      el.title = L.channels.map(function (ch) {
+      el.textContent = prefix + segments.join(' | ');
+      el.title = prefix + L.channels.map(function (ch) {
         var c = byKey[ch.key] || {};
-        return ch.label + '：' + txBusFullLabel(ch) + '，Rx ' + (c.total || 0) +
-          '，' + (c.fps || 0) + '/s，负载 ' +
+        return ch.label + '：' + txBusFullLabel(ch) + '，Rx ' + (c.total ?? '--') +
+          '，' + (c.fps ?? '--') + '/s，负载 ' +
           (typeof c.load_pct === 'number' ? c.load_pct + '%' : '--') +
-          '，丢弃 ' + (c.dropped || 0) + '，错误帧 ' + (c.errors || 0) +
-          '，队列峰 ' + (c.queue_peak || 0);
+          '，丢弃 ' + (c.dropped ?? '--') + '，错误帧 ' + (c.errors ?? '--') +
+          '，队列峰 ' + (c.queue_peak ?? '--');
       }).join('\n') + '\n总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
         '\n缓冲：窗口 ' + L.frames.length + ' 帧 / 会话 ' + L.session.length + ' 帧';
-      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || stale ||
+      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || recvErrors || stale ||
         (L.loadPct != null && L.loadPct >= 70) ||
         L.channels.some(function (ch) { return ch.state === 'error'; })));
       return;
     }
-    var parts = ['Rx ' + L.totalRx, L.rate + '/s'];
+    var parts = L.lastStatsWall === null ? ['Rx --', '--/s'] : ['Rx ' + L.totalRx, L.rate + '/s'];
     parts.push(L.loadPct != null ? '负载 ' + L.loadPct + '%'
       : '负载 --' + (oldBridge ? '（桥接旧版）' : ''));
     if (L.dropped) parts.push('桥接丢 ' + L.dropped);
     if (L.txDropped) parts.push('Tx 记录丢 ' + L.txDropped);
     if (L.busErrors) parts.push('错误帧 ' + L.busErrors);
-    if (L.recvErrors) parts.push('recv异常 ' + L.recvErrors);
     if (L.rejected) parts.push('未知通道拒收 ' + L.rejected);
     if (L.queueMax) parts.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
     if (L.trimmedSession) parts.push('会话截断 ' + L.trimmedSession);
     var age = (now - L.lastRxWall) / 1000;
     if (age > 1) parts.push('距上次 Rx ' + age.toFixed(1) + 's');
-    el.textContent = parts.join(' · ');
-    el.title = '总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
+    if (age > 3) parts.unshift('无接收');
+    el.textContent = prefix + parts.join(' · ');
+    el.title = prefix + '总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
       (L.bitrate ? '，波特率 ' + L.bitrate + ' bit/s' : '') +
       '\n桥接丢弃：桥接队列满被丢的帧（真丢失）' +
       '\n队列峰：统计窗内桥接推送队列峰值，接近上限说明页面处理跟不上' +
       '\n缓冲：窗口 ' + L.frames.length + ' 帧（滚动截断 ' + L.trimmedWindow +
       '，正常）/ 会话 ' + L.session.length + ' 帧（上限截断 ' + L.trimmedSession + '）' +
       (oldBridge ? '\n桥接版本旧，无负载/错误帧统计，请重新下载 bridge.zip 并重启桥接' : '');
-    el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || age > 3 ||
+    el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || recvErrors || stale || age > 3 ||
       (L.loadPct != null && L.loadPct >= 70)));
   }
 
@@ -1529,6 +1552,7 @@
     state.live.queue = 0; state.live.queuePeak = 0; state.live.queueMax = 0;
     state.live.trimmedWindow = 0; state.live.trimmedSession = 0;
     state.live.latestTime = 0;
+    state.live.lastStatsWall = null;
     state.live.lastRxWall = performance.now();
     state.live.channels.forEach(function (c) { c.lastRxWall = state.live.lastRxWall; });
     state.frames = state.live.frames;

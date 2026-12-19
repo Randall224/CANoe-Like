@@ -1620,3 +1620,43 @@ test('chunked ASC cancellation never returns partial frames', async () => {
   assert.equal(stops,2);
   assert.equal(result,null);
 });
+
+test('live health distinguishes missing, stale and recovered stats from RX silence and cumulative errors', () => {
+  for (const count of [1,2]) {
+    const {api,step,elements}=appHarness(), l=api.state.live;
+    l.on=true;
+    l.channels=api.normalizeLiveChannels(Array.from({length:count},()=>({})));
+    l.link={supportsBusStats:false};
+    l.lastStatsWall=null;
+    api.updateLiveStatsBar();
+    const bar=elements.get('statusFrames'), rows=elements.get('busHealthRows');
+    assert.match(rows.innerHTML,/不支持/);
+    l.link.supportsBusStats=true;
+    api.updateLiveStatsBar();
+    assert.match(bar.textContent,/等待统计/);
+    assert.doesNotMatch(bar.textContent,/Rx 0/);
+    l.lastStatsWall=0;
+    l.channelStats=l.channels.map(c=>({key:c.key,total:0,fps:0,recv_errors:0}));
+    let warn;
+    bar.classList.toggle=(name,on)=>{if(name==='status-warn')warn=on;};
+    api.updateLiveStatsBar();
+    assert.equal(warn,false);
+    assert.match(bar.textContent,/Rx 0/);
+    l.channelStats.at(-1).recv_errors=4;
+    l.recvErrors=4;
+    api.updateLiveStatsBar();
+    assert.equal(warn,true);
+    assert.match(rows.innerHTML,/累计接收异常 4/);
+    l.recvErrors=l.channelStats.at(-1).recv_errors=0;
+    step(3200);
+    api.liveOnFrames([{t:3.2,ch:0,dir:'Rx'}]);
+    api.updateLiveStatsBar();
+    assert.equal(warn,true);
+    assert.match(rows.innerHTML,/统计未更新/);
+    assert.doesNotMatch(rows.innerHTML,/已断开/);
+    l.lastStatsWall=3200;
+    api.updateLiveStatsBar();
+    assert.equal(warn,false);
+    assert.doesNotMatch(bar.textContent,/统计未更新/);
+  }
+});
