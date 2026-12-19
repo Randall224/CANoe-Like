@@ -201,7 +201,13 @@
                 <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
               </div>
             </div>
+            <button class="play-btn hidden" id="traceAtCursor" title="定位信号通道上不晚于游标 A 的最后一帧（所有 ID）">A → 逐帧</button>
             <button class="play-btn" id="btnFullscreen"><span class="ic">⛶</span><span class="lbl">全屏</span></button>
+          </div>
+          <div class="hidden" id="tracePin">
+            <span id="tracePinText" role="status"></span>
+            <button class="play-btn" id="traceReturn">返回原帧</button>
+            <button class="play-btn" id="clearPin" aria-label="清除定位标记">×</button>
           </div>
           <div class="view-body image-body">
     <div class="canvas-wrap" id="canvasWrap">

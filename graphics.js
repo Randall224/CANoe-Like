@@ -573,6 +573,8 @@
     marker(this.cursorA, '#d81b60', 'A ' + fmtTime(this.cursorA, span));
     marker(this.cursorB, '#00838f', 'B ' + fmtTime(this.cursorB, span));
 
+    marker(this.traceTime, '#6441bc', null);
+
     // hover tooltip: only when a cursor mode is active（不再画随鼠标移动的虚线游标）
     if (this.cursorMode && this.hoverX != null && this.hoverX >= L && this.hoverX <= R) {
       var ht = this.xToTime(this.hoverX);

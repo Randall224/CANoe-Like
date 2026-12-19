@@ -90,7 +90,7 @@ function appHarness(savedTx) {
   const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
   assert.ok(input > 0 && focus > input);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
-    '  window.testApi = { sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, notices, storage, elements, step(time) {
     now = time;
@@ -1276,4 +1276,32 @@ test('session summary joins by bus key, keeps missing metrics unknown and exclud
   assert.match(text,/裁剪 45 帧/);
   assert.match(text,/适配器丢帧未知/);
   assert.doesNotMatch(text,/secret payload/);
+});
+
+test('trace links require exact frame identity, signal, bus, ID kind and payload shape', () => {
+  const {api}=appHarness();
+  const sig={...signal(8),messageId:291,messageDlc:1};
+  const a={id:291,channel:1,time:1,data:[5]};
+  const b={...a,channel:2}, c={...a,data:[8]}, d={...a,extended:true}, e={...a,data:[]};
+  Object.assign(api.state,{frames:[a,b,c,d,e],traceAll:true,traceChannel:1,activeSeries:[{sig}]});
+  assert.equal(api.traceMatch(a).value,5);
+  assert.equal(api.traceMatch(c).value,8);
+  assert.match(api.traceMatch(b).error,/通道/);
+  for (const f of [d,e,{...a},null]) assert.ok(api.traceMatch(f).error);
+  api.state.activeSeries=[];
+  assert.ok(api.traceMatch(a).error);
+  api.state.live.on=true;
+  assert.ok(api.traceMatch(a).error);
+});
+
+test('cursor targets the last chronological frame on the analysis bus, never another bus or a future frame', () => {
+  const {api}=appHarness();
+  const a={channel:1,time:1}, b={channel:2,time:1}, c={channel:1,time:1};
+  Object.assign(api.state,{frames:[a,b,c,{channel:2,time:2}],traceAll:true,traceChannel:1});
+  assert.equal(api.traceAt(.9),null);
+  assert.equal(api.traceAt(1),c);
+  assert.equal(api.traceAt(2),c);
+  api.state.traceChannel=2;
+  assert.equal(api.traceAt(1.5),b);
+  assert.equal(api.traceAt(null),null);
 });

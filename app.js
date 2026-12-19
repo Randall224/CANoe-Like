@@ -366,6 +366,7 @@
     state.allSeries = Parsers.buildSeries(frames, signals);
   }
   function updatePlot(keepView) {
+    clearTracePin();
     state.activeSeries = state.allSeries.filter(function (sr) {
       var item = state.selectedSigs.get(sigKey(sr.sig.messageId, signalToken(sr.sig)));
       return !!item && item.visible;
@@ -379,6 +380,7 @@
   }
   function updateCursorLabels() {
     var a = view.cursorA, b = view.cursorB, mode = view.cursorMode;
+    $('traceAtCursor').classList.toggle('hidden', state.live.on || a == null);
     $('cursorDelta').textContent = (mode === 'B' && a != null && b != null) ? Math.abs(b - a).toFixed(6) + ' s' : '--';
     $('chipA').classList.toggle('active', mode === 'A');
     $('chipB').classList.toggle('active', mode === 'B');
@@ -693,6 +695,7 @@
     rb.dataset.tip = label + ' · 打开总线连接设置';
   }
   function setLiveUI(on) {
+    $('traceAtCursor').classList.toggle('hidden', on || view.cursorA == null);
     $('healthToggle').classList.toggle('hidden', !on);
     $('busHealth').hidden = true;
     $('healthToggle').setAttribute('aria-expanded', 'false');
@@ -1485,6 +1488,7 @@
   }
 
   function startLiveSession(info) {
+    clearTracePin();
     stopPlayback(false);
     state.frozenMeta = null;
     setTraceChannels([]);
@@ -2841,6 +2845,82 @@
       button.setAttribute('aria-label', pair[1] + '：' + (asc ? '升序' : desc ? '降序' : '未排序') + '，点击切换排序');
     });
   }
+  // A frame pin is independent of playback and A/B sample-and-hold cursors.
+  var pinnedFrame = null;
+  function traceMatch(f) {
+    if (state.live.on || !f || !Number.isFinite(f.time))
+      return { error: '仅可定位离线逐帧记录' };
+    var index = lowerBoundTime(state.frames, f.time);
+    while (index < state.frames.length && state.frames[index].time === f.time && state.frames[index] !== f) index++;
+    if (state.frames[index] !== f) return { error: '该帧已不在当前日志中' };
+    if ((f.channel == null ? 1 : f.channel) !== state.traceChannel)
+      return { error: '波形使用其他通道，请先选择 ' + rxChannelLabel(f) + ' 再定位' };
+    var key = Parsers.frameKey(f);
+    for (var i = 0; i < state.activeSeries.length; i++) {
+      var sig = state.activeSeries[i].sig;
+      if (sig.messageId !== key) continue;
+      var value = frameValue(sig, f);
+      if (Number.isFinite(value)) return { index: index, sig: sig, value: value };
+    }
+    return { error: '该帧无匹配波形，请勾选能解码此帧的信号' };
+  }
+  function traceAt(t) {
+    if (state.live.on || !Number.isFinite(t)) return null;
+    for (var i = upperBoundTime(state.frames, t) - 1; i >= 0; i--) {
+      var f = state.frames[i];
+      if ((f.channel == null ? 1 : f.channel) === state.traceChannel) return f;
+    }
+    return null;
+  }
+  function openTracePane(id) {
+    var R = state.right;
+    if (document.body.classList.contains('focus-mode')) exitFocusForLayout();
+    if (R.compact.matches) R.tab = id;
+    else {
+      R.selected[id] = true;
+      R.minimized[id] = false;
+      if (R.maximized !== id) R.maximized = null;
+    }
+    applyRightLayout();
+  }
+  function clearTracePin() {
+    if (!pinnedFrame) return;
+    pinnedFrame = null;
+    view.traceTime = null;
+    $('tracePin').classList.add('hidden');
+    view.scheduleRender();
+  }
+  function locateWave(f) {
+    if (state.live.on || rxOverwrite) return;
+    var match = traceMatch(f);
+    if (match.error) return toast(match.error, true);
+    pinnedFrame = f;
+    var span = view.viewEnd - view.viewStart;
+    if (f.time < view.viewStart || f.time > view.viewEnd) {
+      view.viewStart = f.time - span / 2;
+      view.viewEnd = view.viewStart + span;
+    }
+    view.traceTime = f.time;
+    var text = rxChannelLabel(f) + ' · ' + hexId(Parsers.frameKey(f)) + ' · #' + (match.index + 1) +
+      ' · ' + f.time.toFixed(6) + ' s · ' + signalLabel(match.sig) + ' ' + Parsers.formatValue(match.sig, match.value);
+    $('tracePinText').textContent = $('tracePinText').title = text;
+    $('tracePin').classList.remove('hidden');
+    openTracePane('image');
+    $('traceReturn').focus({ preventScroll: true });
+    view.scheduleRender();
+  }
+  function locateRow(f) {
+    if (state.live.on) return;
+    if (rxOverwrite) return toast('请先在 Receive 取消「按 ID 覆盖」', true);
+    if (!f) return toast('游标 A 之前没有该通道的帧', true);
+    var rid = rxIds.get(f);
+    var row = rid && $('rxList').querySelector('[data-rid="' + rid + '"]');
+    if (!row || rxChronSource !== state.frames || rxFrameById.get(rid) !== f)
+      return toast('该帧不在逐帧列表中，请检查播放进度、清空记录或容量', true);
+    openTracePane('receive');
+    row.scrollIntoView({ block: 'center', inline: 'nearest' });
+    row.querySelector('.trace-link').focus({ preventScroll: true });
+  }
   function rxRowHtml(f) {
     var key = Parsers.frameKey(f), msg = state.msgById.get(key);
     var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
@@ -2848,7 +2928,9 @@
     var html = '<div class="rx-row' + (rxDir(f) === 'Tx' ? ' rx-row-tx' : '') +
       '" data-rid="' + rid + '" data-dir="' + rxDir(f) + '" data-channel-key="' +
       escapeHtml(f.channelKey || f.channelRaw || '') + '" style="' + rxRowOrderStyle(key, msg) + '">' +
-      '<div class="rx-main"><span class="rx-time">' + f.time.toFixed(3) + '</span>' +
+      '<div class="rx-main">' + (state.live.on ? '<span class="rx-time">' + f.time.toFixed(3) + '</span>' :
+        '<button class="rx-time trace-link" title="定位波形 · ' + f.time.toFixed(6) + ' s" aria-label="定位波形 ' +
+        escapeHtml(rxChannelLabel(f)) + ' ' + f.time.toFixed(6) + ' s">' + f.time.toFixed(3) + '</button>') +
       '<span class="rx-channel" title="' + escapeHtml(rxChannelTitle(f)) + '">' +
       escapeHtml(rxChannelLabel(f)) + '</span>' + rxDirHtml(f) +
       '<span class="rx-toggle' + (sigs.length ? '' : ' empty') + '">' +
@@ -2943,7 +3025,7 @@
     }
     var shown = list.children.length;
     var shownTx = list.querySelectorAll ? list.querySelectorAll('.rx-row[data-dir="Tx"]').length : 0;
-    $('rxMeta').textContent = shown + ' / ' + end + ' frames' + (shownTx ? ' · TX ' + shownTx : '');
+    $('rxMeta').textContent = shown + ' / ' + end + ' frames' + (!state.live.on && shown ? ' · 点击时间定位波形' : '') + (shownTx ? ' · TX ' + shownTx : '');
     if (!shown) {
       list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
     } else if (!rxSort && $('rxFollow').checked) {
@@ -4234,7 +4316,12 @@
     $('rxSortId').onclick = function () { toggleRxSort('id'); };
     $('rxSortName').onclick = function () { toggleRxSort('name'); };
     $('rxFollow').onchange = function () { renderReceive(); };
+    $('traceReturn').onclick = function () { locateRow(pinnedFrame); };
+    $('clearPin').onclick = clearTracePin;
+    $('traceAtCursor').onclick = function () { locateRow(traceAt(view.cursorA)); };
     $('rxList').onclick = function (e) {
+      var link = e.target.closest && e.target.closest('.trace-link');
+      if (link) return locateWave(rxFrameById.get(Number(link.closest('.rx-row').dataset.rid)));
       var tog = e.target.closest && e.target.closest('.rx-toggle');
       if (!tog || tog.classList.contains('empty')) return;
       var row = tog.closest('.rx-row');

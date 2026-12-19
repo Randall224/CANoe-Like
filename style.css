@@ -928,3 +928,8 @@ body .view-switch.active:focus-visible { outline-color: white; }
 #summaryDialog form { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
 #summaryNote { flex: 1; }
 #summaryCopy { background: var(--accent); color: white; }
+
+.trace-link { font: inherit; background: transparent; border: 0; color: #075d92; text-decoration: underline dotted; text-underline-offset: 3px; text-align: left; padding: 2px 0; }
+.trace-link:hover, .rx-row:has(.trace-link:focus) .rx-main { background: #e8f2ff; }
+#tracePin { display: flex; align-items: center; gap: 6px; padding: 4px 8px; background: #f3f0ff; border-left: 3px solid #6441bc; color: #4b318d; }
+#tracePinText { flex: 1; overflow: hidden; white-space: nowrap; text-overflow: ellipsis; font: 11px var(--mono); }
