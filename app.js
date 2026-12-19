@@ -1479,7 +1479,7 @@
       });
       if (L.rejected) segments.push('未知通道拒收 ' + L.rejected);
       if (L.queueMax) segments.push('队列峰 ' + L.queuePeak + '/' + L.queueMax);
-      if (L.trimmedSession) segments.push('会话截断 ' + L.trimmedSession);
+      if (L.trimmedSession) prefix += '会话截断 ' + L.trimmedSession + ' · ';
       el.textContent = prefix + segments.join(' | ');
       el.title = prefix + L.channels.map(function (ch) {
         var c = byKey[ch.key] || {};

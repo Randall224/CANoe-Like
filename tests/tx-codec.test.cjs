@@ -940,13 +940,18 @@ test('live stats bar shows load/drops/errors and flags old bridge', () => {
 });
 
 test('live session trim is chunked and counted', () => {
-  const { api } = appHarness();
+  const { api, elements } = appHarness();
   const L = api.state.live;
   L.on = true; L.frames = []; L.session = new Array(308192).fill({ time: 0 });
   L.link = { supportsTxStats: true };
   api.liveOnFrames([{ t: 1, id: 0x123, ext: false, dlc: 1, data: [1], ch: 0, dir: 'Rx' }]);
   assert.equal(L.session.length, 300000);
   assert.equal(L.trimmedSession, 8193);
+  L.channels = api.normalizeLiveChannels([{}, {}]);
+  api.updateLiveStatsBar();
+  const bar = elements.get('statusFrames');
+  assert.match(bar.textContent, /^会话截断 8193.*CAN1 Rx/);
+  assert.match(bar.title, /会话截断 8193/);
   assert.equal(L.frames.length, 1);
 });
 
