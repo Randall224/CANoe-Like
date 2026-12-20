@@ -357,10 +357,39 @@
     }
     return state.traceAll ? state.traceChannel : null;
   }
+  // A live frame array is append-only except for prefix trims. Key by the
+  // array itself so a new connection cannot inherit old channel samples.
+  var liveSeries = new WeakMap();
+  function liveWaveforms(frames, signals, channel) {
+    var base = state.live.trimmedWindow, prev = liveSeries.get(frames);
+    var start = prev ? prev.end - base : 0;
+    var reuse = start > 0 && start <= frames.length && prev.channel === channel &&
+      prev.series.length === signals.length &&
+      signals.every(function (sig, i) { return sig === prev.series[i].sig; });
+    if (!reuse) start = 0;
+    var added = Parsers.buildSeries(start ? frames.slice(start) : frames, signals,
+      { channel: channel, base: base + start });
+    if (reuse) {
+      added.forEach(function (sr, i) {
+        var points = prev.series[i].points, drop = 0;
+        // Time is not a frame identity: equal and late frames are valid.
+        while (drop < points.length && points[drop].arrival < base) drop++;
+        if (drop) points.splice(0, drop);
+        for (var j = 0; j < sr.points.length; j++) points.push(sr.points[j]);
+      });
+      added = prev.series;
+    }
+    liveSeries.set(frames, { end: base + frames.length, channel: channel, series: added });
+    return added;
+  }
   function rebuildSeries() {
     var signals = state.db ? state.db.signals : [];
     if (state.live.on) signals = Array.from(state.selectedSigs.values(), function (item) { return item.sig; });
     var channel = analysisChannel();
+    if (state.live.on) {
+      state.allSeries = liveWaveforms(state.frames, signals, channel);
+      return;
+    }
     var frames = channel == null || !signals.length ? state.frames :
       state.frames.filter(function (f) { return f.channel === channel; });
     state.allSeries = Parsers.buildSeries(frames, signals);
@@ -1448,7 +1477,7 @@
   // 前端截断 / 缓冲占用 / 距上一帧。判断口径：
   //   负载高 + 桥接丢弃涨 = 桥接或页面跟不上；负载不高但距上次 Rx 变长
   //   = 总线本身没帧或驱动停摆；错误帧涨 = 物理层/波特率问题；
-  //   窗口截断是正常滚动，会话截断才是早期数据被丢。
+  //   显示窗口和冻结会话分别裁剪，均不计入桥接丢弃。
   function updateLiveStatsBar() {
     var L = state.live, el = $('statusFrames');
     if (!el || !L.on) return;
@@ -1456,7 +1485,8 @@
     var oldBridge = !(L.link && L.link.supportsBusStats);
     var now = performance.now(), notice = statsNotice(L, now);
     var stale = !!notice && L.lastStatsWall != null;
-    var prefix = notice ? notice + ' · ' : '';
+    var shortWindow = L.windowCutTime != null && L.windowCutTime >= visibleStart(L);
+    var prefix = (shortWindow ? '窗口不全（20 万帧上限） · ' : '') + (notice ? notice + ' · ' : '');
     var recvErrors = L.recvErrors || (L.channelStats || []).reduce(function (sum, c) {
       return sum + (c.recv_errors || 0);
     }, 0);
@@ -1491,7 +1521,7 @@
           '，队列峰 ' + (c.queue_peak ?? '--');
       }).join('\n') + '\n总线负载为估算（经典 CAN 帧长+填充位 / 波特率，收+发）' +
         '\n缓冲：窗口 ' + L.frames.length + ' 帧 / 会话 ' + L.session.length + ' 帧';
-      el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || recvErrors || stale ||
+      el.classList.toggle('status-warn', !!(shortWindow || L.dropped || L.txDropped || L.rejected || L.busErrors || recvErrors || stale ||
         (L.loadPct != null && L.loadPct >= 70) ||
         L.channels.some(function (ch) { return ch.state === 'error'; })));
       return;
@@ -1514,9 +1544,9 @@
       '\n桥接丢弃：桥接队列满被丢的帧（真丢失）' +
       '\n队列峰：统计窗内桥接推送队列峰值，接近上限说明页面处理跟不上' +
       '\n缓冲：窗口 ' + L.frames.length + ' 帧（滚动截断 ' + L.trimmedWindow +
-      '，正常）/ 会话 ' + L.session.length + ' 帧（上限截断 ' + L.trimmedSession + '）' +
+      '）/ 会话 ' + L.session.length + ' 帧（上限截断 ' + L.trimmedSession + '）' +
       (oldBridge ? '\n桥接版本旧，无负载/错误帧统计，请重新下载 bridge.zip 并重启桥接' : '');
-    el.classList.toggle('status-warn', !!(L.dropped || L.txDropped || L.rejected || L.busErrors || recvErrors || stale || age > 3 ||
+    el.classList.toggle('status-warn', !!(shortWindow || L.dropped || L.txDropped || L.rejected || L.busErrors || recvErrors || stale || age > 3 ||
       (L.loadPct != null && L.loadPct >= 70)));
   }
 
@@ -1552,7 +1582,7 @@
     state.live.loadPct = null; state.live.busErrors = 0; state.live.recvErrors = 0;
     state.live.queue = 0; state.live.queuePeak = 0; state.live.queueMax = 0;
     state.live.trimmedWindow = 0; state.live.trimmedSession = 0;
-    state.live.latestTime = 0;
+    state.live.latestTime = 0; state.live.windowCutTime = null;
     state.live.lastStatsWall = null;
     state.live.lastRxWall = performance.now();
     state.live.channels.forEach(function (c) { c.lastRxWall = state.live.lastRxWall; });
@@ -1784,6 +1814,25 @@
     renderSelected();
     renderReceive(true);
   }
+  // Times are in seconds at microsecond resolution. Keep equal-time frames
+  // on the inclusive left edge even if floating subtraction rounds up.
+  function visibleStart(L) {
+    return L.latestTime - (L.window || 10) - 1e-9;
+  }
+  function limitLiveWindow(L) {
+    var arr = L.frames, required = arr.length - 200000;
+    if (required <= 0) return;
+    var edge = visibleStart(L), target = arr.length - 150000, drop = 0;
+    // Only reclaim padding in chunks. Never assume merged channels are sorted.
+    while (drop < target && arr[drop].time < edge) drop++;
+    // Preserve the newest contiguous arrival suffix. Report any clipped
+    // interval until the latest removed timestamp is outside the viewport.
+    while (drop < required) {
+      var t = arr[drop++].time;
+      if (L.windowCutTime == null || t > L.windowCutTime) L.windowCutTime = t;
+    }
+    trimLiveWindow(drop);
+  }
   function trimLiveWindow(drop) {
     var L = state.live;
     for (var i = 0; i < drop; i++) {
@@ -1838,7 +1887,7 @@
       arr.push(fr);
       ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
     }
-    if (arr.length > 200000) trimLiveWindow(arr.length - 150000);
+    limitLiveWindow(state.live);
     // 分块裁剪：满上限后若每批都 splice，等于每批搬移整个 30 万数组，
     // 高帧率下自己把页面拖慢、反过来造成背压丢帧。攒够一块再裁。
     if (ses.length > 300000 + 8192) {
@@ -3295,7 +3344,7 @@
       if (selected) prefix = selected.label + (rxPageCache ? ' · ' + rxPageCache.total + ' IDs' : '');
       $('rxMeta').textContent = prefix + ' ｜ 缓冲 RX ' + rx + ' · TX ' + tx +
         ' ｜ 累计 RX ' + totalRx + ' · TX ' + totalTx;
-      $('rxMeta').title = '按所选通道统计页面收到的记录。缓冲含显示窗口前 5 秒，累计从连接开始计算。';
+      $('rxMeta').title = '按所选通道统计页面收到的记录。缓冲最多额外保留窗口前 5 秒，受 20 万帧上限约束。累计从连接开始计算。';
     } else $('rxMeta').title = '';
     applyRxChannelFilter();
   }

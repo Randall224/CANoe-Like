@@ -1729,3 +1729,70 @@ test('ASC uses the selected frozen source and keeps its own final count status a
   s.traceFrames=second.frames;
   assert.equal(api.currentAscTrace(),second);
 });
+
+test('live capacity reclaims padding without splitting the visible left edge', () => {
+  for (const win of [5,10,30,60]) {
+    const {api}=appHarness(), l=api.state.live;
+    l.on=true; l.window=win; l.channels=api.normalizeLiveChannels([{},{}]);
+    const pair=[{time:.1,channel:1},{time:.1,channel:2}];
+    l.frames.push(...Array(20000).fill({time:0,channel:1}),...pair);
+    while(l.frames.length<200000) l.frames.push({time:1,channel:1});
+    l.channels[0].rxWindow=199999; l.channels[1].rxWindow=1;
+    api.liveOnFrames([{t:win+.1,ch:1,dir:'Tx',src:'tx'}]);
+    assert.equal(l.frames[0],pair[0]);
+    assert.equal(l.frames[1],pair[1]);
+    assert.equal(l.trimmedWindow,20000);
+    assert.equal(l.channels[0].rxWindow,179999);
+    assert.equal(l.channels[1].txWindow,1);
+    assert.equal(l.trimmedSession,0);
+  }
+});
+
+test('over budget warns until the last removed timestamp leaves the interval', () => {
+  const {api,elements}=appHarness(), l=api.state.live;
+  l.on=true; l.window=10; l.channels=api.normalizeLiveChannels([{},{}]);
+  l.frames=Array(200000).fill({time:4,channel:1});
+  l.channels[0].rxWindow=200000;
+  api.liveOnFrames([{t:14,ch:1}]);
+  assert.equal(l.frames.length,200000);
+  assert.equal(l.trimmedWindow,1);
+  api.updateLiveStatsBar();
+  assert.match(elements.get('statusFrames').textContent,/窗口不全/);
+  assert.equal(l.dropped,0);
+  api.liveOnFrames([{t:14.000001,ch:1}]);
+  api.updateLiveStatsBar();
+  assert.doesNotMatch(elements.get('statusFrames').textContent,/窗口不全/);
+});
+
+test('live series reuse retained points by arrival, including ties, late and non-samples', () => {
+  const {api}=appHarness(), s=api.state, l=s.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{},{}]);
+  s.frames=l.frames;
+  const sig={...signal(8),messageId:291,messageDlc:1};
+  s.selectedSigs.set('x',{sig});
+  function push(t,v,ch=0,id=291){api.liveOnFrames([{ch,t,id,data:[v],dlc:1}]);}
+  function compare() {
+    api.rebuildSeries();
+    const src=s.frames.filter(f=>f.channel===1);
+    const def=Array.from(s.selectedSigs.values(),item=>item.sig);
+    const pairs=series=>Array.from(series,sr=>Array.from(sr.points,p=>[p.t,p.v]));
+    assert.deepEqual(pairs(s.allSeries),pairs(P.buildSeries(src,def)));
+    return s.allSeries[0]?.points;
+  }
+  push(8,1); push(8,2); push(7,3); push(8,4,1); push(8,5,0,77);
+  const retained=compare()[1];
+  api.trimLiveWindow(1); push(8,6);
+  assert.equal(compare()[0],retained);
+  compare();
+  s.selectedSigs.set('y',{sig:{...sig,messageId:77}});
+  compare();
+  s.selectedSigs.set('x',{sig:{...sig,factor:2}});
+  compare();
+  api.trimLiveWindow(s.frames.length); push(0,7);
+  compare();
+  l.frames=[]; s.frames=l.frames; l.trimmedWindow=0;
+  push(0,9);compare();
+  s.selectedSigs.clear();compare();
+  s.selectedSigs.set('x',{sig});compare();
+});

@@ -1133,7 +1133,7 @@
     return String(Number(value.toPrecision(12))) + (sig.unit ? ' ' + sig.unit : '');
   }
 
-  function buildSeries(frames, signals) {
+  function buildSeries(frames, signals, live) {
     if (!signals.length) return [];
     var series = signals.map(function (sig) {
       return { sig: sig, points: [], name: sig.label || sig.name };
@@ -1143,7 +1143,8 @@
       if (!seriesByMsg.has(sr.sig.messageId)) seriesByMsg.set(sr.sig.messageId, []);
       seriesByMsg.get(sr.sig.messageId).push(sr);
     });
-    frames.forEach(function (f) {
+    frames.forEach(function (f, index) {
+      if (live && live.channel != null && f.channel !== live.channel) return;
       var list = seriesByMsg.get(frameKey(f));
       if (!list) return;
       // A message's mux selection is shared by every selected series for this frame.
@@ -1157,7 +1158,8 @@
         if (shape ? (sig.muxValue != null && sig.muxValue !== key) :
             !rxLengthMatches(sig.messageDlc, data, fd)) return;
         var v = decodeSignal(sig, data);
-        if (isFinite(v)) sr.points.push({ t: f.time, v: v });
+        if (isFinite(v)) sr.points.push(live ?
+          { t: f.time, v: v, arrival: live.base + index } : { t: f.time, v: v });
       });
     });
     return series;
