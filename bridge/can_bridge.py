@@ -283,6 +283,8 @@ class Session:
         self._wake = asyncio.Event()
         self._draining = False
         self._handoff_lock = threading.Lock()
+        self.rx_recorder = None
+        self.record_closed = threading.Event()
         self.state = "closed"
         self.t0 = time.monotonic()
         self.queue_peak = 0      # 共享推送队列峰值（聚合口径，兼容旧字段）
@@ -404,7 +406,7 @@ class Session:
         return found
 
     # ---------- 线程 → 事件循环 ----------
-    def _push(self, item, channel=None, *, count=False, bits=0):
+    def _push(self, item, channel=None, *, count=False, bits=0, remote=False):
         if item.get("type") == "status":
             self.loop.call_soon_threadsafe(self._enqueue, item)
             return
@@ -414,6 +416,12 @@ class Session:
                 return
             if count:
                 ch.total += 1
+                # The interval and counter share this lock. No disk or display dependency.
+                if self.rx_recorder is not None:
+                    if remote:
+                        self.rx_recorder.error = "RTR not supported"
+                    else:
+                        self.rx_recorder.offer(ch.index, item)
             if item.get("src") == "tx" and item.get("dir") == "Tx":
                 ch.tx_confirmed += 1
             ch.bits_window += bits
@@ -475,10 +483,10 @@ class Session:
             self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
                        list(msg.data), ch.index, bool(msg.is_rx),
                        bool(msg.is_fd), bool(msg.bitrate_switch),
-                       count=bool(msg.is_rx), channel=ch)
+                       count=bool(msg.is_rx), channel=ch, remote=getattr(msg, "is_remote_frame", False))
 
     def _emit(self, can_id, ext, dlc, data, ch=0, is_rx=True, fd=False, brs=False,
-              count=True, src=None, channel=None):
+              count=True, src=None, channel=None, remote=False):
         if channel is None:
             try:
                 channel = self._channel_for(ch)
@@ -502,7 +510,7 @@ class Session:
         if src:
             item["src"] = src
         bits = frame_bits(ext, dlc) if is_rx or src == "tx" else 0
-        self._push(item, channel, count=count, bits=bits)
+        self._push(item, channel, count=count, bits=bits, remote=remote)
 
     # ---------- 演示信号（无硬件时用，可多条） ----------
     def _demo_loop(self, ch, rate):
@@ -810,6 +818,12 @@ async def handler(ws, *args):
                     else:
                         msg.setdefault("bitrate", _STANDALONE_BITRATE)
                     await sess.start(msg)
+                    if _MANAGED_TICKET and os.environ.get("CANOE_ASC_CONSOLE") == "1":
+                        try:
+                            from record_console import enable
+                            enable(sess, os.environ.get("CANOE_ASC_PARENT"))
+                        except Exception:
+                            print("[ASC] OFF · console unavailable", file=sys.stderr)
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
                         "type": "status", "state": "open", "drain_on_stop": True,
@@ -834,6 +848,7 @@ async def handler(ws, *args):
             if _OWNER is not sess:
                 continue
             if cmd == "stop":
+                sess.record_closed.set()
                 closed = await sess.close_history(tasks[0])
                 await asyncio.wait_for(ws.send(json.dumps(closed)), timeout=0.25)
                 print("[bridge] closed")
@@ -878,6 +893,7 @@ async def handler(ws, *args):
     except Exception:
         pass
     finally:
+        sess.record_closed.set()
         sess.cycle.clear()
         for task in tasks:
             task.cancel()
