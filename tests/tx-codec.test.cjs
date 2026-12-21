@@ -1796,3 +1796,13 @@ test('live series reuse retained points by arrival, including ties, late and non
   s.selectedSigs.clear();compare();
   s.selectedSigs.set('x',{sig});compare();
 });
+
+test('ordinary dual-bus logs offer All without changing the default signal bus', () => {
+  const {api,elements}=appHarness();
+  api.setTraceChannels([{channel:2},{channel:1}]);
+  assert.equal(api.state.traceAll,false);
+  assert.equal(api.state.traceChannel,1);
+  for (const name of ['traceChannel','rxChannelFilter']) {
+    assert.deepEqual(elements.get(name).options.map(o=>o.value),['-1','0','1']);
+  }
+});

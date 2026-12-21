@@ -2026,7 +2026,7 @@
     }
   }
   function addAllChannelsOption(sel, channels) {
-    if (!state.frozenMeta || channels.length < 2) return;
+    if (channels.length < 2) return;
     var opt = document.createElement('option');
     opt.value = '-1';
     opt.textContent = '全部（信号 ' + state.traceLabels.get(channels[0]) + '）';
@@ -2038,7 +2038,7 @@
     var selector = $('traceChannel');
     var channels = [];
     try { channels = JSON.parse(selector.dataset.channels || '[]'); } catch (e) { /* keep empty */ }
-    var all = index === -1 && !!state.frozenMeta;
+    var all = index === -1 && channels.length > 1;
     if (!channels.length || (!all && channels[index] == null)) return;
     state.traceAll = all;
     state.traceChannel = channels[all ? 0 : index];
