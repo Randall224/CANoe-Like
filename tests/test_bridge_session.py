@@ -1,6 +1,8 @@
 """No-hardware regressions for ownership of the managed demo session."""
 import http.client
 import json
+import os
+from unittest.mock import patch
 from pathlib import Path
 import socket
 import subprocess
@@ -20,6 +22,23 @@ def free_port():
     with socket.socket() as sock:
         sock.bind(("127.0.0.1", 0))
         return sock.getsockname()[1]
+
+
+class BridgeLogTests(unittest.TestCase):
+    @unittest.skipIf(connect is None, "needs websockets")
+    def test_demo_startup_with_cp1252_pipe_default(self):
+        with patch.object(sys, "path", [str(ROOT / "bridge"), *sys.path]):
+            import manager
+        proc = manager.BridgeProc(free_port())
+        self.addCleanup(proc.stop)
+        with patch.dict(os.environ, PYTHONIOENCODING="cp1252", PYTHONUNBUFFERED="1"):
+            ok, error, _ = proc.start("demo", "demo1", 250000)
+        self.assertTrue(ok, error)
+        for _ in range(100):
+            if "默认接口: demo" in "\n".join(proc.tail):
+                break
+            time.sleep(0.01)
+        self.assertIn("默认接口: demo", "\n".join(proc.tail))
 
 
 @unittest.skipIf(connect is None, "install websockets>=12 for the managed demo integration")

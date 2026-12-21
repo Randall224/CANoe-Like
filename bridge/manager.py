@@ -147,6 +147,8 @@ class BridgeProc:
     def __init__(self, ws_port=8765, origins=()):
         self.ws_port = ws_port
         self.origins = tuple(origins)
+        self.record_console = False
+        self.record_parent = None
         self.ticket = None
         self.lock = threading.RLock()
         self.proc = None
@@ -155,13 +157,16 @@ class BridgeProc:
         self._job = _create_win_job()
 
     @staticmethod
-    def _pump(pipe, tail):
+    def _pump(pipe, tail, console=False):
         try:
             for line in iter(pipe.readline, ""):
                 tail.append(line.rstrip())
         except Exception:
             pass
         finally:
+            if console:
+                print("[ASC] SESSION ENDED · 未见 VERIFIED 的区间请按未完成处理；重连不续录。",
+                      file=sys.stderr, flush=True)
             try:
                 pipe.close()
             except Exception:
@@ -186,13 +191,22 @@ class BridgeProc:
                 cmd += ["--channels-json", json.dumps(channels)]
             ticket = secrets.token_urlsafe(32)
             env = dict(os.environ, CANOE_BRIDGE_TICKET=ticket, CANOE_BRIDGE_ORIGINS=json.dumps(self.origins))
+            # The bridge log pipe carries Chinese text even on cp1252 hosts.
+            env["PYTHONIOENCODING"] = "utf-8"
+            # Only manager startup can grant terminal access; never forward API options.
+            env.pop("CANOE_ASC_CONSOLE", None)
+            env.pop("CANOE_ASC_PARENT", None)
+            if self.record_console:
+                env["CANOE_ASC_CONSOLE"] = "1"
+                if self.record_parent:
+                    env["CANOE_ASC_PARENT"] = self.record_parent
             kwargs = {"env": env}
             if os.name == "nt":
                 kwargs["creationflags"] = getattr(subprocess, "CREATE_NEW_PROCESS_GROUP", 0)
             try:
                 self.proc = subprocess.Popen(
                     cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
-                    stderr=subprocess.STDOUT, text=True, bufsize=1, **kwargs
+                    stderr=None if self.record_console else subprocess.STDOUT, encoding="utf-8", bufsize=1, **kwargs
                 )
             except Exception as exc:
                 return False, "启动桥接失败：%s" % exc, {}
@@ -207,7 +221,7 @@ class BridgeProc:
 
             self.tail.clear()
             threading.Thread(
-                target=self._pump, args=(self.proc.stdout, self.tail), daemon=True
+                target=self._pump, args=(self.proc.stdout, self.tail, self.record_console), daemon=True
             ).start()
 
             deadline = time.time() + 6
@@ -525,6 +539,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 return
             with mgr.lock:
                 active = mgr.status()
+            if self.server.demo_only:
+                self._send(200, {"ok": True, "devices": [{"id": "demo", "label": "Demo",
+                    "available": True, "state": "ok", "channels": ["demo1", "demo2"]}]})
+                return
             self._send(200, detect_devices(bitrate=bitrate, active_bridge=active))
         elif path == "/api/bridge/status":
             self._send(200, {"ok": True, "bridge": mgr.status()})
@@ -545,6 +563,8 @@ class ManagerHandler(BaseHTTPRequestHandler):
             return
         if path == "/api/bridge/start":
             allowed = [key for key, _ in INTERFACES] + ["demo"]
+            if self.server.demo_only:
+                allowed = ["demo"]
             channels = data.get("channels")
             if channels is not None:
                 if not isinstance(channels, list) or not 1 <= len(channels) <= 8:
@@ -593,6 +613,8 @@ class ManagerHandler(BaseHTTPRequestHandler):
                     self._send(400, {"ok": False, "error": str(exc)})
                     return
                 first_channel = str(data.get("channel") or "")
+            if self.server.demo_only and not channels:
+                channels = [{"interface": "demo", "channel": first_channel or "demo1", "bitrate": bitrate}]
             with mgr.lock:
                 if mgr.status()["running"]:
                     self._send(409, {"ok": False, "error": "另一个页面已占用桥接，请在原页面断开后重试"})
@@ -610,6 +632,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
     def _static(self, path):
         rel = unquote(path).lstrip("/") or "index.html"
+        if self.server.mgr.record_console and rel not in {
+                "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
+            self._send(404, {"ok": False, "error": "not found"})
+            return
         target = (ROOT / rel).resolve()
         try:
             target.relative_to(ROOT)
@@ -633,7 +659,15 @@ def main():
     ap.add_argument("--open-browser", action="store_true", help="启动后打开浏览器")
     ap.add_argument("--page-url", default="", help="--open-browser 时打开的页面地址（默认本机页面；可填云端页面地址）")
     ap.add_argument("--verbose", action="store_true")
+    ap.add_argument("--record-console", action="store_true", help="仅本机页面，终端授权当前会话的 ASC 接收录制")
+    ap.add_argument("--demo-only", action="store_true", help="仅演示，不枚举设备")
+    ap.add_argument("--private-parent", help="仅 Linux 录制终端的私有目录")
     args = ap.parse_args()
+    if args.record_console and (args.host != "127.0.0.1" or args.page_url or
+                                not sys.stdin.isatty() or not sys.stderr.isatty()):
+        ap.error("recording console requires a local interactive terminal and local page")
+    if args.private_parent and (not args.record_console or sys.platform != "linux"):
+        ap.error("private parent only supported on Linux with recording console")
 
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
@@ -650,7 +684,13 @@ def main():
         page = urlparse(args.page_url)
         if page.scheme in ("http", "https") and page.hostname and not page.username:
             httpd.origins.add("%s://%s" % (page.scheme, page.netloc))
+    if args.record_console:
+        # Both HTTP and the child WS admission list are local-only in this mode.
+        httpd.origins = {"http://" + h for h in local_hosts}
+    httpd.demo_only = args.demo_only
     httpd.mgr = BridgeProc(args.ws_port, httpd.origins)
+    httpd.mgr.record_console = args.record_console
+    httpd.mgr.record_parent = args.private_parent
     httpd.verbose = args.verbose
     atexit.register(httpd.mgr.stop)
     for sig_name in ("SIGTERM", "SIGBREAK"):
@@ -664,6 +704,8 @@ def main():
     print("CANoe Like bridge manager %s" % VERSION)
     print("  页面/API: %s" % url)
     print("  桥接 WS : ws://127.0.0.1:%d" % args.ws_port)
+    if args.record_console:
+        print("  ASC 默认关闭。连接后在本窗口确认开始。断开前先 STOP，等 VERIFIED。")
     print("  按 Ctrl+C 退出（会自动停止桥接）")
     browser_timer = None
     if args.open_browser:

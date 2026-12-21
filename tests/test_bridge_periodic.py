@@ -129,3 +129,64 @@ class PeriodicLoopTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(await asyncio.wait_for(self.errors.get(),1),"driver stopped")
         self.assertFalse(self.cycle._rows)
         self.assertTrue(self.sent.empty())
+
+
+class IsolationTests(unittest.IsolatedAsyncioTestCase):
+    async def exercise(self, fail=False, hot_edit=False):
+        entered, release, finished = asyncio.Event(), asyncio.Event(), asyncio.Event()
+        errors = []
+        async def transmit(frame, current):
+            entered.set()
+            await release.wait()
+            finished.set()
+            if fail:
+                raise RuntimeError("late failure")
+            return "bus"
+        async def on_error(detail):
+            errors.append(detail)
+        cycle = PeriodicTx(transmit, on_error)
+        task = asyncio.create_task(cycle.run())
+        try:
+            cycle.command("tx_cycle_replace", {"rows": [row(7)]})
+            await asyncio.wait_for(entered.wait(), 1)
+            if hot_edit:
+                cycle.command("tx_cycle_upsert", {"row": row(7, data=[2], period=5000)})
+            else:
+                cycle.command("tx_cycle_stop", {})
+                cycle.command("tx_cycle_replace", {"rows": [row(7, period=5000)]})
+            release.set()
+            await asyncio.wait_for(finished.wait(), 1)
+            self.assertEqual(errors, [])
+            self.assertEqual(cycle.stats()[0]["sent"], int(hot_edit))
+        finally:
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)
+
+    async def test_late_success_after_restart(self):
+        await self.exercise()
+
+    async def test_late_failure_after_restart(self):
+        await self.exercise(fail=True)
+
+    async def test_success_during_hot_edit_credited_once(self):
+        await self.exercise(hot_edit=True)
+
+    async def test_one_blocked_channel_does_not_delay_another(self):
+        release, other = asyncio.Event(), asyncio.Event()
+        async def transmit(frame, current):
+            if frame["channel_key"] == "A":
+                await release.wait()
+            else:
+                other.set()
+        cycle = PeriodicTx(transmit, None)
+        task = asyncio.create_task(cycle.run())
+        try:
+            rows = [row(1), row(2)]
+            for item, key in zip(rows, ("A", "B")):
+                item["frame"]["channel_key"] = key
+            cycle.command("tx_cycle_replace", {"rows": rows})
+            await asyncio.wait_for(other.wait(), .4)
+        finally:
+            release.set()
+            task.cancel()
+            await asyncio.gather(task, return_exceptions=True)

@@ -47,6 +47,8 @@ class Entry:
     frame: dict
     period_ns: int
     due_ns: int
+    channel: object
+    generation: int
     # Observability only: frames the driver/demo actually accepted for this
     # entry, and when the last one went out (epoch seconds). A cancelled
     # in-flight frame (edit/remove raced the send) is never counted.
@@ -55,13 +57,19 @@ class Entry:
 
 
 class PeriodicTx:
-    def __init__(self, transmit, on_error, clock=time.monotonic_ns, wall_clock=time.time):
+    def __init__(self, transmit, on_error, clock=time.monotonic_ns, wall_clock=time.time,
+                 route=None, on_late=None):
         self._transmit = transmit
         self._on_error = on_error
         self._clock = clock
         self._wall_clock = wall_clock
         self._changed = asyncio.Event()
         self._rows = {}
+        self._generation = 0
+        self._route = route or (lambda f: f.get("channel_key", f.get("channel", 0)))
+        self._on_late = on_late
+        self._busy = {}
+        self.failed_stats = []
 
     @staticmethod
     def _key(value):
@@ -78,8 +86,12 @@ class PeriodicTx:
             raise ValueError("周期必须为 50 ms 至 2147483647 ms 的整数")
         period = ms * 1_000_000
         due = previous.due_ns if previous and previous.period_ns == period else now + period
-        entry = Entry(checked_frame(row.get("frame")), period, due)
-        if previous is not None:
+        frame = checked_frame(row.get("frame"))
+        channel = self._route(frame)
+        self._generation += 1
+        entry = Entry(frame, period, due, channel, self._generation)
+        if previous is not None and previous.channel == channel:
+            entry.generation = previous.generation
             # An upsert (e.g. signal edit while cycling) keeps the row's
             # sent count; a fresh replace starts from zero and the page
             # treats the drop as a new bridge-side counter.
@@ -87,11 +99,22 @@ class PeriodicTx:
             entry.last_sent_at = previous.last_sent_at
         return key, entry
 
+    @property
+    def in_flight(self):
+        return bool(self._busy)
+
     def stats(self):
-        return [{"key": key, "sent": entry.sent,
+        return [{"key": key, "sent": entry.sent, "generation": entry.generation,
                  "last_sent_at": entry.last_sent_at,
                  "period_ms": entry.period_ns // 1_000_000}
                 for key, entry in sorted(self._rows.items())]
+
+    def drop_channel(self, channel):
+        final = [r for r in self.stats() if self._rows[r["key"]].channel == channel]
+        for r in final:
+            del self._rows[r["key"]]
+        self._changed.set()
+        return final
 
     def clear(self):
         self._rows.clear()
@@ -125,42 +148,67 @@ class PeriodicTx:
         self._changed.set()
         return len(self._rows)
 
-    async def run(self):
-        while True:
-            self._changed.clear()
-            if not self._rows:
-                await self._changed.wait()
-                continue
-            key, entry = min(self._rows.items(), key=lambda item: item[1].due_ns)
+    async def _dispatch(self, key, entry):
+        def current():
+            return self._rows.get(key) is entry
+
+        def same_run():
+            active = self._rows.get(key)
+            return active is not None and active.generation == entry.generation
+
+        try:
+            if not current():
+                return
             deadline = entry.due_ns
-            remaining = deadline - self._clock()
-            if remaining > 0:
-                try:
-                    await asyncio.wait_for(self._changed.wait(), timeout=remaining / 1e9)
-                    continue
-                except asyncio.TimeoutError:
-                    # A control update at the same time takes precedence over a stale frame.
-                    if self._changed.is_set() or self._clock() < deadline:
-                        continue
-            def is_current():
-                return self._rows.get(key) is entry
-            if not is_current():
-                continue
-            # Advance before waiting on the driver so an in-flight edit inherits the next deadline.
             entry.due_ns = next_due(deadline, self._clock(), entry.period_ns)
             try:
-                result = await self._transmit(entry.frame, current=is_current)
+                result = await self._transmit(entry.frame, current=current)
             except Exception as exc:
-                # An adapter error stops all schedules for this connection; never auto-retry TX.
-                self.clear()
-                await self._on_error(str(exc))
-                continue
+                if same_run():
+                    # A real failure of an active run still stops every schedule.
+                    self.failed_stats = self.stats()
+                    self.clear()
+                    await self._on_error(str(exc))
+                elif self._on_late:
+                    await self._on_late(key, entry, str(exc))
+                return
+            if not same_run():
+                if result != "cancelled" and self._on_late:
+                    await self._on_late(key, entry, None)
+                return
+            active = self._rows[key]
             if result != "cancelled":
-                # Count on the live entry: an upsert during the send swapped
-                # in a successor that inherited the count, so credit that one.
-                live = self._rows.get(key, entry)
-                live.sent += 1
-                live.last_sent_at = self._wall_clock()
-            active = self._rows.get(key)
-            if active is not None and active.period_ns == entry.period_ns and active.due_ns == entry.due_ns:
+                active.sent += 1
+                active.last_sent_at = self._wall_clock()
+            if active.period_ns == entry.period_ns and active.due_ns == entry.due_ns:
                 active.due_ns = next_due(deadline, self._clock(), entry.period_ns)
+        finally:
+            self._busy.pop(entry.channel, None)
+            self._changed.set()
+
+    async def run(self):
+        # Only one in-flight send per physical channel. Never prequeue the
+        # other due rows behind a blocked driver: edits and stop take priority.
+        try:
+            while True:
+                self._changed.clear()
+                ready = ((k, e) for k, e in self._rows.items() if e.channel not in self._busy)
+                item = min(ready, key=lambda pair: pair[1].due_ns, default=None)
+                if item is None:
+                    await self._changed.wait()
+                    continue
+                key, entry = item
+                remaining = entry.due_ns - self._clock()
+                if remaining > 0:
+                    try:
+                        await asyncio.wait_for(self._changed.wait(), timeout=remaining / 1e9)
+                    except asyncio.TimeoutError:
+                        pass
+                    continue
+                self._busy[entry.channel] = asyncio.create_task(self._dispatch(key, entry))
+        finally:
+            pending = list(self._busy.values())
+            for task in pending:
+                task.cancel()
+            await asyncio.gather(*pending, return_exceptions=True)
+            self._busy.clear()

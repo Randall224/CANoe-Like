@@ -40,7 +40,8 @@
          "queue":0,"queue_peak":12,"queue_max":50000,"bitrate":250000,
          "tx_cycle":[{"key":1,"sent":10,"last_sent_at":1700000000.0,"period_ms":100}]}
         # total/fps 只计接收；load_pct 为总线负载估算（收+发，口径见 frame_bits），
-        # dropped=桥接队列满丢弃，errors=总线错误帧，queue_peak=统计窗内队列峰值
+        # dropped=桥接丢弃的 Rx，tx_dropped / echo_dropped 单列发送记录和驱动回显丢弃，
+        # errors=总线错误帧，queue_peak=统计窗内队列峰值
         {"type":"tx","ok":true,"id":256,"key":1,"target":"bus"}
 """
 
@@ -54,6 +55,7 @@ import signal
 import sys
 import threading
 import time
+from collections import OrderedDict, deque
 from pathlib import Path
 
 # 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
@@ -94,7 +96,7 @@ except ImportError:
 
 from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
 
-BRIDGE_VERSION = "1.7"
+BRIDGE_VERSION = "1.9"
 BUS_STATS_CAPABILITY = "bus_stats_v1"
 MULTI_CHANNEL_CAPABILITY = "multi_channel_v1"
 MAX_CHANNELS = 8
@@ -188,12 +190,20 @@ class ChannelState:
         self.error = ""
         self.total = 0
         self.dropped = 0
+        self.tx_confirmed = 0
+        self.tx_dropped = 0
+        self.echo_dropped = 0
         self.errors = 0
         self.recv_errors = 0
         self.bits_window = 0
         self.queue_peak = 0
-        self.pending = 0
+        self.queued_ids = deque()
+        self.rx_pending = 0
         self.stat_total = 0
+
+    @property
+    def pending(self):
+        return len(self.queued_ids)
 
     def public(self):
         return {
@@ -204,6 +214,62 @@ class ChannelState:
         }
 
 
+class FrameQueue:
+    """One FIFO for all readers. Session holds the lock during mutations."""
+
+    def __init__(self, maxsize):
+        self.maxsize = maxsize
+        self._frames = OrderedDict()
+        self._next_id = 0
+
+    def qsize(self):
+        return len(self._frames)
+
+    def empty(self):
+        return not self._frames
+
+    @staticmethod
+    def _drop(ch, item):
+        if item.get("dir") != "Tx":
+            ch.dropped += 1
+        elif item.get("src") == "tx":
+            ch.tx_dropped += 1
+        else:
+            ch.echo_dropped += 1
+
+    def put(self, ch, item, channels):
+        # Idle buses reserve nothing. Only an arriving Rx can reclaim a
+        # slot, and only if doing so reduces the backlog imbalance.
+        if self.qsize() >= self.maxsize:
+            longest = max(channels, key=lambda c: c.pending)
+            if item.get("dir") == "Tx" or longest.pending <= ch.pending + 1:
+                self._drop(ch, item)
+                return
+            # Evict the newest entry on that bus without reordering survivors.
+            _, removed = self._frames.pop(longest.queued_ids.pop())
+            if removed.get("dir") != "Tx":
+                longest.rx_pending -= 1
+            self._drop(longest, removed)
+
+        self._next_id += 1
+        self._frames[self._next_id] = (ch, item)
+        ch.queued_ids.append(self._next_id)
+        if item.get("dir") != "Tx":
+            ch.rx_pending += 1
+        ch.queue_peak = max(ch.queue_peak, ch.pending)
+
+    def take_batch(self):
+        batch = []
+        deadline = time.monotonic() + SEND_INTERVAL
+        while self._frames and len(batch) < SEND_BATCH and time.monotonic() < deadline:
+            _, (ch, item) = self._frames.popitem(last=False)
+            ch.queued_ids.popleft()
+            if item.get("dir") != "Tx":
+                ch.rx_pending -= 1
+            batch.append(item)
+        return batch
+
+
 class Session:
     """一个网页连接对应一个会话：可同时开多条总线、收帧、批量推送。"""
 
@@ -212,11 +278,17 @@ class Session:
         self.loop = loop
         self._cfg = {}
         self.channels = [ChannelState(normalize_channels({})[0])]
-        self.queue = asyncio.Queue(maxsize=MAX_QUEUE)
+        self.queue = FrameQueue(MAX_QUEUE)
+        self._notices = []
+        self._wake = asyncio.Event()
+        self._draining = False
+        self._handoff_lock = threading.Lock()
+        self.rx_recorder = None
+        self.record_closed = threading.Event()
         self.state = "closed"
         self.t0 = time.monotonic()
         self.queue_peak = 0      # 共享推送队列峰值（聚合口径，兼容旧字段）
-        self.cycle = PeriodicTx(self.tx, self._cycle_error)
+        self.cycle = PeriodicTx(self.tx, self._cycle_error, route=self._cycle_route, on_late=self._cycle_late)
 
     # Aggregate counters keep the pre-multi-channel attribute/stats shape;
     # setters land on the first channel (unit tests, legacy callers).
@@ -303,8 +375,20 @@ class Session:
     def stop_flag(self):
         return self.channels[0].stop_flag if self.channels else threading.Event()
 
+    def _cycle_route(self, frame):
+        try:
+            return self._channel_for(frame.get("channel_key", frame.get("channel")), required_open=True).key
+        except ValueError as exc:
+            raise RuntimeError(str(exc)) from exc
+
+    async def _cycle_late(self, key, entry, error):
+        await self.ws.send(json.dumps({"type": "tx_cycle_late", "key": key,
+                                       "generation": entry.generation, "channel_key": entry.channel,
+                                       "ok": error is None, "message": error}))
+
     async def _cycle_error(self, detail):
-        await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail}))
+        await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail,
+                                       "final": self.cycle.failed_stats}))
 
     def _channel_for(self, ref=None, required_open=False):
         """Resolve a channel by stable key, index, or default (first)."""
@@ -322,40 +406,56 @@ class Session:
         return found
 
     # ---------- 线程 → 事件循环 ----------
-    def _push(self, item):
-        try:
+    def _push(self, item, channel=None, *, count=False, bits=0, remote=False):
+        if item.get("type") == "status":
             self.loop.call_soon_threadsafe(self._enqueue, item)
-        except RuntimeError:
-            pass
+            return
+        with self._handoff_lock:
+            ch = channel or self._channel_for(item.get("channel_key"))
+            if ch not in self.channels:  # late completion after a restart
+                return
+            if count:
+                ch.total += 1
+                # The interval and counter share this lock. No disk or display dependency.
+                if self.rx_recorder is not None:
+                    if remote:
+                        self.rx_recorder.error = "RTR not supported"
+                    else:
+                        self.rx_recorder.offer(ch.index, item)
+            if item.get("src") == "tx" and item.get("dir") == "Tx":
+                ch.tx_confirmed += 1
+            ch.bits_window += bits
+            wake = self.queue.empty()
+            self.queue.put(ch, item, self.channels)
+            self.queue_peak = max(self.queue_peak, self.queue.qsize())
+        # Never post one callback per frame behind a stalled event loop.
+        if wake:
+            try:
+                self.loop.call_soon_threadsafe(self._wake.set)
+            except RuntimeError:
+                pass  # loop already closed
 
     def _enqueue(self, item):
-        ch = None
-        key = item.get("channel_key") if isinstance(item, dict) else None
-        if key:
-            ch = next((c for c in self.channels if c.key == key), None)
-        try:
-            self.queue.put_nowait(item)
-            depth = self.queue.qsize()
-            if depth > self.queue_peak:
-                self.queue_peak = depth
-            if ch is not None:
-                ch.pending += 1
-                if ch.pending > ch.queue_peak:
-                    ch.queue_peak = ch.pending
-        except asyncio.QueueFull:
-            if ch is not None:
-                ch.dropped += 1
-            elif self.channels:
-                self.channels[0].dropped += 1
-
-    def _dequeue_done(self, item):
-        key = item.get("channel_key") if isinstance(item, dict) else None
-        if key:
-            ch = next((c for c in self.channels if c.key == key), None)
-            if ch is not None and ch.pending > 0:
-                ch.pending -= 1
+        if item.get("type") == "status":
+            self._notices.append(item)
+            self._wake.set()
+        else:
+            self._push(item)
 
     # ---------- 总线读取 ----------
+    def _channel_failed(self, ch):
+        if ch not in self.channels or self.state != "open":
+            return
+        final = self.cycle.drop_channel(ch.key)
+        failed = all(c.state != "open" or c.stop_flag.is_set() for c in self.channels)
+        if failed:
+            self.state = "error"
+            final.extend(self.cycle.stats())
+            self.cycle.clear()
+        self._enqueue({"type": "status", "state": "error" if failed else "channel_error",
+                       "channel_key": ch.key, "interface": ch.interface,
+                       "channel": ch.channel, "message": ch.error, "final": final})
+
     def _bus_loop(self, ch):
         consecutive_errors = 0
         while not ch.stop_flag.is_set():
@@ -370,13 +470,7 @@ class Session:
                     ch.stop_flag.set()
                     ch.state = "error"
                     ch.error = str(exc)
-                    if all(c.state != "open" or c.stop_flag.is_set() for c in self.channels):
-                        self.loop.call_soon_threadsafe(self.cycle.clear)
-                        self._push({"type": "status", "state": "error", "message": str(exc)})
-                    else:
-                        self._push({"type": "status", "state": "channel_error",
-                                    "channel_key": ch.key, "interface": ch.interface,
-                                    "channel": ch.channel, "message": str(exc)})
+                    self.loop.call_soon_threadsafe(self._channel_failed, ch)
                     return
                 time.sleep(0.05)
                 continue
@@ -389,19 +483,15 @@ class Session:
             self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
                        list(msg.data), ch.index, bool(msg.is_rx),
                        bool(msg.is_fd), bool(msg.bitrate_switch),
-                       count=bool(msg.is_rx), channel=ch)
+                       count=bool(msg.is_rx), channel=ch, remote=getattr(msg, "is_remote_frame", False))
 
     def _emit(self, can_id, ext, dlc, data, ch=0, is_rx=True, fd=False, brs=False,
-              count=True, src=None, channel=None):
+              count=True, src=None, channel=None, remote=False):
         if channel is None:
             try:
                 channel = self._channel_for(ch)
             except ValueError:
                 channel = self.channels[0]
-        if count:
-            channel.total += 1
-        if is_rx or src == "tx":
-            channel.bits_window += frame_bits(ext, dlc)
         item = {
             "type": "frame",
             "t": round(time.monotonic() - self.t0, 6),
@@ -419,7 +509,8 @@ class Session:
         }
         if src:
             item["src"] = src
-        self._push(item)
+        bits = frame_bits(ext, dlc) if is_rx or src == "tx" else 0
+        self._push(item, channel, count=count, bits=bits, remote=remote)
 
     # ---------- 演示信号（无硬件时用，可多条） ----------
     def _demo_loop(self, ch, rate):
@@ -444,7 +535,7 @@ class Session:
             nxt += period
             sleep = nxt - time.monotonic()
             if sleep > 0:
-                time.sleep(sleep)
+                ch.stop_flag.wait(sleep)
             else:
                 nxt = time.monotonic()
 
@@ -485,14 +576,18 @@ class Session:
         if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
             raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
         channel_cfgs = normalize_channels(cfg)
+        self._draining = False
         self._cfg = dict(cfg)
         self._cfg["channels"] = channel_cfgs
         self._cfg["interface"] = channel_cfgs[0]["interface"]
         self._cfg["channel"] = channel_cfgs[0]["channel"]
         self._cfg["bitrate"] = channel_cfgs[0]["bitrate"]
-        self.channels = [ChannelState(c) for c in channel_cfgs]
+        with self._handoff_lock:
+            self.channels = [ChannelState(c) for c in channel_cfgs]
+            self.queue = FrameQueue(self.queue.maxsize)
+            self.queue_peak = 0
+            self._notices.clear()
         self.t0 = time.monotonic()
-        self.queue_peak = 0
         try:
             for ch in self.channels:
                 self._open_channel(ch)
@@ -535,7 +630,11 @@ class Session:
             raise RuntimeError("请先连接总线再发送")
         frame = checked_frame(msg)
         ref = frame.get("channel_key", msg.get("channel_key", msg.get("channel")))
-        ch = self._channel_for(ref, required_open=True)
+        ch = self._channel_for(ref)
+        if ch.state != "open" or ch.stop_flag.is_set():
+            if current is not None:
+                return "cancelled"
+            raise RuntimeError("通道未连接或已断开：%s %s" % (ch.interface, ch.channel))
         can_id, ext, data = frame["id"], frame["ext"], frame["data"]
         if ch.interface == "demo":
             if current is not None and not current():
@@ -549,6 +648,8 @@ class Session:
         def do_send():
             with ch.tx_lock:
                 if current is not None and not current():
+                    return "cancelled"
+                if current is not None and ch.stop_flag.is_set():
                     return "cancelled"
                 if ch.bus is None or ch.stop_flag.is_set():
                     raise RuntimeError("通道未连接，无法发送：%s %s" % (ch.interface, ch.channel))
@@ -565,23 +666,79 @@ class Session:
         return result
 
     # ---------- 推送循环 ----------
+    def _sample_stats(self, dt):
+        channel_stats = []
+        for ch in self.channels:
+            total = ch.total
+            fps = (total - ch.stat_total) / dt
+            ch.stat_total = total
+            bitrate = ch.bitrate if ch.interface != "socketcan" else None
+            load_pct = None
+            if bitrate:
+                load_pct = round(min(100.0, ch.bits_window / (bitrate * dt) * 100), 1)
+            ch.bits_window = 0
+            queue_peak = ch.queue_peak
+            ch.queue_peak = ch.pending
+            channel_stats.append({
+                "key": ch.key, "index": ch.index,
+                "interface": ch.interface, "channel": ch.channel,
+                "fps": round(fps, 1), "total": total,
+                "dropped": ch.dropped, "errors": ch.errors,
+                "tx_confirmed": ch.tx_confirmed,
+                "tx_dropped": ch.tx_dropped, "echo_dropped": ch.echo_dropped,
+                "recv_errors": ch.recv_errors,
+                "load_pct": load_pct, "bitrate": bitrate,
+                "queue": ch.pending, "queue_peak": queue_peak, "rx_queue": ch.rx_pending,
+                "state": ch.state,
+            })
+        queue_peak = self.queue_peak
+        depth = self.queue.qsize()
+        self.queue_peak = depth
+        return channel_stats, depth, queue_peak
+
+    async def _finish_history(self, pump):
+        # A reader or an already submitted send can still produce a last
+        # frame. Keep the same pump (including its in-progress batch).
+        while self.cycle.in_flight or any(ch.thread and ch.thread.is_alive()
+                                          for ch in self.channels):
+            await asyncio.sleep(0.005)
+        self._draining = True
+        self._wake.set()
+        await pump
+
+    async def close_history(self, pump):
+        final = self.cycle.stats()
+        self.cycle.clear()
+        for ch in self.channels:
+            ch.stop_flag.set()
+        try:
+            await asyncio.wait_for(self._finish_history(pump), timeout=0.5)
+            drained = True
+        except asyncio.TimeoutError:
+            pump.cancel()
+            drained = False
+        with self._handoff_lock:
+            fields = ("key", "total", "dropped", "tx_confirmed", "tx_dropped")
+            counts = [{k: getattr(ch, k) for k in fields} for ch in self.channels]
+        return {"type": "status", "state": "closed", "history_drained": drained,
+                "channels": counts, "final": final}
+
     async def pump(self):
         last_stat = time.monotonic()
         while True:
-            try:
-                batch = [await asyncio.wait_for(self.queue.get(), timeout=0.5)]
-            except asyncio.TimeoutError:
-                batch = []
-            deadline = time.monotonic() + SEND_INTERVAL
-            while len(batch) < SEND_BATCH and time.monotonic() < deadline:
+            self._wake.clear()
+            if self.queue.empty() and not self._notices:
+                if self._draining:
+                    return
                 try:
-                    batch.append(self.queue.get_nowait())
-                except asyncio.QueueEmpty:
-                    break
-            for item in batch:
-                self._dequeue_done(item)
+                    await asyncio.wait_for(self._wake.wait(), timeout=0.5)
+                except asyncio.TimeoutError:
+                    pass
+            with self._handoff_lock:
+                batch = self.queue.take_batch()
 
-            frames, notices = [], []
+            frames, notices = [], self._notices
+            self._notices = []
             for item in batch:
                 if item.get("type") == "frame":
                     item.pop("type")
@@ -594,33 +751,14 @@ class Session:
             if frames:
                 await self.ws.send(json.dumps({"type": "frames", "items": frames}))
 
+            if not self.queue.empty():
+                await asyncio.sleep(0)  # let controls run between batches
             now = time.monotonic()
             if now - last_stat >= 0.5:
                 dt = now - last_stat
                 last_stat = now
-                channel_stats = []
-                for ch in self.channels:
-                    fps = (ch.total - ch.stat_total) / dt
-                    ch.stat_total = ch.total
-                    bitrate = ch.bitrate if ch.interface != "socketcan" else None
-                    load_pct = None
-                    if bitrate:
-                        load_pct = round(min(100.0, ch.bits_window / (bitrate * dt) * 100), 1)
-                    ch.bits_window = 0
-                    queue_peak = ch.queue_peak
-                    ch.queue_peak = ch.pending
-                    channel_stats.append({
-                        "key": ch.key, "index": ch.index,
-                        "interface": ch.interface, "channel": ch.channel,
-                        "fps": round(fps, 1), "total": ch.total,
-                        "dropped": ch.dropped, "errors": ch.errors,
-                        "recv_errors": ch.recv_errors,
-                        "load_pct": load_pct, "bitrate": bitrate,
-                        "queue": ch.pending, "queue_peak": queue_peak,
-                        "state": ch.state,
-                    })
-                queue_peak = self.queue_peak
-                self.queue_peak = self.queue.qsize()
+                with self._handoff_lock:
+                    channel_stats, depth, queue_peak = self._sample_stats(dt)
                 # Aggregate fields keep the old single-bus stats shape;
                 # load is the busiest channel (loads of separate buses
                 # must not be summed).
@@ -628,13 +766,14 @@ class Session:
                 await self.ws.send(json.dumps({
                     "type": "stats",
                     "fps": round(sum(c["fps"] for c in channel_stats), 1),
-                    "total": self.total, "dropped": self.dropped,
-                    "errors": self.errors, "recv_errors": self.recv_errors,
+                    **{field: sum(c[field] for c in channel_stats) for field in
+                       ("total", "dropped", "tx_confirmed", "tx_dropped", "echo_dropped", "errors", "recv_errors")},
+                    "handoff_pending": 0,  # frames now enter the FIFO directly
                     "load_pct": max(loads) if loads else None,
                     "bitrate": channel_stats[0]["bitrate"] if channel_stats else None,
-                    "queue": self.queue.qsize(),
+                    "queue": depth,
                     "queue_peak": queue_peak,
-                    "queue_max": MAX_QUEUE,
+                    "queue_max": self.queue.maxsize,
                     "channels": channel_stats,
                     "tx_cycle": self.cycle.stats(),
                 }))
@@ -679,9 +818,15 @@ async def handler(ws, *args):
                     else:
                         msg.setdefault("bitrate", _STANDALONE_BITRATE)
                     await sess.start(msg)
+                    if _MANAGED_TICKET and os.environ.get("CANOE_ASC_CONSOLE") == "1":
+                        try:
+                            from record_console import enable
+                            enable(sess, os.environ.get("CANOE_ASC_PARENT"))
+                        except Exception:
+                            print("[ASC] OFF · console unavailable", file=sys.stderr)
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
-                        "type": "status", "state": "open",
+                        "type": "status", "state": "open", "drain_on_stop": True,
                         "interface": sess.cfg["interface"],
                         "channel": sess.cfg["channel"],
                         "bitrate": sess.cfg["bitrate"] if sess.cfg["interface"] != "socketcan" else None,
@@ -703,18 +848,33 @@ async def handler(ws, *args):
             if _OWNER is not sess:
                 continue
             if cmd == "stop":
-                sess.cycle.clear()
-                sess.stop_flag.set()
-                await ws.send(json.dumps({"type": "status", "state": "closed"}))
+                sess.record_closed.set()
+                closed = await sess.close_history(tasks[0])
+                await asyncio.wait_for(ws.send(json.dumps(closed)), timeout=0.25)
                 print("[bridge] closed")
                 break
             elif isinstance(cmd, str) and cmd in COMMANDS:
                 reply = {"type": "tx_cycle", "cmd": cmd, "request_id": msg.get("request_id")}
                 try:
-                    if cmd != "tx_cycle_stop" and (sess.state != "open" or sess.stop_flag.is_set()):
+                    if cmd not in ("tx_cycle_stop", "tx_cycle_remove") and sess.state != "open":
                         raise RuntimeError("请先连接总线再发送")
+                    if cmd in ("tx_cycle_stop", "tx_cycle_remove", "tx_cycle_replace"):
+                        reply["final"] = [r for r in sess.cycle.stats()
+                                          if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
                     reply.update(ok=True, active=sess.cycle.command(cmd, msg))
-                except (ValueError, RuntimeError) as exc:
+                except RuntimeError as exc:
+                    # An unavailable target must not stop other buses. Never
+                    # leave the rejected row transmitting its old payload.
+                    if cmd == "tx_cycle_upsert" and sess.state == "open":
+                        key = msg["row"]["key"]
+                        reply["final"] = [r for r in sess.cycle.stats() if r["key"] == key]
+                        sess.cycle.command("tx_cycle_remove", {"key": key})
+                        reply.update(ok=False, key=key, message=str(exc))
+                    else:
+                        sess.cycle.clear()
+                        reply.update(ok=False, message=str(exc))
+                except ValueError as exc:
+                    reply["final"] = sess.cycle.stats()
                     sess.cycle.clear()
                     reply.update(ok=False, message=str(exc))
                 await ws.send(json.dumps(reply))
@@ -733,6 +893,7 @@ async def handler(ws, *args):
     except Exception:
         pass
     finally:
+        sess.record_closed.set()
         sess.cycle.clear()
         for task in tasks:
             task.cancel()

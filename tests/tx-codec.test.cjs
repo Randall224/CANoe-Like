@@ -70,10 +70,11 @@ function appHarness(savedTx) {
       setItem: (k, v) => storage.set(k, String(v)),
       removeItem: k => storage.delete(k),
     },
-    document: { addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
-      if (id === "rxList") return null; // These tests exercise state, not DOM rendering.
+    document: { createElement: () => ({}), addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
+      if (id === "rxList") return elements.get(id) || null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
-        const el = { classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
+        const el = { addEventListener(type, fn) { this[type] = fn; }, dataset:{}, options:[], appendChild(opt){ this.options.push(opt); },
+          replaceChildren(){ this.options=[]; }, classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
         if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text) });
         elements.set(id, el);
       }
@@ -85,10 +86,19 @@ function appHarness(savedTx) {
   // Keep production application functions; only replace the DOM boot code.
   const source = read('app.js'), boot = source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(boot >= 0);
-  vm.runInNewContext(source.slice(0, boot) +
-    '  window.testApi = { state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+  const input = source.indexOf("$('txList').addEventListener('input'");
+  const focus = source.indexOf("$('txList').addEventListener('focusin'", input);
+  assert.ok(input > 0 && focus > input);
+  context.Option = function(text, value) { this.text=text; this.value=value; };
+  const receive = source.indexOf("$('rxOverwrite').onchange =");
+  const limit = source.indexOf("$('rxLimit').onchange =", receive);
+  assert.ok(receive > 0 && limit > receive);
+  vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
+    source.slice(receive, limit) +
+    '  window.rxCache = {rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
+    '  window.testApi = { historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
-  return { api: context.window.testApi, notices, storage, elements, step(time) {
+  return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
     now = time;
     const due = [...timers].filter(([, value]) => value.due <= now);
     for (const [id, value] of due) if (timers.delete(id)) value.fn();
@@ -930,13 +940,18 @@ test('live stats bar shows load/drops/errors and flags old bridge', () => {
 });
 
 test('live session trim is chunked and counted', () => {
-  const { api } = appHarness();
+  const { api, elements } = appHarness();
   const L = api.state.live;
   L.on = true; L.frames = []; L.session = new Array(308192).fill({ time: 0 });
   L.link = { supportsTxStats: true };
   api.liveOnFrames([{ t: 1, id: 0x123, ext: false, dlc: 1, data: [1], ch: 0, dir: 'Rx' }]);
   assert.equal(L.session.length, 300000);
   assert.equal(L.trimmedSession, 8193);
+  L.channels = api.normalizeLiveChannels([{}, {}]);
+  api.updateLiveStatsBar();
+  const bar = elements.get('statusFrames');
+  assert.match(bar.textContent, /^会话截断 8193.*CAN1 Rx/);
+  assert.match(bar.title, /会话截断 8193/);
   assert.equal(L.frames.length, 1);
 });
 
@@ -1006,4 +1021,788 @@ test('multi-channel: frames keep channel attribution and stats split per bus', (
   const bar = elements.get('statusFrames');
   assert.match(bar.textContent, /CAN1 Rx 100 · 50\/s · 负载 10\.5%/);
   assert.match(bar.textContent, /CAN2 Rx 200 · 80\/s · 负载 22\.5% · 丢 3 · 错误帧 1/);
+});
+
+test('an unmatched keyed ack never consumes another single send', () => {
+  const {api} = appHarness();
+  api.state.live.on = true;
+  api.state.live.link = { sendFrame: () => true };
+  const a = row('0x123','01');
+  api.state.tx.rows = [a];
+  api.txSendOnce();
+  api.txHandleTxAck({ok:true,key:777});
+  assert.equal(a.txStat.count,0);
+  api.txHandleTxAck({ok:true,key:a.rid});
+  assert.equal(a.txStat.count,1);
+});
+
+test('a legacy row with no explicit key cannot send on a failed default bus', () => {
+  const {api} = appHarness(), sent = [];
+  api.state.live.on = true;
+  api.state.live.channels = api.normalizeLiveChannels([{state:'error'},{}]);
+  api.state.live.link = {sendFrame:f=>sent.push(f)};
+  api.state.tx.rows = [row('0x123','FF')];
+  api.txSendOnce();
+  assert.equal(sent.length,0);
+});
+
+test('final counters fill the stopped tail once, even before rapid restart', () => {
+  const {api} = appHarness();
+  mockCycle(api);
+  const a = row('0x123','AA');
+  api.state.tx.rows = [a];
+  api.txStartCycle();
+  const report = (generation,sent,final=false) =>
+    api.txHandleCycleStats([{key:a.rid,generation,sent}],final);
+  report(1,3);
+  api.txCancelCycle();
+  report(1,6,true);
+  assert.equal(a.txStat.count,6);
+  api.txStartCycle();
+  report(1,6,true);
+  report(2,1);
+  report(1,6,true);
+  assert.equal(a.txStat.count,7);
+});
+
+test('wide bitfields survive label edits, range checks and periodic updates', () => {
+  for (const n of [31n,32n,63n]) {
+    const hi = 1n<<n;
+    const def = P.parseDatabase('BO_ 291 Test: 8 ECU\n SG_ Flags : 0|64@1+ (1,0) [0|17] "" ECU\n' +
+      'VAL_ 291 Flags 0 "None" 1 "Low" '+hi+' "High" ;','flags.dbc');
+    const {api}=appHarness(), commands=mockCycle(api);
+    api.state.msgById.set(291,def.messages[0]);
+    const a=row('0x123','00 00 00 00 00 00 00 00');
+    api.state.tx.rows=[a];
+    api.txStartCycle();
+    api.txCommitSignal(a,'Flags','Low+High');
+    assert.equal(Buffer.from(commands[1].payload.row.frame.data).readBigUInt64LE(),hi+1n);
+    assert.equal(P.decodeRawSignal(def.signals[0],P.encodeSignal(def.signals[0],String(hi+1n),Array(8).fill(0),true)), hi+1n);
+  }
+});
+
+test('SYM labels distinguish adjacent integer enum keys above 2^53', () => {
+  const def=P.parseDatabase(['FormatVersion=6.0','{ENUMS}',
+    'enum States(9007199254740992="A",0x20000000000001="B")',
+    '{SENDRECEIVE}','[Test]','ID=123h','Len=8','Var=Code unsigned 0,64 /e:States'].join('\n'),'wide.sym');
+  assert.equal(def.signals[0].enum['9007199254740993'],'B');
+  assert.equal(def.signals[0].enum['9007199254740992'],'A');
+});
+
+test('relative ASC accumulates across channels and timestamped skipped events', () => {
+  const parsed=P.parseTrace(['base hex timestamps relative',
+    '0.100 1 123 Rx d 1 01','0.040 2 123 Rx d 1 02','0.060 1 123 Rx d 1 03',
+    '0.050 2 ErrorFrame','0.010 1 123 Rx d 1 04','0.000 1 123 Rx d 1 05'].join('\n'),'seq.asc');
+  assert.deepEqual(Array.from(parsed.frames,f=>[Math.round(f.time*1000),f.data[0]]),
+    [[100,1],[140,2],[200,3],[260,4],[260,5]]);
+  assert.equal(parsed.meta.unsupported,1);
+  const abs=P.parseTrace('base dec timestamps absolute\n0.2 1 291 Rx d 1 10\n0.1 1 291 Rx d 1 20','a.asc');
+  assert.deepEqual(Array.from(abs.frames,f=>f.data[0]),[20,10]);
+});
+
+test('same-ID live signal and cursor follow the selected source, keeping both raw rows', () => {
+  const {api} = appHarness(), s=api.state, l=s.live;
+  l.on = true;
+  l.channels = api.normalizeLiveChannels([{},{}]);
+  s.frames = l.frames;
+  s.selectedSigs.set('x',{sig:{...signal(8),messageId:291,messageDlc:1}});
+  api.liveOnFrames([0,1].map(ch=>({t:ch,id:291,data:[ch+1],dlc:1,ch,channel_key:l.channels[ch].key})));
+  for (const [filter,value] of [['all',1],['demo|demo2',2],['demo|demo1',1]]) {
+    l.rxFilter=filter;
+    api.buildFrameIndex();
+    api.rebuildSeries();
+    assert.equal(api.frameForMsg(291,2).data[0],value);
+    assert.deepEqual(Array.from(s.allSeries[0].points,p=>p.v),[value]);
+    assert.equal(s.frames.length,2);
+  }
+});
+
+test('unknown channels are visible as rejected, never stamped CAN1', () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true; l.channels=api.normalizeLiveChannels([{},{}]);
+  api.liveOnFrames([{t:0,id:1,channel_key:'stale',ch:0},{t:1,id:1,ch:7},{t:2,id:1,ch:1}]);
+  assert.equal(l.session.length,1);
+  assert.equal(l.session[0].channel,2);
+  assert.equal(l.rejected,2);
+});
+
+test('frozen dropdown labels follow actual bus names even in reversed connection order', () => {
+  const {api,elements}=appHarness();
+  api.state.frozenMeta={format:'live'};
+  api.setTraceChannels([{channel:1,channelLabel:'CAN2'},{channel:2,channelLabel:'CAN1'}]);
+  for (const selector of ['traceChannel','rxChannelFilter']) {
+    assert.deepEqual(elements.get(selector).options.map(o=>o.textContent),['全部（信号 CAN2）','CAN2','CAN1']);
+  }
+});
+
+test('checkbox input preceding enum change keeps other rows cycling, raw changes still stop', () => {
+  const {api,elements}=appHarness(), commands=mockCycle(api);
+  const a=row('0x123','00 00 00 00 01'), b=row('0x124','00');
+  const db=P.parseDatabase('BO_ 291 Test: 5 ECU\n SG_ Flags : 0|40@1+ (1,0) [0|1099511627775] "" ECU\nVAL_ 291 Flags 0 "None" 1 "Low" 4294967296 "High" ;','flags.dbc');
+  api.state.msgById.set(291,db.messages[0]);
+  api.state.tx.rows=[a,b];
+  api.txStartCycle();
+  const input=elements.get('txList').input;
+  input({target:{closest:sel=>sel==='[data-tx-enum-bit]'?{}:null}});
+  api.txCommitSignal(a,'Flags','High+Low');
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','upsert']);
+  assert.equal(api.state.tx.cycle.has(b),true);
+  const period={value:'200',dataset:{idx:'1',field:'period'}};
+  input({target:{closest:sel=>sel==='input[data-field]'?period:null}});
+  assert.deepEqual(commands.map(x=>x.cmd),['replace','upsert','stop']);
+});
+
+test('Tx and traffic on another bus do not hide a quiet receiver', () => {
+  const {api,step,elements}=appHarness(), l=api.state.live;
+  l.on=true; l.channels=api.normalizeLiveChannels([{},{}]);
+  step(100);
+  api.liveOnFrames([{t:0,ch:0,dir:'Rx'}]);
+  step(4200);
+  api.liveOnFrames([{t:4,ch:0,dir:'Tx',src:'tx'},{t:4,ch:1,dir:'Rx'}]);
+  api.updateLiveStatsBar();
+  const parts=elements.get('statusFrames').textContent.split(' | ');
+  assert.match(parts[0],/CAN1.*距上次 Rx 4.1s/);
+  assert.doesNotMatch(parts[1],/距上次 Rx/);
+});
+
+test('disconnect requests a final cycle snapshot, counts it once and bounds the wait', () => {
+  const {api,step} = appHarness();
+  const commands = mockCycle(api);
+  const r = row('0x321','01');
+  api.state.tx.rows = [r];
+  const link = api.state.live.link;
+  link.supportsTxStats = true;
+  link.stop = () => commands.push({cmd:'close-session'});
+  link.close = () => commands.push({cmd:'close-socket'});
+  api.txStartCycle();
+  api.txHandleCycleStats([{key:r.rid, generation:1, sent:20}]);
+  api.requestDisconnect();
+  api.requestDisconnect();
+  assert.deepEqual(commands.map(x=>x.cmd), ['replace','stop','close-session']);
+  assert.equal(api.state.tx.cycle,null);
+  assert.match(api.txStatusInfo(r).text,/未确认/);
+  for (let n=0; n<2; n++) api.txHandleCycleStats([{key:r.rid,generation:1,sent:23}],true);
+  assert.match(api.txStatusInfo(r).text,/已停 · 已发 23 帧/);
+  api.state.live.on = false;
+  step(2000);
+  assert.equal(commands.at(-1).cmd,'close-socket');
+});
+test('graphics uses last sample at or before the cursor, including ties and endpoints', () => {
+  const env = {window:{}};
+  vm.runInNewContext(read('graphics.js'),env);
+  const G = env.window.GraphicsView;
+  const points = [0,1,1,3].map((t,v)=>({t,v}));
+  const values = [-1,0,.999,1,2,3,4].map(t=>G.sampleAt([{points}],t)[0].value);
+  assert.deepEqual(values,[null,0,0,2,2,3,3]);
+});
+
+test('fit X retains a usable span for single point traces', () => {
+  const env = {window:{}};
+  vm.runInNewContext(read('graphics.js'),env);
+  const v = Object.create(env.window.GraphicsView.prototype);
+  Object.assign(v,{series:[{points:[{t:3,v:7}]}],margin:{left:10,right:10},width:500,
+    scheduleRender(){},clampCursors(){}});
+  v.fitX();
+  assert.ok(v.viewStart < 3 && v.viewEnd > 3);
+  assert.ok(Number.isFinite(v.timeToX(3)));
+});
+
+test('playback ending inside the refresh interval paints the last value', () => {
+  const {api,step} = appHarness();
+  const frames = [{id:1,time:0,data:[1]},{id:1,time:.06,data:[3]}];
+  Object.assign(api.state,{frames,time:0,playing:true,loop:false,speed:1,firstTime:0,lastTime:.06,lastRaf:0});
+  api.setView({setCurrentTime(){}});
+  step(10); api.tick(10);
+  step(70); api.tick(70);
+  assert.equal(api.state.playing,false);
+  assert.equal(api.state.lastValueUpdate,70);
+});
+
+test('frozen trace keeps a selected silent bus and its physical label', () => {
+  const {api,elements} = appHarness();
+  api.state.frozenMeta = {format:'live',selected:2,labels:['CAN2','CAN7']};
+  const channels = api.setTraceChannels([{channel:1,channelLabel:'CAN2'}]);
+  assert.deepEqual(Array.from(channels),[1,2]);
+  assert.equal(api.state.traceChannel,2);
+  assert.equal(elements.get('traceChannel').options.at(-1).textContent,'CAN7');
+});
+
+test('rolling a live window changes only buffered counts, never session totals', () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true; l.channels=api.normalizeLiveChannels([{},{}]);
+  l.link={supportsTxStats:true};
+  api.liveOnFrames([{t:0,ch:0,dir:'Rx'},{t:1,ch:1,dir:'Tx',src:'tx'},
+    {t:2,ch:1,dir:'Tx'},{t:3,ch:1,dir:'Rx'}]);
+  assert.deepEqual(l.channels.map(c=>[c.rxSeen,c.txSeen]).flat().join(','),'1,0,1,1');
+  api.trimLiveWindow(2);
+  assert.equal(l.frames.length,1);
+  assert.equal(l.session.length,3);
+  assert.equal(l.channels[0].rxWindow,0);
+  assert.equal(l.channels[1].rxWindow,1);
+  assert.equal(l.channels[1].txWindow,0);
+  assert.equal(l.channels[1].txSeen,1);
+});
+
+test('health separates bridge loss, queue, trim and unacknowledged sends by original route', () => {
+  const {api,elements}=appHarness(), l=api.state.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{},{}]);
+  l.link={sendFrame:()=>true};
+  l.channelStats=[{key:l.channels[0].key,total:13,dropped:2,rx_queue:4,tx_confirmed:7,tx_dropped:1}];
+  l.trimmedSession=1500;
+  const a=row('0x321','01');
+  api.state.tx.rows=[a];
+  api.txSendOnce();
+  a.channelKey=l.channels[1].key;
+  api.updateLiveStatsBar();
+  const html=elements.get('busHealthRows').innerHTML;
+  assert.match(html,/CAN1.*>13<.*>4<.*>2<.*>7<.*>1<.*>1</);
+  assert.match(html,/CAN2.*未知/);
+  assert.match(elements.get('healthTrim').textContent,/1500/);
+  api.txHandleTxAck({key:a.rid,ok:true,channel_key:l.channels[0].key});
+  api.updateLiveStatsBar();
+  assert.match(elements.get('busHealthRows').innerHTML,/CAN1.*>7<.*>0<.*>1</);
+});
+
+test('connection label distinguishes demo, physical, mixed and disconnected buses', () => {
+  const {api}=appHarness();
+  const demo={interface:'demo'}, real={interface:'pcan'};
+  assert.equal(api.connectionLabel([]),'总线 · 未连接');
+  assert.equal(api.connectionLabel([demo,demo]),'Demo · 模拟');
+  assert.equal(api.connectionLabel([real]),'实体总线');
+  assert.equal(api.connectionLabel([demo,real]),'混合 · 含实体');
+  assert.equal(api.connectionLabel([demo,{...real,state:'error'}]),'Demo · 部分断开');
+  assert.equal(api.connectionLabel([{...demo,state:'error'}]),'总线 · 未连接');
+});
+
+test('session summary joins by bus key, keeps missing metrics unknown and excludes frame content', () => {
+  const {api}=appHarness();
+  const channels=api.normalizeLiveChannels([{key:'a',interface:'demo'},{key:'b',interface:'pcan'}]);
+  channels[0].rxSeen=10;
+  channels[1].txSeen=7;
+  const text=api.sessionSummary({channels,channelStats:[{key:'b',tx_confirmed:6,dropped:2,tx_dropped:0}],
+    trimmedSession:45,frames:[{data:'secret payload'}]});
+  assert.match(text,/CAN1.*Demo.*RX 10.*软件丢 RX 未知.*TX 已确认 未知/);
+  assert.match(text,/CAN2.*实体.*TX 7.*软件丢 RX 2.*TX 已确认 6.*TX 记录丢弃 0/);
+  assert.match(text,/裁剪 45 帧/);
+  assert.match(text,/适配器丢帧未知/);
+  assert.doesNotMatch(text,/secret payload/);
+});
+
+test('trace links require exact frame identity, signal, bus, ID kind and payload shape', () => {
+  const {api}=appHarness();
+  const sig={...signal(8),messageId:291,messageDlc:1};
+  const a={id:291,channel:1,time:1,data:[5]};
+  const b={...a,channel:2}, c={...a,data:[8]}, d={...a,extended:true}, e={...a,data:[]};
+  Object.assign(api.state,{frames:[a,b,c,d,e],traceAll:true,traceChannel:1,activeSeries:[{sig}]});
+  assert.equal(api.traceMatch(a).value,5);
+  assert.equal(api.traceMatch(c).value,8);
+  assert.match(api.traceMatch(b).error,/通道/);
+  for (const f of [d,e,{...a},null]) assert.ok(api.traceMatch(f).error);
+  api.state.activeSeries=[];
+  assert.ok(api.traceMatch(a).error);
+  api.state.live.on=true;
+  assert.ok(api.traceMatch(a).error);
+});
+
+test('cursor targets the last chronological frame on the analysis bus, never another bus or a future frame', () => {
+  const {api}=appHarness();
+  const a={channel:1,time:1}, b={channel:2,time:1}, c={channel:1,time:1};
+  Object.assign(api.state,{frames:[a,b,c,{channel:2,time:2}],traceAll:true,traceChannel:1});
+  assert.equal(api.traceAt(.9),null);
+  assert.equal(api.traceAt(1),c);
+  assert.equal(api.traceAt(2),c);
+  api.state.traceChannel=2;
+  assert.equal(api.traceAt(1.5),b);
+  assert.equal(api.traceAt(null),null);
+});
+
+test('late RX cannot rewind the live clock or hide newer frames in the same batch', () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{},{}]);
+  api.setView({setData(){},clampCursors(){},scheduleRender(){}});
+  function receive(...items) {
+    api.liveOnFrames(items);
+    api.liveTick();
+    return api.state.time;
+  }
+  assert.equal(receive({ch:0,t:20,id:1}),20);
+  assert.equal(receive({ch:1,t:19.5,id:1}),20);
+  assert.equal(receive({ch:0,t:21,id:1},{ch:1,t:20.5,id:1}),21);
+  assert.equal(receive({channel_key:'unknown',t:99,id:1}),21);
+  assert.deepEqual(Array.from(l.session,f=>f.time),[20,19.5,21,20.5]);
+});
+
+test('bookmarks isolate sources and keep identical timestamp frames distinct across channel filters', () => {
+  const {api}=appHarness();
+  const a={time:1,id:291,channel:1,data:[2]}, b={...a,data:[3]}, c={...a,channel:2};
+  const source=[a,c,b];
+  Object.assign(api.state,{traceFrames:source,frames:[a,b],traceChannel:1,
+    activeSeries:[{sig:{...signal(8),messageId:291,messageDlc:1}}]});
+  assert.equal(api.saveBookmark(a,' first '),'');
+  assert.equal(api.saveBookmark(b,'second'),'');
+  assert.equal(api.saveBookmark(b,'renamed'),'');
+  assert.equal(api.traceBookmarks().size,2);
+  assert.equal(api.traceBookmarks().get(a).label,'first');
+  const mark=api.traceBookmarks().get(b);
+  assert.equal(mark.label,'renamed');
+  assert.equal(api.bookmarkTarget(mark),b);
+  Object.assign(api.state,{frames:[c],traceChannel:2});
+  assert.equal(api.saveBookmark(c,'bus two'),'');
+  assert.equal(api.bookmarkTarget(mark),b);
+  api.state.traceFrames=[{...a},{...c},{...b}];
+  assert.equal(api.traceBookmarks().size,0);
+  assert.equal(api.bookmarkTarget(mark),null);
+  api.state.traceFrames=source;
+  assert.equal(api.traceBookmarks().size,3);
+  api.state.live.on=true;
+  assert.equal(api.bookmarkTarget(mark),null);
+  assert.ok(api.saveBookmark(c,'live'));
+});
+
+test('bookmarks reject blanks and stale frames, bound the list and allow renaming at capacity', () => {
+  const {api}=appHarness();
+  const frames=Array.from({length:9},(_,i)=>({time:i,id:291,channel:1,data:[i]}));
+  Object.assign(api.state,{traceFrames:frames,frames,traceChannel:1,
+    activeSeries:[{sig:{...signal(8),messageId:291,messageDlc:1}}]});
+  assert.ok(api.saveBookmark(frames[0],'  '));
+  assert.ok(api.saveBookmark({...frames[0]},'stale'));
+  frames.slice(0,8).forEach((f,i)=>assert.equal(api.saveBookmark(f,'mark '+i),''));
+  assert.ok(api.saveBookmark(frames[8],'extra'));
+  assert.equal(api.saveBookmark(frames[0],'changed'),'');
+  assert.equal(api.traceBookmarks().size,8);
+});
+
+test('removing the last row keeps disconnect readable for its final counters', () => {
+  const {api}=appHarness(), commands=mockCycle(api);
+  const link=api.state.live.link;
+  link.supportsTxStats=true;
+  link.stop=()=>commands.push({cmd:'close-session'});
+  link.close=()=>commands.push({cmd:'close-socket'});
+  const a=row('0x321','01');
+  api.state.tx.rows=[a];
+  api.txStartCycle();
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:16}]);
+  api.txSetRowEnabled(a,false);
+  assert.match(api.txStatusInfo(a).text,/未确认/);
+  api.requestDisconnect();
+  assert.deepEqual(commands.map(c=>c.cmd),['replace','remove','close-session']);
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:30}],true);
+  assert.match(api.txStatusInfo(a).text,/已停 · 已发 30 帧/);
+});
+
+test('transport loss cannot turn a partial periodic count into a confirmed stop', () => {
+  const {api}=appHarness();
+  mockCycle(api);
+  const a=row('0x321','01');
+  api.state.tx.rows=[a];
+  api.txStartCycle();
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:16}]);
+  api.state.live.on=false;
+  api.state.live.link.supportsTxStats=false; // cleared by LiveLink.close
+  api.txCancelCycle(false);
+  assert.match(api.txStatusInfo(a).text,/末次计数未确认 · 已确认 16 帧/);
+  assert.equal(api.state.tx.cycle,null);
+});
+
+test('late remove after re-enable does not confirm a newer pending stop', () => {
+  const {api}=appHarness();
+  mockCycle(api);
+  const link=api.state.live.link;
+  link.supportsTxStats=true;
+  link.cycleRequestId=0;
+  link.sendCycle=()=>++link.cycleRequestId;
+  const a=row('0x321','01'), b=row('0x321','02');
+  api.state.tx.rows=[a,b];
+  api.txStartCycle();
+  api.txSetRowEnabled(a,false);
+  api.txSetRowEnabled(a,true);
+  api.txSetRowEnabled(a,false);
+  api.txHandleCycleStats([{key:a.rid,generation:1,sent:3}],true,2);
+  assert.match(api.txStatusInfo(a).text,/未确认/);
+  api.txHandleCycleStats([{key:a.rid,generation:3,sent:4}],true,4);
+  assert.match(api.txStatusInfo(a).text,/已停 · 已发 7 帧/);
+  assert.ok(api.state.tx.cycle.has(b));
+});
+
+test('receive-only disconnect waits for negotiated final history, never indefinitely', () => {
+  const {api,step}=appHarness();
+  const commands=mockCycle(api);
+  const L=api.state.live;
+  L.drainOnStop=true;
+  L.link.stop=()=>commands.push({cmd:'stop'});
+  L.link.close=()=>{ commands.push({cmd:'close'}); L.on=false; };
+  api.requestDisconnect();
+  api.requestDisconnect();
+  assert.deepEqual(commands.map(c=>c.cmd),['stop']);
+  L.on=false;
+  step(2000);
+  assert.deepEqual(commands.map(c=>c.cmd),['stop','close']);
+});
+
+test('history reconciles each bus independently of window trims and known software drops', () => {
+  const {api}=appHarness();
+  const channels=api.normalizeLiveChannels([{key:'a',interface:'demo'},{key:'b',interface:'demo'}]);
+  channels[0].rxSeen=10;
+  channels[1].txSeen=7;
+  const L={channels,channelStats:[
+    {key:'b',total:0,dropped:0,tx_confirmed:8,tx_dropped:1},
+    {key:'a',total:12,dropped:2,tx_confirmed:0,tx_dropped:0}],
+    trimmedWindow:10,trimmedSession:4,drainOnStop:true,historyDrained:true};
+  assert.match(api.sessionSummary(L),/末批记录已核对/);
+  assert.match(api.sessionSummary(L),/窗口裁剪 10 帧.*会话裁剪 4 帧/);
+  channels[0].rxSeen--;
+  channels[1].rxSeen++;
+  assert.match(api.sessionSummary(L),/末批记录未确认/);
+  channels[0].rxSeen++;
+  channels[1].rxSeen--;
+  L.historyDrained=false;
+  assert.match(api.sessionSummary(L),/末批记录未确认/);
+});
+
+test('Receive clear and mode changes release detached ID rows without touching history', () => {
+  const {api,cache,elements}=appHarness();
+  const frames=[{id:291,channel:1,time:0}];
+  Object.assign(api.state,{frames,traceFrames:frames});
+  // Detach the stub on clearing its markup so the state-only harness skips rendering.
+  for (const clear of [true,false]) {
+    elements.set('rxList',{set innerHTML(value) { elements.delete('rxList'); }});
+    cache.rxLatest.set('A',frames[0]);
+    cache.order().push('A');
+    cache.rxRowEls.set('A',{rxFrame:frames[0]});
+    cache.rxIdExpanded.add('A');
+    if (clear) elements.get('rxClear').onclick();
+    else elements.get('rxOverwrite').onchange.call({checked:false});
+    assert.equal(cache.rxRowEls.size,0);
+    assert.equal(cache.rxLatest.size,0);
+    assert.equal(cache.order().length,0);
+    assert.equal(cache.rxIdExpanded.has('A'),!clear);
+    assert.equal(api.state.traceFrames,frames);
+    assert.equal(api.state.frames.length,1);
+  }
+});
+
+test('Receive filters and ranks all ID keys before slicing a page, preserving arrival ties', () => {
+  const {api}=appHarness();
+  const latest=new Map();
+  const add=(key,id,channelKey='a',extended=false)=>latest.set(key,{id,channelKey,extended});
+  add('other',1,'b');
+  for(let i=0;i<600;i++) add('k'+i,1000-i);
+  add('ext',2,'a',true);
+  add('rx',2);
+  add('tx',2);
+  const order=Array.from(latest.keys());
+  const keys=(sort,filter='a')=>Array.from(api.rxDisplayKeys(order,latest,filter,sort));
+  assert.deepEqual(keys('id-asc').slice(0,4),['rx','tx','ext','k599']);
+  assert.deepEqual(keys('id-desc').slice(-3),['rx','tx','ext']);
+  assert.equal(keys('id-asc','all')[0],'other');
+  assert.deepEqual(keys('id-asc','b'),['other']);
+  api.state.db={messages:[{id:2,name:'M2'},{id:1000,name:'M10'}]};
+  api.buildMsgMap();
+  assert.deepEqual(keys('name-desc').slice(0,4),['k0','rx','tx','k1']);
+  assert.deepEqual(keys('name-asc').slice(0,4),['rx','tx','k0','k1']);
+  assert.deepEqual(keys('','all'),Array.from(latest.keys()));
+});
+
+test('Receive paging bounds row references, keeps quiet keys and filters before counting pages', () => {
+  const {api,cache,elements}=appHarness();
+  const pages={length:0,add(){this.length++;},remove(){this.length--;}};
+  elements.set('rxPage',pages);
+  const list={replaceChildren(){}};
+  Object.assign(api.state.live,{on:true,rxFilter:'all'});
+  for (let i=0;i<513;i++) {
+    const key='k'+i;
+    cache.order().push(key);
+    cache.rxLatest.set(key,{channelKey:i%2?'b':'a',id:i});
+  }
+  const first=cache.rxPageKeys(list);
+  assert.equal(first.length,256);
+  assert.equal(pages.length,3);
+  first.forEach(key=>cache.rxRowEls.set(key,{}));
+  cache.changeRxPage(2);
+  assert.deepEqual(Array.from(cache.rxPageKeys(list)),['k512']);
+  assert.equal(cache.rxRowEls.size,0);
+  api.state.live.rxFilter='b';
+  assert.equal(cache.rxPageKeys(list).length,256);
+  assert.equal(pages.length,1);
+  api.state.live.rxFilter='a';
+  assert.equal(cache.rxPageKeys(list)[0],'k0');
+  assert.equal(pages.length,2);
+  assert.equal(cache.rxLatest.size,513);
+});
+
+test('a superseded ASC read cannot replace the latest selection, even on failure or same name', async () => {
+  const source=read('app.js'), readers=[], imported=[], pending=[];
+  const start=source.indexOf("    $('fileTrace').addEventListener('change'");
+  const notices=[];
+  const input={addEventListener(type,fn){this[type]=fn;}, classList:{add(){},remove(){}}};
+  class Tasks {
+    port1={close(){}};
+    port2={postMessage:()=>pending.push(this.port1.onmessage),close(){}};
+  }
+  class Reader {
+    static LOADING=1;
+    readAsArrayBuffer(file){ this.readyState=1; this.result=Buffer.from(file.text); readers.push(this); }
+    abort(){ this.readyState=2; this.onloadend?.(); }
+    finish(){ if(this.readyState!==1)return; this.readyState=2; this.onload(); this.onloadend?.(); }
+  }
+  const boot=source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
+  assert.ok(start>0 && boot>start);
+  vm.runInNewContext(source.slice(0,boot)+source.slice(start,source.indexOf('\n  }',start))+
+    'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=()=>{};toast=m=>notices.push(m);input.connect=setLiveConnecting;})();',
+    {window:{addEventListener(){}},document:{getElementById:()=>input},FileReader:Reader,
+      Parsers:P,TextDecoder,imported,input,notices,MessageChannel:Tasks});
+  function pick(text){
+    input.change({target:{files:text==null?[]:[{name:'same.asc',text}]}});
+  }
+  pick('0.000 1 123 Rx d 1 01');
+  pick('0.000 1 123 Rx d 1 02');
+  pick(null);
+  readers[1].finish();
+  readers[0].finish();
+  assert.deepEqual(imported,[2]);
+  pick('0.000 1 123 Rx d 1 03');
+  pick('not an ASC log');
+  readers[3].finish();
+  readers[2].finish();
+  assert.deepEqual(imported,[2]);
+
+  // The first reader has fired loadend but its parse has not finished.
+  pick('0.000 1 123 Rx d 1 04\n'.repeat(15000));
+  readers[4].finish();
+  assert.equal(pending.length,1);
+  pick('0.000 1 123 Rx d 1 05');
+  readers[5].finish();
+  pending.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.length,0);
+  assert.deepEqual(imported,[2,5]);
+
+  // A later connection takes priority both before load and between batches.
+  pick('0.000 1 123 Rx d 1 06');
+  input.connect(true);
+  readers[6].finish();
+  assert.deepEqual(imported,[2,5]);
+  assert.match(notices.at(-1),/取消日志导入/);
+  input.connect(false);
+  notices.length=0;
+  pick('0.000 1 123 Rx d 1 07\n'.repeat(15000));
+  readers[7].finish();
+  input.connect(true);
+  input.connect(false);
+  pending.shift()();
+  await new Promise(resolve=>setImmediate(resolve));
+  assert.equal(pending.length,0);
+  assert.deepEqual(imported,[2,5]);
+  assert.match(notices.at(-1),/取消日志导入/);
+});
+
+test('chunked ASC preserves relative time, omitted events, equal-time order and line counts', async () => {
+  const lines=['base hex timestamps relative', ...Array(2045).fill('0.000001 1 123 Rx d 1 FF'),
+    '0.000002 1 ErrorFrame','0.01 2 123 Rx d 1 01','0 1 123 Tx d 1 02',
+    '0.003 1 123 Rx d 2 01', '', '// '+ 'a'.repeat(65537),
+    ...Array(2048).fill('0 1 123 Rx d 1 03'),'0.000004 2 123 Rx d 1 04'];
+  for(const [sep,tail] of [['\n',''],['\r\n','\r\n']]){
+    const text=lines.join(sep)+tail;
+    const stops=[];
+    const result=await P.parseTraceAsync(text,'test.asc',pos=>{stops.push(pos);return true;});
+    assert.deepEqual(result,P.parseTrace(text,'test.asc'));
+    assert.equal(result.meta.lines,lines.length+Number(!!tail));
+    assert.equal(result.meta.unsupported,1);
+    assert.equal(result.meta.skipped,1);
+    assert.ok(Math.abs(result.frames.at(-1).time-0.015051)<1e-12);
+    assert.equal(result.frames[2045].time,result.frames[2046].time);
+    assert.deepEqual(Array.from(result.frames.slice(2045,2047),f=>f.data[0]),[1,2]);
+    assert.ok(stops.length>=2 && stops[1]>stops[0]);
+  }
+});
+
+test('chunked ASC cancellation never returns partial frames', async () => {
+  let stops=0;
+  const text='base dec timestamps absolute\n'+'1 2 291 Rx d 1 10\n'.repeat(10000);
+  const result=await P.parseTraceAsync(text,'cancel.asc',async ()=>++stops<2);
+  assert.equal(stops,2);
+  assert.equal(result,null);
+});
+
+test('live health distinguishes missing, stale and recovered stats from RX silence and cumulative errors', () => {
+  for (const count of [1,2]) {
+    const {api,step,elements}=appHarness(), l=api.state.live;
+    l.on=true;
+    l.channels=api.normalizeLiveChannels(Array.from({length:count},()=>({})));
+    l.link={supportsBusStats:false};
+    l.lastStatsWall=null;
+    api.updateLiveStatsBar();
+    const bar=elements.get('statusFrames'), rows=elements.get('busHealthRows');
+    assert.match(rows.innerHTML,/不支持/);
+    l.link.supportsBusStats=true;
+    api.updateLiveStatsBar();
+    assert.match(bar.textContent,/等待统计/);
+    assert.doesNotMatch(bar.textContent,/Rx 0/);
+    l.lastStatsWall=0;
+    l.channelStats=l.channels.map(c=>({key:c.key,total:0,fps:0,recv_errors:0}));
+    let warn;
+    bar.classList.toggle=(name,on)=>{if(name==='status-warn')warn=on;};
+    api.updateLiveStatsBar();
+    assert.equal(warn,false);
+    assert.match(bar.textContent,/Rx 0/);
+    l.channelStats.at(-1).recv_errors=4;
+    l.recvErrors=4;
+    api.updateLiveStatsBar();
+    assert.equal(warn,true);
+    assert.match(rows.innerHTML,/累计接收异常 4/);
+    l.recvErrors=l.channelStats.at(-1).recv_errors=0;
+    step(3200);
+    api.liveOnFrames([{t:3.2,ch:0,dir:'Rx'}]);
+    api.updateLiveStatsBar();
+    assert.equal(warn,true);
+    assert.match(rows.innerHTML,/统计未更新/);
+    assert.doesNotMatch(rows.innerHTML,/已断开/);
+    l.lastStatsWall=3200;
+    api.updateLiveStatsBar();
+    assert.equal(warn,false);
+    assert.doesNotMatch(bar.textContent,/统计未更新/);
+  }
+});
+
+test('frozen ASC preserves exact bytes, equal-time order and low extended IDs', async () => {
+  const frames = [
+    { time:0, channel:2, id:13, extended:false, dir:'Tx', dlc:0, data:[] },
+    { time:0, channel:1, id:13, extended:true, dir:'Rx', dlc:2, data:[0,255] },
+    { time:12345.000001, channel:2, id:0x1fffffff, extended:true, dir:'Tx', dlc:8, data:[1,2,3,4,5,6,171,128] },
+  ];
+  const parts = await P.encodeClassicAsc(frames);
+  // The download inserts session metadata at index 1. ASCReader 4.6.1
+  // consumes the first frame as header without the internal-events line.
+  parts.splice(1, 0, '// retained=3 trimmed=0\r\n');
+  const text = parts.join('');
+  assert.equal(text, 'base hex timestamps absolute\r\n' +
+    '// retained=3 trimmed=0\r\nno internal events logged\r\n' +
+    '0.000000 2 00D Tx d 0\r\n0.000000 1 00Dx Rx d 2 00 FF\r\n' +
+    '12345.000001 2 1FFFFFFFx Tx d 8 01 02 03 04 05 06 AB 80\r\n');
+  const parsed = P.parseTrace(text, 'session.asc');
+  assert.equal(parsed.meta.skipped + parsed.meta.unsupported, 0);
+  assert.deepEqual(JSON.parse(JSON.stringify(parsed.frames)), frames.map(f=>({...f, bus:'CAN',fd:false,brs:false})));
+});
+
+test('ASC export rejects unsupported or lossy records and never returns partial output', async () => {
+  const f = {time:1, channel:1, id:0, extended:false, dir:'Rx', dlc:0, data:[]};
+  for (const patch of [{fd:true},{brs:true},{rtr:true},{bus:'CAN FD'},{error:true},
+    {id:2048},{id:-1},{extended:true,id:0x20000000},{channel:0},{channel:1.1},
+    {time:NaN},{time:1.0000001},{time:0.5},{dir:'other'},{dlc:1},{dlc:9,data:Array(9).fill(0)},
+    {dlc:1,data:[256]},{dlc:1,data:[-1]},{dlc:1,data:[1.1]},{dlc:1,data:Array(1)}]) {
+    await assert.rejects(P.encodeClassicAsc([f,{...f,...patch}]), /第 2 帧/);
+  }
+  assert.equal(await P.encodeClassicAsc(Array(5000).fill(f), ()=>false), null);
+});
+
+test('ASC uses the selected frozen source and keeps its own final count status across sessions', () => {
+  const {api}=appHarness(), s=api.state;
+  const ch=api.normalizeLiveChannels([{key:'a'},{key:'b'}]);
+  ch[0].rxSeen=1;
+  const L={channels:ch,drainOnStop:true,historyDrained:true,channelStats:[
+    {key:'b',total:0,dropped:0,tx_confirmed:1,tx_dropped:1},
+    {key:'a',total:3,dropped:2,tx_confirmed:0,tx_dropped:0}]};
+  const first={frames:[{channel:1}],ascStatus:api.historyStatus(L)};
+  assert.equal(first.ascStatus.verified,true);
+  assert.equal(first.ascStatus.rx,2);
+  assert.equal(first.ascStatus.tx,1);
+  L.channelStats[0].total++;
+  assert.equal(api.historyStatus(L).verified,false);
+  L.channelStats=[];
+  const second={frames:[{channel:2}],ascStatus:api.historyStatus(L)};
+  assert.equal(second.ascStatus.verified,false);
+  assert.equal(second.ascStatus.rx,null);
+  assert.equal(first.ascStatus.verified,true);
+  s.traces=[first,second];
+  s.traceIndex=0;
+  s.traceFrames=first.frames;
+  s.frames=[];
+  assert.equal(api.currentAscTrace(),first);
+  s.live.on=true;
+  assert.equal(api.currentAscTrace(),null);
+  s.live.on=false;
+  s.traceFrames=[];
+  assert.equal(api.currentAscTrace(),null);
+  s.traceIndex=1;
+  s.traceFrames=second.frames;
+  assert.equal(api.currentAscTrace(),second);
+});
+
+test('live capacity reclaims padding without splitting the visible left edge', () => {
+  for (const win of [5,10,30,60]) {
+    const {api}=appHarness(), l=api.state.live;
+    l.on=true; l.window=win; l.channels=api.normalizeLiveChannels([{},{}]);
+    const pair=[{time:.1,channel:1},{time:.1,channel:2}];
+    l.frames.push(...Array(20000).fill({time:0,channel:1}),...pair);
+    while(l.frames.length<200000) l.frames.push({time:1,channel:1});
+    l.channels[0].rxWindow=199999; l.channels[1].rxWindow=1;
+    api.liveOnFrames([{t:win+.1,ch:1,dir:'Tx',src:'tx'}]);
+    assert.equal(l.frames[0],pair[0]);
+    assert.equal(l.frames[1],pair[1]);
+    assert.equal(l.trimmedWindow,20000);
+    assert.equal(l.channels[0].rxWindow,179999);
+    assert.equal(l.channels[1].txWindow,1);
+    assert.equal(l.trimmedSession,0);
+  }
+});
+
+test('over budget warns until the last removed timestamp leaves the interval', () => {
+  const {api,elements}=appHarness(), l=api.state.live;
+  l.on=true; l.window=10; l.channels=api.normalizeLiveChannels([{},{}]);
+  l.frames=Array(200000).fill({time:4,channel:1});
+  l.channels[0].rxWindow=200000;
+  api.liveOnFrames([{t:14,ch:1}]);
+  assert.equal(l.frames.length,200000);
+  assert.equal(l.trimmedWindow,1);
+  api.updateLiveStatsBar();
+  assert.match(elements.get('statusFrames').textContent,/窗口不全/);
+  assert.equal(l.dropped,0);
+  api.liveOnFrames([{t:14.000001,ch:1}]);
+  api.updateLiveStatsBar();
+  assert.doesNotMatch(elements.get('statusFrames').textContent,/窗口不全/);
+});
+
+test('live series reuse retained points by arrival, including ties, late and non-samples', () => {
+  const {api}=appHarness(), s=api.state, l=s.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{},{}]);
+  s.frames=l.frames;
+  const sig={...signal(8),messageId:291,messageDlc:1};
+  s.selectedSigs.set('x',{sig});
+  function push(t,v,ch=0,id=291){api.liveOnFrames([{ch,t,id,data:[v],dlc:1}]);}
+  function compare() {
+    api.rebuildSeries();
+    const src=s.frames.filter(f=>f.channel===1);
+    const def=Array.from(s.selectedSigs.values(),item=>item.sig);
+    const pairs=series=>Array.from(series,sr=>Array.from(sr.points,p=>[p.t,p.v]));
+    assert.deepEqual(pairs(s.allSeries),pairs(P.buildSeries(src,def)));
+    return s.allSeries[0]?.points;
+  }
+  push(8,1); push(8,2); push(7,3); push(8,4,1); push(8,5,0,77);
+  const retained=compare()[1];
+  api.trimLiveWindow(1); push(8,6);
+  assert.equal(compare()[0],retained);
+  compare();
+  s.selectedSigs.set('y',{sig:{...sig,messageId:77}});
+  compare();
+  s.selectedSigs.set('x',{sig:{...sig,factor:2}});
+  compare();
+  api.trimLiveWindow(s.frames.length); push(0,7);
+  compare();
+  l.frames=[]; s.frames=l.frames; l.trimmedWindow=0;
+  push(0,9);compare();
+  s.selectedSigs.clear();compare();
+  s.selectedSigs.set('x',{sig});compare();
+});
+
+test('ordinary dual-bus logs offer All without changing the default signal bus', () => {
+  const {api,elements}=appHarness();
+  api.setTraceChannels([{channel:2},{channel:1}]);
+  assert.equal(api.state.traceAll,false);
+  assert.equal(api.state.traceChannel,1);
+  for (const name of ['traceChannel','rxChannelFilter']) {
+    assert.deepEqual(elements.get(name).options.map(o=>o.value),['-1','0','1']);
+  }
 });

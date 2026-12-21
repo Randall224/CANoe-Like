@@ -48,6 +48,10 @@
     }
     if (ext === 'dbc') return 'dbc';
     if (ext === 'sym') return 'sym';
+    // Check competing headers near the start without scanning a large ASC a second time.
+    var header = text.slice(0, 16384);
+    if (/^\s*;\s*\$(?:FILEVERSION|COLUMNS)\s*=/im.test(header)) return 'trc';
+    if (/^\s*base\s+(?:hex|dec)\b/im.test(header)) return 'asc';
     if (ext === 'trc') return 'trc';
     if (ext === 'asc') return 'asc';
     if (/^\s*BO_\s+\d+/m.test(text)) return 'dbc';
@@ -101,15 +105,24 @@
       var timeMs = NaN, channel = 1, rawId = '', dir = '', dlc = NaN, bus = 'CAN', brs = false, dataTokens = [];
       for (var c = 0; c < columns.length && c < tokens.length; c++) {
         var col = columns[c], tok = tokens[c];
-        if (col === 'O') timeMs = parseFloat(tok);
+        if (col === 'O') {
+          if (!/^-?\d+(?:\.\d+)?$/.test(tok)) return null;
+          timeMs = Number(tok);
+        }
         else if (col === 'T') {
           var tp = tok.toUpperCase();
           if (['FD', 'FB', 'FE', 'BI'].includes(tp)) { bus = 'CAN FD'; brs = tp === 'FB' || tp === 'BI'; }
           else if (tp !== 'DT') return null;
         }
-        else if (col === 'B') channel = parseInt(tok, 10) || 1;
+        else if (col === 'B') {
+          if (!/^\d+$/.test(tok) || Number(tok) < 1 || Number(tok) > 16) return null;
+          channel = Number(tok);
+        }
         else if (col === 'I') rawId = tok;
-        else if (col === 'd') dir = /^tx$/i.test(tok) ? 'Tx' : (/^rx$/i.test(tok) ? 'Rx' : '');
+        else if (col === 'd') {
+          if (!/^(rx|tx)$/i.test(tok)) return null;
+          dir = /^tx$/i.test(tok) ? 'Tx' : 'Rx';
+        }
         else if (col === 'l' || col === 'L') dlc = trcLength(tok, col === 'L', bus === 'CAN FD');
         else if (col === 'D') { dataTokens = tokens.slice(c); break; }
       }
@@ -143,6 +156,7 @@
     if (idx < tokens.length && /^(Rx|Tx)$/i.test(tokens[idx])) dirIdx = idx;
     else if (idx + 1 < tokens.length && /^\d{1,2}$/.test(tokens[idx]) && /^(Rx|Tx)$/i.test(tokens[idx + 1])) {
       channel = parseInt(tokens[idx], 10);
+      if (channel < 1 || channel > 16) return null;
       dirIdx = idx + 1;
     }
 
@@ -152,19 +166,20 @@
       var k = dirIdx + 2;
       if (tokens[k] === '-') k++;
       if (k >= tokens.length || /^RTR$/i.test(tokens[k])) return null;
-      dlc = parseInt(tokens[k], 10);
+      dlc = trcLength(tokens[k], false, false);
       dataStart = k + 1;
     } else {
       // v2.x without $COLUMNS: [channel] <ID> (Rx|Tx) <DLC> <bytes...>
       if (idx + 3 < tokens.length && /^\d{1,2}$/.test(tokens[idx]) && /^(Rx|Tx)$/i.test(tokens[idx + 2])) {
         channel = parseInt(tokens[idx], 10);
+        if (channel < 1 || channel > 16) return null;
         idx++;
       }
       if (idx + 2 < tokens.length && /^(Rx|Tx)$/i.test(tokens[idx + 1])) {
         rawId = tokens[idx];
         dir = /^tx$/i.test(tokens[idx + 1]) ? 'Tx' : 'Rx';
         if (/^RTR$/i.test(tokens[idx + 2])) return null;
-        dlc = parseInt(tokens[idx + 2], 10);
+        dlc = trcLength(tokens[idx + 2], false, false);
         dataStart = idx + 3;
       } else {
         return null;
@@ -189,10 +204,20 @@
       return buildTrcFrame(Number(csv[1]), 1, csv[2].trim(), '', bytes.length, bytes, 'CAN');
     }
     // candump classic data frames, never interpret remote, error or FD payloads as classic.
-    var dump = /^\((-?\d+(?:\.\d+)?)\)\s+can(\d+)\s+([0-9a-f]{3}|[0-9a-f]{8})#((?:[0-9a-f]{2})*)$/i.exec(t);
-    if (dump) {
-      var dumpBytes = dump[4].match(/../g) || [];
-      return buildTrcFrame(Number(dump[1]), Number(dump[2]) + 1, dump[3], 'Rx', dumpBytes.length, dumpBytes, 'CAN');
+    if (t[0] === '(') {
+      var dump = /^\((-?\d+(?:\.\d+)?)\)\s+can(\d+)\s+(.+)$/i.exec(t);
+      if (!dump || !Number.isSafeInteger(Number(dump[2]) + 1)) return null;
+      var compact = /^([0-7][0-9a-f]{2}|[0-9a-f]{8})#((?:[0-9a-f]{2}){0,8})(?:\s+([RT]))?$/i.exec(dump[3]);
+      var ch = Number(dump[2]) + 1, stamp = Number(dump[1]);
+      if (compact) {
+        var compactBytes = compact[2].match(/../g) || [];
+        return buildTrcFrame(stamp, ch, compact[1], /^t$/i.test(compact[3]) ? 'Tx' : 'Rx', compactBytes.length, compactBytes, 'CAN');
+      }
+      // candump -ta [-x] aligned Classic output. FD has a two-digit length.
+      var aligned = /^(?:(RX|TX)\s+-\s+-\s+)?([0-7][0-9a-f]{2}|[0-9a-f]{8})\s+\[([0-8])\]((?:\s+[0-9a-f]{2}){0,8})$/i.exec(dump[3]);
+      if (!aligned) return null;
+      return buildTrcFrame(stamp, ch, aligned[2], /^tx$/i.test(aligned[1]) ? 'Tx' : 'Rx',
+        Number(aligned[3]), aligned[4].match(/[0-9a-f]{2}/ig) || [], 'CAN');
     }
 
     var lead = /^(-?\d+(?:\.\d+)?)\s+(.*)$/.exec(t);
@@ -200,11 +225,17 @@
     var time = Number(lead[1]), rest = lead[2];
     var seq = /^(\d+)\s+(\d+\.\d+)\s+(.*)$/.exec(t);
     if (seq) { time = Number(seq[2]); rest = seq[3]; }
-    var tokens = rest.split(/\s+/), marker = tokens.findIndex(function (v) { return /^d$/i.test(v); });
-    if (marker < 1 || !/^\d{1,2}$/.test(tokens[marker + 1] || '')) return null;
+    var tokens = rest.split(/\s+/), marker = tokens.findIndex(function (v, i) {
+      // An unpadded hexadecimal ID or a symbolic name can itself be "D".
+      return i > 0 && /^d$/i.test(v) && /^\d{1,2}$/.test(tokens[i + 1] || '');
+    });
+    if (marker < 1) return null;
     var dlc = Number(tokens[marker + 1]), dir = '';
     var idPos = marker - 1;
     if (/^(rx|tx)$/i.test(tokens[idPos])) { dir = /^tx$/i.test(tokens[idPos]) ? 'Tx' : 'Rx'; idPos--; }
+    // channel ID symbol direction d DLC ... : even a hex-looking symbol is not the ID.
+    if (dir && idPos === 2 && /^\d+$/.test(tokens[0]) && logId(tokens[1], base) &&
+        !/^(?:LIN|FlexRay|CANFD|Rx|Tx)$/i.test(tokens[2])) idPos = 1;
     if (idPos < 0) return null;
     var candidates = tokens.slice(0, idPos);
     if (!dir && candidates.some(function (v) { return /^rx$/i.test(v); })) dir = 'Rx';
@@ -219,19 +250,52 @@
     return buildTrcFrame(time, channel, tokens[idPos], dir, dlc, byteTokens, 'CAN', base);
   }
 
-  function parseTrace(text, filename) {
+  // One iterator owns time compensation, metadata and file order for the
+  // whole input. Suspend between complete lines, never inside a record.
+  function* traceBatches(text, filename) {
     var fmt = detectFormat(text, filename);
     var trcColumns = fmt === 'trc' ? parseTrcColumns(text) : null;
-    var lines = text.split(/\r?\n/);
+    var version = fmt === 'trc' && /^\s*;\s*\$FILEVERSION\s*=\s*(\S+)/im.exec(text);
+    var unknownTrc = version && !/^(?:1\.[0-3]|2\.[01]|3\.0)$/.test(version[1]);
+    var hasCanInterface;
+    var start = 0, lines = 0;
     var decimal = fmt === 'asc' && /^\s*base\s+dec\b/im.test(text);
+    var relative = fmt === 'asc' && /^\s*base\s+(?:hex|dec)\s+timestamps\s+relative\b/im.test(text);
+    var elapsed = 0, compensation = 0;
     var frames = [], skipped = 0, headers = 0, unsupported = 0;
-    for (var i = 0; i < lines.length; i++) {
-      var line = lines[i].trim();
+    while (start <= text.length) {
+      if (lines && lines % 2048 === 0) yield start / text.length;
+      var end = text.indexOf('\n', start);
+      if (end < 0) end = text.length;
+      var line = text.slice(start, end).trim();  // also strips CR in CRLF
+      start = end + 1;
+      lines++;
       if (!line) continue;
-      var f = fmt === 'trc' ? parseTrcLine(line, trcColumns) : parseTraceLine(line, decimal ? 10 : 16);
+      // vcan0 and can0 are different interfaces. Never merge them under CAN1.
+      if (fmt === 'log' && /^\([^)]+\)\s+vcan\d+\s/i.test(line)) {
+        if (hasCanInterface === undefined) hasCanInterface = /^\s*\([^)]+\)\s+can\d+\s/im.test(text);
+        if (hasCanInterface) { unsupported++; continue; }
+        line = line.replace(/vcan/i, 'can');
+      }
+      var f = null;
+      if (!unknownTrc) f = fmt === 'trc' ? parseTrcLine(line, trcColumns) : parseTraceLine(line, decimal ? 10 : 16);
+      // ASC deltas describe the stream before filtering, including
+      // timestamped events that are not displayable CAN data frames.
+      if (relative) {
+        var stamp = /^(-?\d+(?:\.\d+)?)\s+/.exec(line);
+        var delta = f ? f.time : stamp ? Number(stamp[1]) : NaN;
+        if (Number.isFinite(delta)) {
+          var increment = delta - compensation;
+          var next = elapsed + increment;
+          compensation = (next - elapsed) - increment;
+          elapsed = next;
+          if (f) f.time = elapsed;
+        }
+      }
       if (f) frames.push(f);
-      else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock)/i.test(line)) headers++;
-      else if (/\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame)\b|^\(.+\)\s+\S+\s+[0-9a-f]+##/i.test(line)) unsupported++;
+      else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock|\d+(?:\.\d+)?\s+Start of measurement$)/i.test(line)) headers++;
+      else if (unknownTrc || /\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame|remote request)\b|\b(?:Rx|Tx)\s+r\b|^\([^)]+\)\s+\S+\s+[0-9a-f]+#(?:#|R)/i.test(line) ||
+               (fmt === 'trc' && /\b(?:RR|ER|EC|ST|XL)\b/i.test(line))) unsupported++;
       else skipped++;
     }
     frames.sort(function (a, b) { return a.time - b.time; });
@@ -240,13 +304,67 @@
       meta: {
         filename: filename || '',
         format: fmt,
-        lines: lines.length,
+        lines: lines,
         skipped: skipped,
         headers: headers,
         unsupported: unsupported,
         channels: frames.reduce(function (s, f) { s[f.channel] = 1; return s; }, {})
       }
     };
+  }
+
+  // Only numeric trace data belongs in the file. In particular, never serialize
+  // the bridge's channel keys, device labels or any other session properties.
+  async function encodeClassicAsc(frames, pause) {
+    if (!frames.length) throw new Error('没有可导出的记录');
+    // Keep the header terminator after the metadata inserted at parts[1].
+    var parts = ['base hex timestamps absolute\r\n', 'no internal events logged\r\n'], lines = [];
+    var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
+    function invalid(index, reason) {
+      throw new Error('第 ' + (index + 1) + ' 帧' + reason + '，未生成文件。');
+    }
+    for (var i = 0; i < frames.length; i++) {
+      var f = frames[i];
+      if (!f || f.fd || f.brs || f.rtr || f.remote || f.error || (f.bus != null && f.bus !== 'CAN'))
+        invalid(i, '不是 Classic CAN 数据帧');
+      if (!Number.isFinite(f.time) || f.time < 0 || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
+          (i && f.time < frames[i - 1].time)) invalid(i, '时间戳无效或逆序');
+      var stamp = f.time.toFixed(6);
+      if (Number(stamp) !== f.time) invalid(i, '时间精度超过微秒');
+      if (!Number.isSafeInteger(f.channel) || f.channel < 1 || (f.dir !== 'Rx' && f.dir !== 'Tx'))
+        invalid(i, '通道或方向无效');
+      if (typeof f.extended !== 'boolean' || !Number.isInteger(f.id) || f.id < 0 ||
+          f.id > (f.extended ? MAX_ID : 0x7FF)) invalid(i, '标识符无效');
+      if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, '数据长度无效');
+      // Three digits also prevent ID 0xD being read as the data marker.
+      var line = stamp + ' ' + f.channel + ' ' + idText(frameKey(f)).slice(2) + ' ' + f.dir + ' d ' + f.dlc;
+      for (var j = 0; j < f.dlc; j++) {
+        var byte = f.data[j];
+        if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, '数据字节无效');
+        line += ' ' + hex[byte];
+      }
+      lines.push(line + '\r\n');
+      if (lines.length === 2048 || i + 1 === frames.length) {
+        parts.push(lines.join(''));
+        lines.length = 0;
+        if (pause && i + 1 < frames.length && await pause((i + 1) / frames.length) === false) return null;
+      }
+    }
+    return parts;
+  }
+
+  function parseTrace(text, filename) {
+    var batches = traceBatches(text, filename), step;
+    do { step = batches.next(); } while (!step.done);
+    return step.value;
+  }
+
+  async function parseTraceAsync(text, filename, pause) {
+    var batches = traceBatches(text, filename);
+    for (var step = batches.next(); !step.done; step = batches.next()) {
+      if (await pause(step.value) === false) return null;
+    }
+    return step.value;
   }
 
   /* ---------- Shared signal and multiplex layout ---------- */
@@ -648,7 +766,7 @@
       if (!em) return;
       var map = {}, re = /(-?\d+|0x[0-9A-Fa-f]+)\s*=\s*"((?:[^"\\]|\\.)*)"/g, pm;
       while ((pm = re.exec(em[2])) !== null) {
-        var key = /^0x/i.test(pm[1]) ? parseInt(pm[1], 16) : parseInt(pm[1], 10);
+        var key = BigInt(pm[1]);
         map[String(key)] = pm[2].replace(/\\"/g, '"').trim();
       }
       enums.set(em[1], map);
@@ -954,6 +1072,15 @@
       (isFinite(sig.offset) ? sig.offset : 0);
   }
 
+  // Keep masks exact through the editor and validation, including bit 63.
+  function bitfieldKeys(sig) {
+    if (!sig.enum || !Object.prototype.hasOwnProperty.call(sig.enum, '0')) return null;
+    var keys = Object.keys(sig.enum).filter(function (k) { return /^[1-9]\d*$/.test(k); }).map(BigInt);
+    if (keys.length < 2 || !keys.some(function (k) { return k >= 4n; })) return null;
+    if (keys.some(function (k) { return (k & (k - 1n)) !== 0n; })) return null;
+    return keys.sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
+  }
+
   // Only mutate existing payload bytes after validating the complete edit.
   function encodeSignal(sig, value, data, asEnum) {
     if (!Array.isArray(data)) throw new TypeError('无效的报文数据');
@@ -980,11 +1107,10 @@
         });
         // Bitfield enums (0 plus power-of-two keys): combinations exceed the
         // largest key, so widen to the OR of all keys (e.g. 1024|1 = 1025).
-        var nz = enumKeys.filter(function (k) { return k > 0; });
-        if (enumKeys.indexOf(0) !== -1 && nz.length >= 2 && Math.max.apply(null, nz) >= 4 &&
-            nz.every(function (k) { return Number.isInteger(k) && (k & (k - 1)) === 0; })) {
-          var combo = scaled(sig, nz.reduce(function (a, b) { return a | b; }, 0));
-          if (isFinite(combo) && combo > hi) hi = combo;
+        var nz = bitfieldKeys(sig);
+        if (nz) {
+          var combo = scaled(sig, Number(nz.reduce(function (a, b) { return a | b; }, 0n)));
+          if (isFinite(combo)) { hi = Math.max(hi, combo); lo = Math.min(lo, combo); }
         }
       }
       if (physical < lo || physical > hi) {
@@ -1049,7 +1175,7 @@
     return String(Number(value.toPrecision(12))) + (sig.unit ? ' ' + sig.unit : '');
   }
 
-  function buildSeries(frames, signals) {
+  function buildSeries(frames, signals, live) {
     if (!signals.length) return [];
     var series = signals.map(function (sig) {
       return { sig: sig, points: [], name: sig.label || sig.name };
@@ -1059,7 +1185,8 @@
       if (!seriesByMsg.has(sr.sig.messageId)) seriesByMsg.set(sr.sig.messageId, []);
       seriesByMsg.get(sr.sig.messageId).push(sr);
     });
-    frames.forEach(function (f) {
+    frames.forEach(function (f, index) {
+      if (live && live.channel != null && f.channel !== live.channel) return;
       var list = seriesByMsg.get(frameKey(f));
       if (!list) return;
       // A message's mux selection is shared by every selected series for this frame.
@@ -1073,7 +1200,8 @@
         if (shape ? (sig.muxValue != null && sig.muxValue !== key) :
             !rxLengthMatches(sig.messageDlc, data, fd)) return;
         var v = decodeSignal(sig, data);
-        if (isFinite(v)) sr.points.push({ t: f.time, v: v });
+        if (isFinite(v)) sr.points.push(live ?
+          { t: f.time, v: v, arrival: live.base + index } : { t: f.time, v: v });
       });
     });
     return series;
@@ -1091,10 +1219,13 @@
     idText: idText,
     switchTxRowId: switchTxRowId,
     enumText: enumText,
+    encodeClassicAsc: encodeClassicAsc,
     parseTrace: parseTrace,
+    parseTraceAsync: parseTraceAsync,
     parseDatabase: parseDatabase,
     decodeSignal: decodeSignal,
     decodeRawSignal: decodeRawSignal,
+    bitfieldKeys: bitfieldKeys,
     encodeSignal: encodeSignal,
     formatValue: formatValue,
     buildSeries: buildSeries

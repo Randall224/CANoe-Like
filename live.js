@@ -42,6 +42,7 @@
       else if (msg.type === 'stats' && self.h.onStats) self.h.onStats(msg);
       else if (msg.type === 'tx' && self.h.onTx) self.h.onTx(msg);
       else if (msg.type === 'tx_cycle' && self.h.onCycleAck) self.h.onCycleAck(msg);
+      else if (msg.type === 'tx_cycle_late' && self.h.onCycleLate) self.h.onCycleLate(msg);
       else if (msg.type === 'tx_cycle_error' && self.h.onCycleError) self.h.onCycleError(msg);
       else if (msg.type === 'hello') {
         clearTimeout(self.helloTimer);
