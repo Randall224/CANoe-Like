@@ -26,6 +26,7 @@
       </svg>
       <span class="title-text">CANoe Like</span>
     </div>
+    <button class="play-btn" id="exitClp" hidden>返回工作台</button>
     <div class="tb-views" role="group" aria-label="工作区视图">
       <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
       <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2v8m-3-3 3 3 3-3M2 10v4h12v-4"/></svg>接收</button>
@@ -114,6 +115,7 @@
     </div>
   </div>
 
+  <div id="clpHost" hidden></div>
   <main class="workspace">
     <!-- 折叠后共用的竖栏：点名字即可展开对应面板 -->
     <div class="panel-rail" id="panelRail">
@@ -361,7 +363,7 @@
   </form>
 </dialog>
 <input type="file" id="fileDbc" accept=".dbc,.sym" hidden>
-<input type="file" id="fileTrace" accept=".asc,.trc,.log,.txt,.csv" hidden>
+<input type="file" id="fileTrace" accept=".asc,.trc,.log,.txt,.csv,.clp" hidden>
 <div class="toast hidden" id="toast"></div>
 <div class="tooltip hidden" id="tooltip"></div>
 
@@ -471,6 +473,60 @@
 <script src="parsers.js"></script>
 <script src="graphics.js"></script>
 <script src="live.js"></script>
+<template id="clpTemplate">
+<style>
+*{box-sizing:border-box}:host{display:block;font:14px/1.5 system-ui,sans-serif;color:#22344a;background:#f3f6f9;max-width:1250px;margin:auto;padding:12px}
+section,fieldset{min-width:0;margin:8px 0;padding:12px;background:white;border:1px solid #d5dfe7;border-radius:6px}
+h1,h2{margin:0;font-size:16px}h1{font-size:18px}p{margin:6px 0;color:#4d6175}
+.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
+button,input,select{font:inherit;border:1px solid #afbfca;border-radius:4px;padding:4px 9px;background:white;color:inherit}
+button{cursor:pointer}button:disabled{opacity:.5}button:hover{background:#e8f4fe}
+:focus-visible{outline:3px solid #d97e00;outline-offset:1px}
+#play{background:#135c99;color:white;border-color:transparent}
+#status{overflow-wrap:anywhere;color:#166151}#status.error{color:#a72a20}#seek{width:100%;margin:8px 0;padding:0}
+#pos{font:14px monospace;color:#135c99}#seq{width:8em}
+canvas{width:100%;height:140px;display:block;background:#f5f9fd}
+#signal{max-width:100%;min-width:0}#dbInfo,#reading{overflow-wrap:anywhere}
+#list{height:clamp(180px,36vh,560px);overflow:auto}
+table{width:100%;border-collapse:collapse;font:13px/1.5 monospace;white-space:nowrap;text-align:left}
+th,td{padding:3px 6px;border-bottom:1px solid #e0e7ed}th{position:sticky;top:0;background:#edf3f8}
+tr[aria-current=true]{background:#cfe9ff}td button{padding:1px 5px;color:#135c99}
+/* Let Chromium skip cell layout for distant Trace rows without dropping DOM
+   rows, keyboard targets or original sequence numbers. */
+@supports (content-visibility:auto) {
+  table,thead,tbody{display:block}
+  table{min-width:672px}
+  thead{position:sticky;top:0;z-index:1}
+  tr{display:grid;grid-template-columns:minmax(80px,1fr) minmax(150px,1.5fr) minmax(58px,1fr) minmax(50px,1fr) minmax(86px,1fr) minmax(44px,1fr) minmax(204px,2fr)}
+  tbody tr{content-visibility:auto;height:32px}
+}
+
+#source{overflow-wrap:anywhere;font-size:15px}#status{color:#166151}#coverage{color:#476079}
+#status.error{color:#a72a20}
+</style>
+<section>
+<div class="bar"><h1>CLP 只读回放</h1><strong id="source"></strong>
+<button id="cancel" hidden>取消读页</button></div>
+<div class="bar"><span id="status" role="status"></span><small id="coverage"></small></div>
+</section>
+<fieldset id="controls" disabled>
+<div class="bar"><button id="play">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button>
+<select id="rate" aria-label="目标播放速度"><option value=".1">0.1×</option><option selected value="1">1×</option><option value="10">10×</option></select>
+<label>原序号 <input type="number" id="seq" min="1" step="1" value="1"></label><button id="go">定位</button>
+<output id="pos"></output></div>
+<input type="range" id="seek" min="0" max="0" value="0" aria-label="按时间顺序定位帧">
+<div class="bar"><h2>Graphics</h2>
+<input hidden id="dbFile" type="file" accept=".dbc,.sym">
+<select id="signal" aria-label="波形信号"><option value="">请选择信号</option></select>
+<span id="dbInfo" role="status">未载入数据库</span></div>
+<small>Classic CAN（非复用 SYM 可变长度） · 单选择器复用 · 仅物理值，不显示枚举文本 · 每次选择一个信号，双通道共用定义</small>
+<p id="reading">标准 0x123 · CAN1 蓝 / CAN2 绿 · 仅显示当前页</p>
+<canvas id="plot" width="1200" height="160" tabindex="0" aria-label="当前页波形，左右键选择采样，回车返回 Trace"></canvas>
+<h2>Trace</h2><p id="page">按时间升序，同刻按原序号。预读不足时暂停计时。</p>
+<div id="list"><table><thead><tr><th>原序号</th><th>时间 / s</th><th>通道</th><th>方向</th><th>ID</th><th>DLC</th><th>数据</th></tr></thead><tbody id="rows"></tbody></table></div>
+</fieldset>
+</template>
+<script src="clp.js"></script>
 <script src="app.js"></script>
 </body>
 </html>

@@ -1033,3 +1033,11 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .rx-row:focus-within .rx-main, .rx-main:hover { background: #e6f2fe; }
 .rx-data { color: #192f45; }
 .rx-dir:not(.rx-dir-tx), .rx-name { color: #43586d; }
+
+/* CLP owns only the offline workspace. Keep file and connection actions
+   reachable, and never show tools that operate on the ordinary trace. */
+#clpHost[hidden], #exitClp[hidden] { display:none !important; }
+#clpHost { flex:1; min-height:0; width:100%; overflow:auto; margin:0 auto; }
+.clp-mode :is(.workspace,.playbar,.file-chips,.tb-views,#ddDisplay) { display:none !important; }
+.clp-mode .statusbar > :not(#cancelTraceImport):not(#quickStop) { display:none; }
+.clp-mode .statusbar:not(:has(#cancelTraceImport:not(.hidden),#quickStop:not(.hidden))) { display:none; }

@@ -82,7 +82,7 @@
   /* ---------- tooltips ---------- */
   var TIPS = {
     btnLoadDbc: '导入 DBC / SYM 数据库',
-    btnLoadTrace: '导入 ASC / TRC / LOG 日志',
+    btnLoadTrace: '导入 ASC / TRC / LOG 日志或打开 CLP 分页回放',
     btnCollapseFrames: '折叠 / 展开报文列表',
     btnStart: '按原始时间戳回放', btnStop: '停止并回到起点',
     btnStep: '前进一帧', btnAnimate: '按固定间隔逐帧播放', btnBreak: '暂停',
@@ -493,6 +493,7 @@
   }
   function applyTrace() {
     cancelTraceRead();
+    leaveClp();
     var cur = state.traces[state.traceIndex] || null;
     if (state.live.on) {
       if (!cur) { refreshFileChips(); return; }
@@ -1171,6 +1172,7 @@
     // A validated connection request supersedes an earlier file choice.
     liveConnecting = on;
     connectionCancelledImport = on && cancelTraceRead();
+    if (on) leaveClp();
     if (connectionCancelledImport) toast('正在连接，已取消日志导入');
     var locked = on || state.live.on;
     $('liveConnect').disabled = locked;
@@ -2176,6 +2178,7 @@
     { cat: '快速开始', title: '顶栏按钮怎么分组', body: '左起：<b>品牌块</b>（描边方块里是图标 + CANoe Like）、<b>视图分段</b>（Image / Receive / Transmit，实心蓝=当前视图）、<b>DBC / 数据 chip</b>（当前文件）、<b>导入分段</b>（导入 DBC/SYM ｜ 导入数据，蓝边=主操作）、<b>总线</b>（显示未连接、Demo、实体或混合）、<b>Display / About</b>（白底灰边的菜单按钮，打开时浅蓝底、箭头翻转）、最右 <b>Offline / Live</b> 状态灯（绿点=实时连接中）。' },
 
     { cat: '导入与文件', title: '导入 DBC / SYM', body: '支持 <code>.dbc</code> 与 <code>.sym</code>，会<b>全量解析</b>所有报文与信号，不是只解析当前用到的，所以在左栏能直接挑任意信号。文本编码自动识别 UTF-8 与 GBK。' },
+    { cat: '导入与文件', title: 'CLP 只读分页回放', body: '离线时点导入数据，选择一个 .clp。再从顶栏导入 DBC 或 SYM。在当前页查看双路单信号，按原序号定位可取消。仅校验已读页，支持最多 4,194,304 帧。返回工作台会关闭 CLP，恢复普通日志。' },
     { cat: '导入与文件', title: '导入日志数据', body: '支持 <code>.asc</code>、<code>.trc</code>、<code>.log</code>、<code>.txt</code>、<code>.csv</code>。导入后 Receive 直接铺满整份日志，Image 停在起点，按 Start 开始回放。' },
     { cat: '导入与文件', title: '文件 chip 与多文件', body: '顶部 <b>DBC</b> / <b>数据</b> 两个 chip 显示当前文件。点开菜单可切换（● 当前）、删除（×）。同名文件再次导入是<b>替换</b>而不是新增。' },
     { cat: '导入与文件', title: '实时会话快照', body: '断开 Real Bus 时，这段实时数据会另存为一份 <code>实时会话 HH:MM:SS</code>，可在数据 chip 里切回查看：按 ID 覆盖保留断开那一刻的值，取消覆盖则按时间看整段报文。' },
@@ -2302,10 +2305,54 @@
   // pending read. Other file inputs have independent readers.
   var pendingTraceRead = null, pendingTraceParse = null;
   var connectionCancelledImport = false;
+  // Paged sources stay outside the in-memory trace list. File names are
+  // display labels only. Only the latest import may commit its first page.
+  var clpViewer = null, clpActive = false;
+  function leaveClp() {
+    if (!clpActive) return;
+    clpActive = false;
+    clpViewer.clear();
+    $('clpHost').hidden = $('exitClp').hidden = true;
+    document.body.classList.remove('clp-mode');
+    if (view) view.resize();
+  }
+  async function readClp(file) {
+    if (state.live.on || liveConnecting) {
+      toast('CLP 仅支持离线回放，请先手动断开总线', true);
+      return;
+    }
+    if (!window.ClpPlayback) {
+      toast('缺少 CLP 阅读器，请检查 clp.js', true);
+      return;
+    }
+    var job = pendingTraceParse = {}, button = $('cancelTraceImport');
+    button.textContent = '取消导入 CLP';
+    button.classList.remove('hidden');
+    try {
+      var source = await window.ClpPlayback.prepare(file, job);
+      if (pendingTraceParse !== job || state.live.on || liveConnecting) return;
+      var host = $('clpHost');
+      if (!clpViewer) clpViewer = window.ClpPlayback.create(host);
+      stopPlayback(false);
+      clpActive = true;
+      host.hidden = $('exitClp').hidden = false;
+      document.body.classList.add('clp-mode');
+      clpViewer.commit(source);
+      host.scrollTop = 0;
+    } catch (err) {
+      if (pendingTraceParse === job) toast('CLP 未导入，保留原回放 · ' + err.message, true);
+    } finally {
+      if (pendingTraceParse === job) {
+        pendingTraceParse = null;
+        button.classList.add('hidden');
+      }
+    }
+  }
   function cancelTraceRead() {
     var reading = pendingTraceRead && pendingTraceRead.readyState === FileReader.LOADING;
     var cancelled = !!(pendingTraceParse || reading);
     if (pendingTraceParse) {
+      pendingTraceParse.cancelled = true;
       pendingTraceParse = null;
       $('cancelTraceImport').classList.add('hidden');
     }
@@ -2345,6 +2392,8 @@
   function readTraceFile(file, cb) {
     if (!file) return;
     cancelTraceRead();
+    if (clpActive) clpViewer.interrupt();
+    if (/\.clp$/i.test(file.name)) return readClp(file);
     var reader = pendingTraceRead = readFile(file, function (text, name) {
       if (!state.live.on && !liveConnecting && /\.asc$/i.test(name) && text.length >= 256 * 1024)
         parseLargeAsc(text, name, cb);
@@ -2411,7 +2460,18 @@
 
   /* ---------- wiring ---------- */
   function bind() {
-    $('btnLoadDbc').onclick = function () { $('fileDbc').click(); };
+    $('exitClp').onclick = function () {
+      cancelTraceRead();
+      leaveClp();
+      $('btnLoadTrace').focus();
+    };
+    document.addEventListener('visibilitychange', function () {
+      if (clpActive) clpViewer.visibility();
+    });
+    $('btnLoadDbc').onclick = function () {
+      if (clpActive) clpViewer.loadDb();
+      else $('fileDbc').click();
+    };
     $('btnLoadTrace').onclick = function () { $('fileTrace').click(); };
     $('btnDemo').onclick = function () { closeDisplayMenus(); loadDemo(); };
     $('btnStart').onclick = function () { startPlayback('standard'); };
@@ -2616,7 +2676,10 @@
     $('helpSearch').addEventListener('keydown', function (e) {
       if (e.key === 'Escape') { e.stopPropagation(); closeHelp(); }
     });
-    $('btnRealBus').onclick = openLiveDialog;
+    $('btnRealBus').onclick = function () {
+      if (clpActive) clpViewer.interrupt();
+      openLiveDialog();
+    };
     bindLiveDialogResize();
     $('liveClose').onclick = closeLiveDialog;
     $('liveDialog').addEventListener('mousedown', function (e) {

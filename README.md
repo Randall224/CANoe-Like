@@ -471,3 +471,23 @@ python tools/demo_soak.py --seconds 28800 --rate 200 --sample 60 > soak8h.jsonl
 ### 维护桥接下载包
 
 `python tools/package_bridge.py` 重新生成 `bridge.zip`；`python tools/package_bridge.py --check` 核对包内容与源码是否一致（包括 BAT 的 CRLF 换行）。
+
+## 单文件 CLP 只读回放（试用）
+
+离线时点顶栏「导入数据」，选择一个本地 `.clp`（CLPAGE01）。进入回放后点「导入 DBC/SYM」直接选择定义文件，再选一个信号。这里的数据库与普通工作台分开，在连续打开 CLP 时沿用。拖动进度条按时间顺位跳转，点 Trace 原序号选帧，Graphics 用方向键选点、回车返回 Trace。原序号定位从头逐页查找，大文件可能较慢，可取消。点「返回工作台」关闭 CLP 并恢复普通日志。
+
+- 仅支持双通道 Classic CAN，按微秒、原序号排序，每页 512 帧，最多 8,192 页（4,194,304 帧），最多预读 16 页。曲线只画当前页，两路共用一个定义。数据库上限 2 MiB、5,000 信号，支持单 ID 的物理值。非复用 SYM 可以省略 Len（Valid for all Data Lengths），按每帧实际长度解码。超出帧尾的信号留空并断开曲线，明确指定固定长度时仍要求匹配。CLP 模式不提供普通日志的书签、多信号视图或发送。
+- 需要支持 Web Crypto 的安全上下文。打开时检查目录和第一页，后续逐页校验。摘要用于检查意外损坏，不认证来源。未读页不保证完好。读页失败会停播并尽量返回上一份 CLP，没有上一份时仅保留已读页。文件只在浏览器中读取。
+- 连接中或已连接时不能打开 CLP。主动连接会退出 CLP，并取消待处理的导入。
+
+### Windows 本机回环打开 CLP
+
+如果浏览器限制直接打开本地页面，可在解压目录（含 `index.html`）打开 PowerShell。已安装 Python 3 时执行以下命令，仅复制页面资源到新的临时目录，不要把日志、数据库或录制文件放到该目录。
+
+```powershell
+$web = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
+Copy-Item -LiteralPath 'index.html','app.js','clp.js','parsers.js','graphics.js','live.js','style.css' -Destination $web.FullName -ErrorAction Stop
+py -3 -I -B -m http.server 8765 --bind 127.0.0.1 --directory "$($web.FullName)"
+```
+
+只有 `python` 命令时，把最后一行的 `py -3` 换成 `python`。确认启动成功后，在本机 Edge 或 Chrome 打开 <http://127.0.0.1:8765/index.html>，通过文件选择器导入 CLP，再导入 SYM。端口占用时同步更换命令与网址里的端口。结束后在 PowerShell 按 Ctrl+C。此方式只提供静态页面，无需启动桥接。需要浏览器允许本机回环安全上下文及 Web Crypto。
