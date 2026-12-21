@@ -84,24 +84,17 @@ button { cursor: pointer; }
   stroke-linecap: round; stroke-linejoin: round;
 }
 /* ---------- 顶栏控件：按功能分组（导入 / 连接 / 显示 / 帮助 / 状态） ---------- */
-/* 统一 24px 高度，保证整条顶栏基线一致 */
+/* 统一 28px 高度（与视图切换 / 显示 / 帮助一致），保证整条顶栏基线齐平 */
 .top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 
-/* 数据导入：两段拼成分段按钮，读作"同一类操作" */
-.btn-group {
-  display: inline-flex; align-items: stretch; height: 24px; flex: 0 0 auto;
-  border: 1px solid var(--accent-border); border-radius: 5px; overflow: hidden; background: #f6fafe;
-}
+/* 数据导入：两个独立按钮，各自边框圆角，间距与顶栏其他控件一致 */
 .top-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
-  height: 24px; padding: 0 10px; white-space: nowrap; font-size: 11.5px;
+  height: 28px; padding: 0 11px; white-space: nowrap; font-size: 12px;
   background: #fff; border: 1px solid var(--accent-border); border-radius: 5px; color: var(--accent);
 }
-.btn-group .top-btn { height: 100%; padding: 0 11px; border: 0; border-radius: 0; background: transparent; }
-.btn-group .top-btn + .top-btn { border-left: 1px solid #cfe3f2; }
 .top-btn .ico { width: 12px; height: 12px; flex: 0 0 auto; opacity: .92; }
 .top-btn:hover { background: #dcebf9; }
-.btn-group .top-btn:hover { background: #d5e8f8; }
 .top-btn:active { background: #c9e0f3; }
 
 /* Real Bus：中性描边 = 普通连接动作，连上后整块变实心绿，与状态灯同色 */
@@ -161,7 +154,7 @@ button { cursor: pointer; }
    与上面蓝描边的"操作按钮"区分，但仍是明确的按钮形状 */
 .dd-btn {
   display: inline-flex; align-items: center; gap: 5px;
-  height: 24px; padding: 0 8px 0 9px; white-space: nowrap; font-size: 11.5px;
+  height: 28px; padding: 0 8px 0 9px; white-space: nowrap; font-size: 12px;
   border: 1px solid #d7d7d7; border-radius: 5px; background: #fff; color: #454545;
 }
 .dd-btn .ico { width: 12px; height: 12px; flex: 0 0 auto; color: #8d8d8d; }
@@ -235,7 +228,7 @@ button { cursor: pointer; }
 @media (max-width: 1080px) {
   .tb-views { margin-left: 6px; }
   .top-actions { gap: 6px; }
-  .btn-group .top-btn { padding: 0 9px; }
+  .top-actions .top-btn { padding: 0 9px; }
   .dd-btn { padding: 0 7px 0 8px; }
   /* 空态不再显示"未导入"三个字，只留 DBC / 数据 徽标，省出的宽度给真实文件名 */
   .file-chip { min-width: 64px; }
@@ -855,7 +848,7 @@ body.focus-mode .fit-only { display: inline-flex; }
 /* Keep connection, replay and stop controls separate from scrolling data. */
 :root { --border: #d3dce5; --border-strong: #b9c8d6; --accent: #0869af; --muted: #51647a; }
 .titlebar :is(.tb-views, .top-btn, .dd-btn, .brand) { height: 28px; }
-.titlebar .file-chip { height: 25px; }
+.titlebar .file-chip { height: 28px; }
 .bus-btn:not(.active) { color: #045e96; border-color: #7caacb; background: #eef7ff; }
 .bus-btn:not(.active) .ico { color: inherit; }
 .playbar { min-height: 39px; background: #f1f5fa; }
