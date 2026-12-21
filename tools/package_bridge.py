@@ -5,6 +5,9 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    "bridge/record_console.py",
+    "bridge/asc_record.py",
+    "bridge/win_record_store.py",
     "bridge/bitrate.py",
     "bridge/PCANBasic.dll",
     "bridge/can_bridge.py",
