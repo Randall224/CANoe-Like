@@ -502,7 +502,7 @@ tr[aria-current=true]{background:#cfe9ff}td button{padding:1px 5px;color:#135c99
 }
 
 #source{overflow-wrap:anywhere;font-size:15px}#status{color:#166151}#coverage{color:#476079}
-#status.error{color:#a72a20}
+#status.error,#spanInfo.error{color:#a72a20}
 </style>
 <section>
 <div class="bar"><h1>CLP 只读回放</h1><strong id="source"></strong>
@@ -520,8 +520,9 @@ tr[aria-current=true]{background:#cfe9ff}td button{padding:1px 5px;color:#135c99
 <select id="signal" aria-label="波形信号"><option value="">请选择信号</option></select>
 <span id="dbInfo" role="status">未载入数据库</span></div>
 <small>Classic CAN（非复用 SYM 可变长度） · 单选择器复用 · 仅物理值，不显示枚举文本 · 每次选择一个信号，双通道共用定义</small>
-<p id="reading">标准 0x123 · CAN1 蓝 / CAN2 绿 · 仅显示当前页</p>
-<canvas id="plot" width="1200" height="160" tabindex="0" aria-label="当前页波形，左右键选择采样，回车返回 Trace"></canvas>
+<p id="reading">标准 0x123 · CAN1 蓝 / CAN2 绿 · 光标前后各 1 秒</p>
+<canvas id="plot" width="1200" height="160" tabindex="0" aria-label="跨页时间窗波形，左右键选择采样，回车返回 Trace"></canvas>
+<small id="spanInfo"></small>
 <h2>Trace</h2><p id="page">按时间升序，同刻按原序号。预读不足时暂停计时。</p>
 <div id="list"><table><thead><tr><th>原序号</th><th>时间 / s</th><th>通道</th><th>方向</th><th>ID</th><th>DLC</th><th>数据</th></tr></thead><tbody id="rows"></tbody></table></div>
 </fieldset>

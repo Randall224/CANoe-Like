@@ -193,7 +193,9 @@
       if (waiting) status('缓冲中 · 等待校验下一页，回放时钟暂停');
       try {
         const set = current;
-        if (typeof index==='object') index=await locate(set,index.seq,job);
+        const hit=typeof index==='object' && index.point;
+        if (hit) index=hit.order;
+        else if (typeof index==='object') index=await locate(set,index.seq,job);
         let staged;
         if (auto) {
           while (!auto.pages[0]?.ready && !auto.pages[0]?.error) {
@@ -209,6 +211,7 @@
         } else staged = await page(set, index, job);
         check(job);
         requireThat(set===current, '数据源已切换');
+        if (hit) requireThat(staged.rows[index-staged.start].seq===hit.seq, '采样原序号不匹配');
         current.page = staged;
         $('seek').max = current.n - 1;
         $('seq').max = current.n;
@@ -255,7 +258,7 @@
           '</td><td>' + data + '</td></tr>';
       }).join('');
     }
-    // Only the visible page owns decoded points. Prefetched pages stay raw.
+    // Playback prefetch stays raw. Graphics owns a separate bounded cache.
     let signals = [], selected = null, plotted, dbJob = 0;
     function database(text, name) {
       // The shared SYM reader permits unknown Type and defaults bad scale
@@ -327,18 +330,128 @@
       const value = Parsers.decodeSignal(selected,f.data);
       return Number.isFinite(value) ? value : null;
     }
-    function series(rows) {
-      if (plotted?.rows === rows && plotted.signal === selected) return plotted;
-      const values = rows.map(sample), valid = values.filter(v => v != null);
-      const min = Math.min(0,...valid), max = Math.max(0,...valid);
-      const scale = Math.max(-min,max) || 1;
-      const ys = values.map(v => v == null ? null :
-        148 - 136 * ((v/scale-min/scale)/((max/scale-min/scale) || 1)));
-      return plotted = {rows,signal:selected,values,ys};
+    // Only the selected signal is retained here, never a second raw history.
+    // The rolling interval touches at most five 512-row pages.
+    const SIDE = 2 * PAGE, SECOND = 1000000;
+    let graph = null, readers = 0;
+    function project(p) {
+      return p.rows.map((f,k) => ({
+        us:f.us, seq:f.seq, channel:f.channel, order:p.start+k, value:sample(f),
+        breaks:!f.rtr && selected.messageDlc == null && Parsers.frameKey(f) === selected.messageId
+      }));
     }
-    function x(f) {
-      const rows = current.page.rows;
-      return 10 + 1180 * (f.us - rows[0].us) / Math.max(1, rows[rows.length-1].us - rows[0].us);
+    function forgetGraph() {
+      if (graph?.job) graph.job.cancelled = true;
+      graph?.cache.clear();
+      graph = null;
+      plotted = null;
+    }
+    // One read per view. A second slot lets the latest source progress while
+    // a superseded File.slice settles. Further requests coalesce.
+    async function neighbor(g,b) {
+      if (g.job) return;
+      g.waiting = readers >= 2;
+      if (g.waiting) return;
+      const job = g.job = {block:b};
+      readers++;
+      try {
+        const p = await page(g.source,b*PAGE,job);
+        if (graph === g && !job.cancelled) g.cache.set(b,project(p));
+      } catch (e) {
+        if (graph === g && !job.cancelled) g.cache.set(b,null);
+      } finally {
+        readers--;
+        g.job = null;
+        if ((graph === g || graph?.waiting) && current && !current.failed) {
+          coverage();
+          paint();
+        }
+      }
+    }
+    function paint() {
+      const c = $('plot').getContext('2d');
+      c.clearRect(0,0,1200,160);
+      const label = $('spanInfo');
+      if (!selected) {
+        forgetGraph();
+        label.textContent = '';
+        return;
+      }
+      if (graph?.source !== current || graph.signal !== selected) {
+        forgetGraph();
+        graph = {source:current,signal:selected,cache:new Map()};
+      }
+      const g=graph, {index,blocks}=current, mid=Math.floor(index/PAGE);
+      const now=atTime(index), lo=Math.max(blocks[0].first[0],now-SECOND);
+      const hi=Math.min(blocks[blocks.length-1].last[0],now+SECOND);
+      const needed = [mid];
+      for (let d=1;d<=2;d++) {
+        if (blocks[mid-d]?.last[0]>=lo) needed.push(mid-d);
+        if (blocks[mid+d]?.first[0]<=hi) needed.push(mid+d);
+      }
+      for (const b of g.cache.keys()) if (!needed.includes(b)) g.cache.delete(b);
+      if (g.job && (!needed.includes(g.job.block) || g.job.block===mid)) g.job.cancelled=true;
+      if (!g.cache.get(mid)) g.cache.set(mid,project(current.page));
+      const missing=needed.find(b=>!g.cache.has(b));
+      if (missing!=null) neighbor(g,missing);
+
+      // Only draw the contiguous verified span. Never bridge an unloaded page.
+      let first=mid,last=mid;
+      while (g.cache.get(first-1)) first--;
+      while (g.cache.get(last+1)) last++;
+      const points=[];
+      let limited=false, min=0, max=0;
+      for (let b=first;b<=last;b++) {
+        for (const pt of g.cache.get(b)) {
+          if (pt.us<lo || pt.us>hi) continue;
+          if (Math.abs(pt.order-index)>SIDE) { limited=true; continue; }
+          points.push(pt);
+          if (pt.value!=null) {
+            min=Math.min(min,pt.value);
+            max=Math.max(max,pt.value);
+          }
+        }
+      }
+      // The first omitted record may be exactly one page outside the cache.
+      if (first===mid-2 && blocks[first-1]?.last[0]>=lo ||
+          last===mid+2 && blocks[last+1]?.first[0]<=hi) limited=true;
+      const failed=needed.some(b=>g.cache.get(b)===null);
+      const note=failed?'邻页校验失败，波形不完整':missing!=null?'邻页加载中':'';
+      label.classList.toggle('error',failed || limited);
+      const left=limited ? points[0].us : lo;
+      const right=limited ? points[points.length-1].us : hi;
+      label.textContent = seconds(left)+' – '+seconds(right)+' s · 时间顺位 '+(points[0].order+1)+
+        '–'+(points[points.length-1].order+1)+(limited?' · 密度超限，每侧仅显示最近 1,024 帧':'')+
+        (note?' · '+note:'');
+      const scale=Math.max(-min,max)||1;
+      const x=us=>right===left ? 600 : 10+1180*(us-left)/(right-left);
+      for (const pt of points) {
+        pt.x=x(pt.us);
+        pt.y=pt.value==null ? null :
+          148-136*((pt.value/scale-min/scale)/((max/scale-min/scale)||1));
+      }
+      plotted=points;
+      for (const channel of [1,2]) {
+        c.strokeStyle = c.fillStyle = channel === 1 ? '#1264af' : '#12845b';
+        c.beginPath();
+        let connected=false;
+        for (const pt of points) {
+          if (pt.channel!==channel) continue;
+          if (pt.y==null) {
+            if (pt.breaks) connected=false;
+            continue;
+          }
+          if (connected) c.lineTo(pt.x,pt.y);
+          else c.moveTo(pt.x,pt.y);
+          connected=true;
+          c.fillRect(pt.x-1,pt.y-1,2,2);
+        }
+        c.stroke();
+      }
+      const focus=points[index-points[0].order];
+      c.fillStyle='#c45117';
+      c.fillRect(focus.x-1,0,2,160);
+      if (focus.y!=null) c.fillRect(focus.x-4,focus.y-4,8,8);
     }
     function show(index) {
       const {start, rows} = current.page;
@@ -347,9 +460,9 @@
       const f = rows[index - start], seq = f.seq;
       $('pos').textContent = '#' + seq + ' · ' + seconds(f.us) + ' s';
       $('seek').value = index;
-      const {values,ys} = series(rows), value = values[index-start];
+      const value = sample(f);
       $('reading').textContent = !selected ? '请从顶栏导入 DBC / SYM，选择一个信号查看波形' : Parsers.idText(selected.messageId) +
-        ' · CAN1 蓝 / CAN2 绿 · 当前页 · CAN' + f.channel +
+        ' · CAN1 蓝 / CAN2 绿 · 光标前后各 1 秒 · CAN' + f.channel +
         (value == null ? ' 无匹配采样' : ' ' + value + ' ' + (selected.unit || '')) +
         ' · ← → 选点，回车返回 Trace';
       $('rows').querySelector('[aria-current]')?.removeAttribute('aria-current');
@@ -361,31 +474,7 @@
       const header = $('rows').parentElement.tHead.offsetHeight;
       if (row.top < box.top + header || row.bottom > box.bottom)
         list.scrollTop += row.top - box.top - (box.height + header - row.height) / 2;
-      const c = $('plot').getContext('2d');
-      c.clearRect(0,0,1200,160);
-      for (const channel of [1,2]) {
-        c.strokeStyle = c.fillStyle = channel === 1 ? '#1264af' : '#12845b';
-        c.beginPath();
-        let connected = false;
-        for (let k=0; k<rows.length; k++) {
-          const row = rows[k], y = ys[k];
-          if (row.channel !== channel) continue;
-          if (y == null) {
-            // A short frame of this message breaks the trace. Other IDs do not.
-            if (selected && !row.rtr && selected.messageDlc == null &&
-                Parsers.frameKey(row) === selected.messageId) connected = false;
-            continue;
-          }
-          if (connected) c.lineTo(x(row),y);
-          else c.moveTo(x(row),y);
-          connected = true;
-          c.fillRect(x(row)-1,y-1,2,2);
-        }
-        c.stroke();
-      }
-      c.fillStyle = '#c45117';
-      c.fillRect(x(f)-1,0,2,160);
-      if (value != null) c.fillRect(x(f)-4,ys[index-start]-4,8,8);
+      paint();
     }
     function jump(i) {
       if (!current || current.failed || pending || i < 0 || i >= current.n) return;
@@ -457,18 +546,25 @@
       load({seq});
     };
     $('rows').onclick = e => { if (e.target.dataset.index) jump(+e.target.dataset.index); };
+    // Order is only a seek hint within this source. The verified row must
+    // have the same immutable sequence number, even at a timestamp tie.
+    function selectPoint(point) {
+      if (graph?.source!==current) return;
+      const {start,end,rows}=current.page;
+      if (point.order<start || point.order>=end) load({point});
+      else if (rows[point.order-start].seq===point.seq) jump(point.order);
+    }
     $('plot').onclick = e => {
       if (!current || current.failed || pending) return;
       const target = e.offsetX * 1200 / $('plot').clientWidth;
       const height = e.offsetY * 160 / $('plot').clientHeight;
-      let best = Infinity, i;
-      const {start,rows} = current.page, {ys} = series(rows);
-      rows.forEach((f,k) => {
-        if (ys[k] == null) return;
-        const d = selected ? Math.hypot(x(f)-target,ys[k]-height) : Math.abs(x(f)-target);
-        if (d < best || (d === best && start+k === current.index)) { best = d; i = k; }
-      });
-      if (i != null) jump(start+i);
+      let best = Infinity, hit;
+      for (const pt of plotted || []) {
+        if (pt.y==null) continue;
+        const d = Math.hypot(pt.x-target,pt.y-height);
+        if (d < best || (d === best && pt.order === current.index)) { best=d; hit=pt; }
+      }
+      if (hit) selectPoint(hit);
     };
     $('plot').onkeydown = e => {
       if (!current || current.failed || pending) return;
@@ -480,9 +576,9 @@
       const step = e.key === 'ArrowRight' ? 1 : e.key === 'ArrowLeft' ? -1 : 0;
       if (!step) return;
       e.preventDefault();
-      const {start,rows} = current.page, {ys} = series(rows);
-      for (let k = current.index-start+step; k>=0 && k<rows.length; k+=step) {
-        if (ys[k] != null) return jump(start+k);
+      if (!plotted) return;
+      for (let k=current.index-plotted[0].order+step; k>=0 && k<plotted.length; k+=step) {
+        if (plotted[k].y!=null) return selectPoint(plotted[k]);
       }
     };
     function interrupt() {
@@ -511,7 +607,8 @@
     }
     function clear() {
       interrupt();
-      current=previous=plotted=selected=null;
+      forgetGraph();
+      current=previous=selected=null;
       signals=[];
       $('signal').replaceChildren(new Option('请选择信号',''));
       $('dbInfo').textContent='未载入数据库';
