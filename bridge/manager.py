@@ -191,6 +191,8 @@ class BridgeProc:
                 cmd += ["--channels-json", json.dumps(channels)]
             ticket = secrets.token_urlsafe(32)
             env = dict(os.environ, CANOE_BRIDGE_TICKET=ticket, CANOE_BRIDGE_ORIGINS=json.dumps(self.origins))
+            # The bridge log pipe carries Chinese text even on cp1252 hosts.
+            env["PYTHONIOENCODING"] = "utf-8"
             # Only manager startup can grant terminal access; never forward API options.
             env.pop("CANOE_ASC_CONSOLE", None)
             env.pop("CANOE_ASC_PARENT", None)
@@ -204,7 +206,7 @@ class BridgeProc:
             try:
                 self.proc = subprocess.Popen(
                     cmd, cwd=str(ROOT), stdout=subprocess.PIPE,
-                    stderr=None if self.record_console else subprocess.STDOUT, text=True, bufsize=1, **kwargs
+                    stderr=None if self.record_console else subprocess.STDOUT, encoding="utf-8", bufsize=1, **kwargs
                 )
             except Exception as exc:
                 return False, "启动桥接失败：%s" % exc, {}
