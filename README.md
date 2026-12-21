@@ -221,6 +221,15 @@ OFF (0)          ← 值 0
 | `*.blf` | 否 | 二进制格式，未实现 |
 | Real Bus | 是 | 通过本机桥接服务 `bridge/can_bridge.py` 接真实硬件，见下一节 |
 
+### 普通日志互通范围
+
+点「导入数据」选择本地文件。核对导入提示中的跳过数和未支持数。没有有效报文时保留原回放。测试基于合成文件，未验证商业软件本身。
+
+- Vector 风格 ASC 支持 Classic CAN 数据行，如 `0.1 2 Dx Tx d 0`。可在 ID 与方向之间带单个符号名。用 x 标识扩展 ID。按记录时间显示，不使用日历日期。远程帧、错误事件和 CAN FD ASC 不作数据样本。
+- [PEAK TRC](https://www.peak-system.com/produktcd/Pdf/English/PEAK_CAN_TRC_File_Format.pdf) 验过 1.0–1.3 和 2.0、2.1、3.0 的常见 CAN 数据行。后者按文件内 $COLUMNS 读取，O 为毫秒偏移。缺总线列按通道 1，1.0 无方向，列表默认 Rx 不能证明实际接收。3.0 只验证 DT，未支持 XL。2.x 可读取部分 FD 数据，不能还原 ESI 等全部元数据。RR、错误、状态事件不当数据帧。
+- [candump](https://github.com/linux-can/can-utils/blob/master/candump.c) 使用带数值时间戳的 Classic 日志，例如 `(1.234567) can0 123#00FF T` 或 `(1.234567) can0 RX - - 123 [2] 00 FF`。无方向按 Rx 显示。can0 对应通道 1，纯 vcan 文件同理。混合时仅读 canN，vcanN 计入未支持。请选择绝对秒或相对起点的秒数，逐帧增量时间无法自动识别。无时间、FD 双井号、远程帧和着色终端输出不在支持范围。
+- 其他带数字后缀的接口名可先在本机转换。已测试 python-can 4.6.1 自带的 `can_logconvert input.log new.asc`，请用全新输出名。对 slcan0、slcan1 的紧凑 Classic 日志，转换后导入 ASC，首帧归零，时间到微秒，通道变为 1、2。原接口名丢失，数字后缀相同会混路。不要用于混合同后缀接口、时间回退或要求保留绝对时间的记录。
+
 > 如果把可导入的真实数据库或抓包临时放进仓库，请统一放在已忽略的 `local-data/` 下。CSV、TXT 属于通用格式，仓库其他目录不会按后缀忽略；提交前请核对暂存文件。
 
 ---

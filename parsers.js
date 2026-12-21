@@ -48,6 +48,10 @@
     }
     if (ext === 'dbc') return 'dbc';
     if (ext === 'sym') return 'sym';
+    // Check competing headers near the start without scanning a large ASC a second time.
+    var header = text.slice(0, 16384);
+    if (/^\s*;\s*\$(?:FILEVERSION|COLUMNS)\s*=/im.test(header)) return 'trc';
+    if (/^\s*base\s+(?:hex|dec)\b/im.test(header)) return 'asc';
     if (ext === 'trc') return 'trc';
     if (ext === 'asc') return 'asc';
     if (/^\s*BO_\s+\d+/m.test(text)) return 'dbc';
@@ -101,15 +105,24 @@
       var timeMs = NaN, channel = 1, rawId = '', dir = '', dlc = NaN, bus = 'CAN', brs = false, dataTokens = [];
       for (var c = 0; c < columns.length && c < tokens.length; c++) {
         var col = columns[c], tok = tokens[c];
-        if (col === 'O') timeMs = parseFloat(tok);
+        if (col === 'O') {
+          if (!/^-?\d+(?:\.\d+)?$/.test(tok)) return null;
+          timeMs = Number(tok);
+        }
         else if (col === 'T') {
           var tp = tok.toUpperCase();
           if (['FD', 'FB', 'FE', 'BI'].includes(tp)) { bus = 'CAN FD'; brs = tp === 'FB' || tp === 'BI'; }
           else if (tp !== 'DT') return null;
         }
-        else if (col === 'B') channel = parseInt(tok, 10) || 1;
+        else if (col === 'B') {
+          if (!/^\d+$/.test(tok) || Number(tok) < 1 || Number(tok) > 16) return null;
+          channel = Number(tok);
+        }
         else if (col === 'I') rawId = tok;
-        else if (col === 'd') dir = /^tx$/i.test(tok) ? 'Tx' : (/^rx$/i.test(tok) ? 'Rx' : '');
+        else if (col === 'd') {
+          if (!/^(rx|tx)$/i.test(tok)) return null;
+          dir = /^tx$/i.test(tok) ? 'Tx' : 'Rx';
+        }
         else if (col === 'l' || col === 'L') dlc = trcLength(tok, col === 'L', bus === 'CAN FD');
         else if (col === 'D') { dataTokens = tokens.slice(c); break; }
       }
@@ -143,6 +156,7 @@
     if (idx < tokens.length && /^(Rx|Tx)$/i.test(tokens[idx])) dirIdx = idx;
     else if (idx + 1 < tokens.length && /^\d{1,2}$/.test(tokens[idx]) && /^(Rx|Tx)$/i.test(tokens[idx + 1])) {
       channel = parseInt(tokens[idx], 10);
+      if (channel < 1 || channel > 16) return null;
       dirIdx = idx + 1;
     }
 
@@ -152,19 +166,20 @@
       var k = dirIdx + 2;
       if (tokens[k] === '-') k++;
       if (k >= tokens.length || /^RTR$/i.test(tokens[k])) return null;
-      dlc = parseInt(tokens[k], 10);
+      dlc = trcLength(tokens[k], false, false);
       dataStart = k + 1;
     } else {
       // v2.x without $COLUMNS: [channel] <ID> (Rx|Tx) <DLC> <bytes...>
       if (idx + 3 < tokens.length && /^\d{1,2}$/.test(tokens[idx]) && /^(Rx|Tx)$/i.test(tokens[idx + 2])) {
         channel = parseInt(tokens[idx], 10);
+        if (channel < 1 || channel > 16) return null;
         idx++;
       }
       if (idx + 2 < tokens.length && /^(Rx|Tx)$/i.test(tokens[idx + 1])) {
         rawId = tokens[idx];
         dir = /^tx$/i.test(tokens[idx + 1]) ? 'Tx' : 'Rx';
         if (/^RTR$/i.test(tokens[idx + 2])) return null;
-        dlc = parseInt(tokens[idx + 2], 10);
+        dlc = trcLength(tokens[idx + 2], false, false);
         dataStart = idx + 3;
       } else {
         return null;
@@ -189,10 +204,20 @@
       return buildTrcFrame(Number(csv[1]), 1, csv[2].trim(), '', bytes.length, bytes, 'CAN');
     }
     // candump classic data frames, never interpret remote, error or FD payloads as classic.
-    var dump = /^\((-?\d+(?:\.\d+)?)\)\s+can(\d+)\s+([0-9a-f]{3}|[0-9a-f]{8})#((?:[0-9a-f]{2})*)$/i.exec(t);
-    if (dump) {
-      var dumpBytes = dump[4].match(/../g) || [];
-      return buildTrcFrame(Number(dump[1]), Number(dump[2]) + 1, dump[3], 'Rx', dumpBytes.length, dumpBytes, 'CAN');
+    if (t[0] === '(') {
+      var dump = /^\((-?\d+(?:\.\d+)?)\)\s+can(\d+)\s+(.+)$/i.exec(t);
+      if (!dump || !Number.isSafeInteger(Number(dump[2]) + 1)) return null;
+      var compact = /^([0-7][0-9a-f]{2}|[0-9a-f]{8})#((?:[0-9a-f]{2}){0,8})(?:\s+([RT]))?$/i.exec(dump[3]);
+      var ch = Number(dump[2]) + 1, stamp = Number(dump[1]);
+      if (compact) {
+        var compactBytes = compact[2].match(/../g) || [];
+        return buildTrcFrame(stamp, ch, compact[1], /^t$/i.test(compact[3]) ? 'Tx' : 'Rx', compactBytes.length, compactBytes, 'CAN');
+      }
+      // candump -ta [-x] aligned Classic output. FD has a two-digit length.
+      var aligned = /^(?:(RX|TX)\s+-\s+-\s+)?([0-7][0-9a-f]{2}|[0-9a-f]{8})\s+\[([0-8])\]((?:\s+[0-9a-f]{2}){0,8})$/i.exec(dump[3]);
+      if (!aligned) return null;
+      return buildTrcFrame(stamp, ch, aligned[2], /^tx$/i.test(aligned[1]) ? 'Tx' : 'Rx',
+        Number(aligned[3]), aligned[4].match(/[0-9a-f]{2}/ig) || [], 'CAN');
     }
 
     var lead = /^(-?\d+(?:\.\d+)?)\s+(.*)$/.exec(t);
@@ -200,11 +225,17 @@
     var time = Number(lead[1]), rest = lead[2];
     var seq = /^(\d+)\s+(\d+\.\d+)\s+(.*)$/.exec(t);
     if (seq) { time = Number(seq[2]); rest = seq[3]; }
-    var tokens = rest.split(/\s+/), marker = tokens.findIndex(function (v) { return /^d$/i.test(v); });
-    if (marker < 1 || !/^\d{1,2}$/.test(tokens[marker + 1] || '')) return null;
+    var tokens = rest.split(/\s+/), marker = tokens.findIndex(function (v, i) {
+      // An unpadded hexadecimal ID or a symbolic name can itself be "D".
+      return i > 0 && /^d$/i.test(v) && /^\d{1,2}$/.test(tokens[i + 1] || '');
+    });
+    if (marker < 1) return null;
     var dlc = Number(tokens[marker + 1]), dir = '';
     var idPos = marker - 1;
     if (/^(rx|tx)$/i.test(tokens[idPos])) { dir = /^tx$/i.test(tokens[idPos]) ? 'Tx' : 'Rx'; idPos--; }
+    // channel ID symbol direction d DLC ... : even a hex-looking symbol is not the ID.
+    if (dir && idPos === 2 && /^\d+$/.test(tokens[0]) && logId(tokens[1], base) &&
+        !/^(?:LIN|FlexRay|CANFD|Rx|Tx)$/i.test(tokens[2])) idPos = 1;
     if (idPos < 0) return null;
     var candidates = tokens.slice(0, idPos);
     if (!dir && candidates.some(function (v) { return /^rx$/i.test(v); })) dir = 'Rx';
@@ -224,6 +255,9 @@
   function* traceBatches(text, filename) {
     var fmt = detectFormat(text, filename);
     var trcColumns = fmt === 'trc' ? parseTrcColumns(text) : null;
+    var version = fmt === 'trc' && /^\s*;\s*\$FILEVERSION\s*=\s*(\S+)/im.exec(text);
+    var unknownTrc = version && !/^(?:1\.[0-3]|2\.[01]|3\.0)$/.test(version[1]);
+    var hasCanInterface;
     var start = 0, lines = 0;
     var decimal = fmt === 'asc' && /^\s*base\s+dec\b/im.test(text);
     var relative = fmt === 'asc' && /^\s*base\s+(?:hex|dec)\s+timestamps\s+relative\b/im.test(text);
@@ -237,7 +271,14 @@
       start = end + 1;
       lines++;
       if (!line) continue;
-      var f = fmt === 'trc' ? parseTrcLine(line, trcColumns) : parseTraceLine(line, decimal ? 10 : 16);
+      // vcan0 and can0 are different interfaces. Never merge them under CAN1.
+      if (fmt === 'log' && /^\([^)]+\)\s+vcan\d+\s/i.test(line)) {
+        if (hasCanInterface === undefined) hasCanInterface = /^\s*\([^)]+\)\s+can\d+\s/im.test(text);
+        if (hasCanInterface) { unsupported++; continue; }
+        line = line.replace(/vcan/i, 'can');
+      }
+      var f = null;
+      if (!unknownTrc) f = fmt === 'trc' ? parseTrcLine(line, trcColumns) : parseTraceLine(line, decimal ? 10 : 16);
       // ASC deltas describe the stream before filtering, including
       // timestamped events that are not displayable CAN data frames.
       if (relative) {
@@ -252,8 +293,9 @@
         }
       }
       if (f) frames.push(f);
-      else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock)/i.test(line)) headers++;
-      else if (/\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame)\b|^\(.+\)\s+\S+\s+[0-9a-f]+##/i.test(line)) unsupported++;
+      else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock|\d+(?:\.\d+)?\s+Start of measurement$)/i.test(line)) headers++;
+      else if (unknownTrc || /\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame|remote request)\b|\b(?:Rx|Tx)\s+r\b|^\([^)]+\)\s+\S+\s+[0-9a-f]+#(?:#|R)/i.test(line) ||
+               (fmt === 'trc' && /\b(?:RR|ER|EC|ST|XL)\b/i.test(line))) unsupported++;
       else skipped++;
     }
     frames.sort(function (a, b) { return a.time - b.time; });
