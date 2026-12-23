@@ -87,21 +87,13 @@ button { cursor: pointer; }
 /* 统一 24px 高度，保证整条顶栏基线一致 */
 .top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
 
-/* 数据导入：两段拼成分段按钮，读作"同一类操作" */
-.btn-group {
-  display: inline-flex; align-items: stretch; height: 24px; flex: 0 0 auto;
-  border: 1px solid var(--accent-border); border-radius: 5px; overflow: hidden; background: #f6fafe;
-}
 .top-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   height: 24px; padding: 0 10px; white-space: nowrap; font-size: 11.5px;
   background: #fff; border: 1px solid var(--accent-border); border-radius: 5px; color: var(--accent);
 }
-.btn-group .top-btn { height: 100%; padding: 0 11px; border: 0; border-radius: 0; background: transparent; }
-.btn-group .top-btn + .top-btn { border-left: 1px solid #cfe3f2; }
 .top-btn .ico { width: 12px; height: 12px; flex: 0 0 auto; opacity: .92; }
 .top-btn:hover { background: #dcebf9; }
-.btn-group .top-btn:hover { background: #d5e8f8; }
 .top-btn:active { background: #c9e0f3; }
 
 /* Real Bus：中性描边 = 普通连接动作，连上后整块变实心绿，与状态灯同色 */
@@ -235,7 +227,6 @@ button { cursor: pointer; }
 @media (max-width: 1080px) {
   .tb-views { margin-left: 6px; }
   .top-actions { gap: 6px; }
-  .btn-group .top-btn { padding: 0 9px; }
   .dd-btn { padding: 0 7px 0 8px; }
   /* 空态不再显示"未导入"三个字，只留 DBC / 数据 徽标，省出的宽度给真实文件名 */
   .file-chip { min-width: 64px; }
@@ -905,7 +896,6 @@ body .view-switch.active:focus-visible { outline-color: white; }
   .graphics-footer { gap: 5px 12px; }
   .view-head { padding: 3px 6px; }
   #busHealth th, #busHealth td { padding: 4px 6px; font-size: 11px; }
-  body:not(.focus-mode) .view-image:has(~ .view-row:not(.hidden)) { max-height: 43%; }
 }
 @media (max-width: 830px) {
   .titlebar .brand, .titlebar .tb-sep, .titlebar .ico { display: none; }
@@ -927,7 +917,7 @@ body .view-switch.active:focus-visible { outline-color: white; }
   .titlebar .tb-views { height: 32px; background: #eef4fa; border-color: #b8cddd; }
   .view-switch { padding-inline: 9px; }
   .view-switch.active { box-shadow: inset 0 -3px #72c9ff; }
-  [data-view-max], [data-view-min] { display: none; }
+  #rightViews[data-layout=auto] :is([data-view-max],[data-view-min]) { display: none; }
   .view-head { padding: 6px 10px; }
   .tx-tools { padding: 7px 10px; gap: 6px; }
   .tx-tools .play-btn { min-height: 29px; padding-inline: 9px; }
@@ -1038,7 +1028,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
    reachable, and never show tools that operate on the ordinary trace. */
 #clpHost[hidden], #exitClp[hidden] { display:none !important; }
 #clpHost { flex:1; min-height:0; width:100%; overflow:auto; margin:0 auto; }
-.clp-mode :is(.workspace,.playbar,.file-chips,.tb-views,#ddDisplay) { display:none !important; }
+.clp-mode :is(.workspace,.playbar,.file-chips,.tb-views,#ddDisplay,#ddLayout,.record-bar) { display:none !important; }
 .clp-mode .statusbar > :not(#cancelTraceImport):not(#quickStop) { display:none; }
 .clp-mode .statusbar:not(:has(#cancelTraceImport:not(.hidden),#quickStop:not(.hidden))) { display:none; }
 
@@ -1058,3 +1048,39 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 #recordStatus { overflow-wrap:anywhere; }
 
 #convertDialog label { display:block; margin:12px 0; font-size:13px; }
+
+/* 文件操作与视图预设 */
+.titlebar .tb-views { margin-left: 0; }
+#btnFile { color: var(--accent); border-color: #aacbea; background: #eef6ff; font-weight: 600; }
+#ddFilePop { left: 0; right: auto; min-width: 165px; }
+#ddLayoutPop { min-width: 190px; }
+#ddLayoutPop svg { width: 18px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; }
+#ddLayoutPop [aria-pressed=true] { background: #e5f2ff; color: #075996; font-weight: 600; }
+#convertOpen, [data-preset=auto] { border-top: 1px solid #dce7f0; border-radius: 0; margin-top: 3px; }
+.titlebar:has(.pill.live) .record-bar { border-color: #9cc6ea; color: #075996; }
+.titlebar:not(:has(.pill.live)) + .playbar .replay-label { color: #075996; }
+#rightViews[data-layout=side] { flex-direction: row; }
+#rightViews:is([data-layout=side],[data-layout=stack]) .view-row { flex-direction: column; }
+#rightViews:not([data-layout=auto]) .view-cell { overflow: auto; }
+@media (max-width: 1000px) {
+  .titlebar { gap: 5px; }
+  .titlebar .dd-btn { padding-inline: 6px; }
+  .titlebar .title-actions { gap: 4px; }
+  .titlebar .tb-sep { display: none; }
+  #rightViews:not([data-layout=auto]) .tx-tools { padding: 4px; gap: 4px; }
+  #rightViews:not([data-layout=auto]) .tx-tools .play-btn { min-height: 22px; padding-inline: 5px; }
+}
+
+/* 手册目录固定，正文与搜索结果独立滚动 */
+.modal-box.help-box { width: 820px; height: min(560px, 88vh); }
+.help-content { flex: 1; min-height: 0; display: flex; border-block: 1px solid #dce6ef; }
+#helpNav { flex: 0 0 154px; padding: 10px 7px; overflow: auto; background: #f4f8fc; border-right: 1px solid #dce6ef; }
+#helpNav button { display: block; width: 100%; padding: 9px; text-align: left; white-space: pre; font-size: 13px; color: #334f67; border: none; border-radius: 4px; background: transparent; }
+#helpNav button:hover { background: #e3eef9; }
+#helpNav [aria-current=true] { background: #d9ecff; color: #075996; font-weight: 600; }
+.help-list { padding: 0 20px; overflow-wrap: anywhere; }
+.help-item { padding: 15px 0; border-bottom: 1px solid #e4edf5; }
+.help-title { color: #163c5a; font-size: 15px; margin: 3px 0 7px; }
+.help-body { font-size: 13px; line-height: 1.8; }
+.help-body ol { margin: 0; padding-left: 1.5em; }
+.help-body li + li { margin-top: 4px; }
