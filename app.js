@@ -1665,8 +1665,6 @@
     recordReady = false;
     $('recordToggle').disabled = true;
     if (recording) { recordingUI('连接已断开 · 录制未确认完成', true, false); toast('录制未确认完成，请勿使用临时文件', true); }
-    else if ($('recordPath').classList.contains('hidden') && !$('recordStatus').textContent.includes('未'))
-      $('recordStatus').textContent = '连接本机总线后可录制全部通道 Rx · ASC';
     var requested = disconnectTimer != null;
     clearTimeout(disconnectTimer);
     disconnectTimer = null;
@@ -2508,6 +2506,43 @@
     $('btnLoadDbc').onclick = function () {
       if (clpActive) clpViewer.loadDb();
       else $('fileDbc').click();
+    };
+    var converter = $('convertDialog'), source = $('convertSource'), target = $('convertTarget'), job = 0;
+    $('convertOpen').onclick = function () { converter.showModal(); };
+    converter.onclose = function () {
+      job++;
+      source.disabled = target.disabled = $('convertSave').disabled = false;
+      source.value = $('convertNote').textContent = '';
+    };
+    source.onchange = function () {
+      $('convertNote').textContent = '';
+      if (source.files.length) target.value = /\.asc$/i.test(source.files[0].name) ? 'trc' : 'asc';
+    };
+    $('convertSave').onclick = async function () {
+      var file = source.files[0], note = $('convertNote'), id = ++job;
+      if (!file || file.size > 48 * 1024 * 1024) { note.textContent = '请选择 48 MiB 以内的日志'; return; }
+      source.disabled = target.disabled = this.disabled = true;
+      note.textContent = '正在读取…';
+      try {
+        var text = await file.text();
+        if (job !== id) return;
+        var result = await Parsers.convertTrace(text, file.name, target.value, async function (progress) {
+          note.textContent = '正在转换 ' + Math.floor(progress * 100) + '%';
+          await new Promise(resolve => setTimeout(resolve, 0));
+          return job === id;
+        });
+        if (!result || job !== id) return;
+        var link = document.createElement('a');
+        link.href = URL.createObjectURL(new Blob(result.parts, {type:'text/plain'}));
+        link.download = file.name.replace(/\.[^.]+$/, '') + '-converted.' + target.value;
+        link.click();
+        setTimeout(function () { URL.revokeObjectURL(link.href); }, 30000);
+        note.textContent = '已生成 ' + result.count + ' 帧';
+      } catch (error) {
+        if (job === id) note.textContent = error.message;
+      } finally {
+        if (job === id) source.disabled = target.disabled = this.disabled = false;
+      }
     };
     $('btnLoadTrace').onclick = function () { $('fileTrace').click(); };
     $('btnDemo').onclick = function () { closeDisplayMenus(); loadDemo(); };

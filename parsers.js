@@ -252,7 +252,7 @@
 
   // One iterator owns time compensation, metadata and file order for the
   // whole input. Suspend between complete lines, never inside a record.
-  function* traceBatches(text, filename) {
+  function* traceBatches(text, filename, converting) {
     var fmt = detectFormat(text, filename);
     var trcColumns = fmt === 'trc' ? parseTrcColumns(text) : null;
     var version = fmt === 'trc' && /^\s*;\s*\$FILEVERSION\s*=\s*(\S+)/im.exec(text);
@@ -292,6 +292,19 @@
           if (f) f.time = elapsed;
         }
       }
+      if (converting && f) {
+        // The viewer accepts additional dialects. Convert only unambiguous rows.
+        if (fmt === 'asc' && !/^\d+(?:\.\d+)?\s+[1-9]\d*\s+\S+\s+(?:\S+\s+)?(?:Rx|Tx)\s+d\s+\d+(?:\s+[\da-f]+)*$/i.test(line) ||
+            fmt === 'log' && !/^\(\d+(?:\.\d+)?\)\s+can\d+\s+/i.test(line) ||
+            fmt === 'trc' && (!trcColumns || trcColumns.join(',') !== 'N,O,T,B,I,d,R,L,D' || line.split(/\s+/, 7)[6] !== '-'))
+          throw new Error('第 ' + lines + ' 行含不支持的记录或附加字段，未转换。');
+        var precision = fmt === 'trc' ? /^\S+\s+\d+\.\d{3}\d*[1-9]/ : /^\(?\d+\.\d{6}\d*[1-9]/;
+        if (precision.test(line) || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
+            f.time < 0 || f.channel > 16 || f.fd || !f.dir)
+          throw new Error('第 ' + lines + ' 行不符合 Classic CAN、方向、通道 1–16 或微秒精度要求。');
+        f.time = Math.round(f.time * 1e6) / 1e6;
+        if (frames.length >= 1000000) throw new Error('格式转换限 100 万帧。');
+      }
       if (f) frames.push(f);
       else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock|\d+(?:\.\d+)?\s+Start of measurement$)/i.test(line)) headers++;
       else if (unknownTrc || /\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame|remote request)\b|\b(?:Rx|Tx)\s+r\b|^\([^)]+\)\s+\S+\s+[0-9a-f]+#(?:#|R)/i.test(line) ||
@@ -315,10 +328,34 @@
 
   // Only numeric trace data belongs in the file. In particular, never serialize
   // the bridge's channel keys, device labels or any other session properties.
-  async function encodeClassicAsc(frames, pause) {
+  async function convertTrace(text, filename, target, pause) {
+    var source = detectFormat(text, filename);
+    if (!['asc','trc','log'].includes(source) || !['asc','trc','log'].includes(target))
+      throw new Error('请选择 ASC、TRC 或 LOG 日志。');
+    if (source === target) throw new Error('请选择不同的目标格式。');
+    if (source === 'trc' && !/^\s*;\$FILEVERSION=2\.1\s*$/im.test(text))
+      throw new Error('转换仅支持带标准列的 PCAN TRC 2.1。');
+    var batches = traceBatches(text, filename, true);
+    for (var step = batches.next(); !step.done; step = batches.next()) {
+      if (pause && await pause(step.value / 2) === false) return null;
+    }
+    var parsed = step.value;
+    if (parsed.meta.skipped || parsed.meta.unsupported)
+      throw new Error('发现未识别行或不支持的记录（如 FD、RTR 或错误帧），未生成文件。');
+    var parts = await encodeClassicLog(parsed.frames, pause && (x => pause(.5 + x / 2)), target);
+    return parts && {parts: parts, count: parsed.frames.length};
+  }
+
+  function encodeClassicAsc(frames, pause) {
+    return encodeClassicLog(frames, pause, 'asc');
+  }
+
+  async function encodeClassicLog(frames, pause, target) {
     if (!frames.length) throw new Error('没有可导出的记录');
     // Keep the header terminator after the metadata inserted at parts[1].
     var parts = ['base hex timestamps absolute\r\n', 'no internal events logged\r\n'], lines = [];
+    if (target === 'trc') parts = [';$FILEVERSION=2.1\r\n;$STARTTIME=25569\r\n;$COLUMNS=N,O,T,B,I,d,R,L,D\r\n; Session offsets, epoch reference only\r\n'];
+    if (target === 'log') parts = [];
     var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
     function invalid(index, reason) {
       throw new Error('第 ' + (index + 1) + ' 帧' + reason + '，未生成文件。');
@@ -338,11 +375,20 @@
       if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, '数据长度无效');
       // Three digits also prevent ID 0xD being read as the data marker.
       var line = stamp + ' ' + f.channel + ' ' + idText(frameKey(f)).slice(2) + ' ' + f.dir + ' d ' + f.dlc;
+      if (target !== 'asc') {
+        var id = f.id.toString(16).toUpperCase().padStart(f.extended ? 8 : target === 'trc' ? 4 : 3, '0');
+        if (target === 'trc') {
+          var us = Math.round(f.time * 1e6);
+          var ms = Math.floor(us / 1000) + '.' + String(us % 1000).padStart(3, '0');
+          line = (i+1) + ' ' + ms + ' DT ' + f.channel + ' ' + id + ' ' + f.dir + ' - ' + f.dlc;
+        } else line = '(' + stamp + ') can' + (f.channel-1) + ' ' + id + '#';
+      }
       for (var j = 0; j < f.dlc; j++) {
         var byte = f.data[j];
         if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, '数据字节无效');
-        line += ' ' + hex[byte];
+        line += (target === 'log' ? '' : ' ') + hex[byte];
       }
+      if (target === 'log') line += f.dir === 'Rx' ? ' R' : ' T';
       lines.push(line + '\r\n');
       if (lines.length === 2048 || i + 1 === frames.length) {
         parts.push(lines.join(''));
@@ -1219,6 +1265,7 @@
     idText: idText,
     switchTxRowId: switchTxRowId,
     enumText: enumText,
+    convertTrace: convertTrace,
     encodeClassicAsc: encodeClassicAsc,
     parseTrace: parseTrace,
     parseTraceAsync: parseTraceAsync,

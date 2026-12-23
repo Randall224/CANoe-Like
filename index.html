@@ -47,6 +47,7 @@
           <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
           <span>导入数据</span>
         </button>
+        <button class="top-btn" id="convertOpen" aria-haspopup="dialog">格式转换</button>
       </div>
       <button class="top-btn bus-btn" id="btnRealBus" aria-live="polite">
         <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v2.8M10 2v2.8"/><path d="M4.4 4.8h7.2v2.4a3.6 3.6 0 0 1-7.2 0z"/><path d="M8 10.8V14"/></svg>
@@ -346,6 +347,20 @@
   </form>
   <p id="bookmarkNote" role="status"></p>
   <ul id="bookmarkList"></ul>
+</dialog>
+<dialog id="convertDialog" aria-labelledby="convertHeading">
+  <h2 id="convertHeading">日志格式转换</h2>
+  <p>仅在本机处理，不上传，不改变当前回放。限 48 MiB、100 万帧，支持 Classic CAN 数据帧，通道 1–16。含 FD、RTR 或未知记录时停止转换。</p>
+  <label>源文件 <input type="file" id="convertSource" accept=".asc,.trc,.log"></label>
+  <label>目标格式 <select id="convertTarget">
+    <option value="asc">Vector ASC</option><option value="trc">PCAN TRC 2.1</option><option value="log">candump LOG</option>
+  </select></label>
+  <p>保留帧时间数值（相对增量累加至微秒）、通道、方向、ID 和数据。按时间排序，同刻保留原序。日期和注释不转存，TRC 用 1970 年作零点。LOG 用 can0 对应通道 1，缺方向按 Rx，输出 R/T，部分工具会忽略方向。</p>
+  <form method="dialog">
+    <span id="convertNote" role="status"></span>
+    <button class="play-btn">关闭</button>
+    <button type="button" class="play-btn" id="convertSave">转换并下载</button>
+  </form>
 </dialog>
 <dialog id="ascDialog" aria-labelledby="ascHeading" aria-describedby="ascScope ascCounts ascWarning ascLimits">
   <h2 id="ascHeading">导出冻结会话</h2>

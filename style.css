@@ -934,17 +934,17 @@ body .view-switch.active:focus-visible { outline-color: white; }
   .tx-row, .rx-main { min-height: 29px; }
 }
 
-#ascDialog p { font-size: 13px; line-height: 1.6; margin: 6px 0; }
+#convertDialog p, #ascDialog p { font-size: 13px; line-height: 1.6; margin: 6px 0; }
 #ascWarning, #ascNote { color: var(--red); }
 #ascLimits { color: #425970; }
-#ascDialog button { flex: none; }
-#ascDialog, #summaryDialog { width: min(640px, 92vw); border: 1px solid var(--border); border-radius: 9px; padding: 18px; color: #193d5e; margin: auto; }
-#ascDialog::backdrop, #summaryDialog::backdrop { background: rgb(17 40 66 / 35%); }
+#convertDialog button, #ascDialog button { flex: none; }
+#convertDialog, #ascDialog, #summaryDialog { width: min(640px, 92vw); border: 1px solid var(--border); border-radius: 9px; padding: 18px; color: #193d5e; margin: auto; }
+#convertDialog::backdrop, #ascDialog::backdrop, #summaryDialog::backdrop { background: rgb(17 40 66 / 35%); }
 #ascHeading, #summaryHeading { font-size: 16px; margin: 0 0 12px; }
 #summaryText { width: 100%; height: min(280px, 50vh); font: 13px/1.7 var(--font); color: inherit; background: #f5f8fb; padding: 12px; border: 1px solid var(--border); resize: vertical; }
-#ascDialog form, #summaryDialog form { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
-#ascNote, #summaryNote { flex: 1; }
-#ascSave, #summaryCopy { background: var(--accent); color: white; }
+#convertDialog form, #ascDialog form, #summaryDialog form { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
+#convertNote, #ascNote, #summaryNote { flex: 1; }
+#convertSave, #ascSave, #summaryCopy { background: var(--accent); color: white; }
 
 .trace-link { font: inherit; background: transparent; border: 0; color: #075d92; text-decoration: underline dotted; text-underline-offset: 3px; text-align: left; padding: 2px 0; }
 .trace-link:hover, .rx-row:has(.trace-link:focus) .rx-main { background: #e8f2ff; }
@@ -1048,3 +1048,5 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .record-bar .recording { color:#b42318; border-color:#db7973; background:#fff5f4; }
 #recordPath { flex:1; min-width:85px; font-size:12px; }
 #recordStatus { overflow-wrap:anywhere; }
+
+#convertDialog label { display:block; margin:12px 0; font-size:13px; }
