@@ -578,7 +578,7 @@
     var other = $('otherMode');
     var notice = record ? (state.playing ? '回放中' : paused ? '回放暂停' : '') :
       ({ RECORDING: '● 录制中', PAUSED: '录制暂停', STOPPED: '待导出', BUSY: '录制处理中', FAILED: '录制失败' }[recordState] ||
-       ($('recordStatus').textContent ? '录制未完成' : ''));
+       '');
     other.textContent = notice;
     other.title = !record && notice ? $('recordStatus').textContent : '切回回放';
     other.classList.toggle('hidden', !notice);
@@ -1235,15 +1235,24 @@
         escapeHtml(new Date(item.time).toLocaleString()) + ' · ' + item.count + ' 帧</small></span>复制路径</button>';
     }).join('') || '<div class="menu-heading">当前浏览器暂无导出记录</div>';
   }
+  var recordHint = '录制需运行 CANoe-Like.bat，在本机页面使用';
   function recordingUI(phase, message) {
     recordState = phase;
     var main = $('recordToggle');
     main.textContent = phase === 'RECORDING' ? '暂停' : phase === 'PAUSED' ? '继续录制' : '开始录制';
-    main.title = recordReady ? main.textContent : '运行 CANoe-Like.bat 并在本机页面连接总线';
+    main.title = recordReady ? main.textContent : recordHint;
     main.classList.toggle('recording', phase === 'RECORDING');
     main.disabled = !recordReady || ['STOPPED','BUSY'].includes(phase);
-    $('recordStop').disabled = !['RECORDING','PAUSED'].includes(phase);
-    $('recordExport').disabled = phase !== 'STOPPED';
+    $('recordStop').disabled = !recordReady || !['RECORDING','PAUSED'].includes(phase);
+    $('recordStop').title = recordReady ? '停止录制' : recordHint;
+    $('recordExport').disabled = !recordReady || phase !== 'STOPPED';
+    $('recordExport').title = recordReady ? '停止录制后，在桥接电脑上选择另存为位置' : recordHint;
+    $('historyButton').disabled = !recordReady;
+    $('historyButton').title = recordReady ? '查看本机导出记录' : recordHint;
+    $('recordControls').classList.toggle('record-unavailable', !recordReady);
+    // Disabled buttons swallow hover in some browsers; the bar itself
+    // carries the title and CSS lets pointer events fall through to it.
+    $('recordControls').title = recordReady ? '' : recordHint;
     $('recordStatus').title = $('recordStatus').textContent = message;
     showControls($('controlMode').value);
   }
@@ -1711,7 +1720,7 @@
     if (['BUSY','STOPPED','PAUSED','RECORDING'].includes(recordState)) {
       recordingUI('OFF', '连接已断开 · 录制未确认完成');
       toast('未确认导出，请勿使用临时文件', true);
-    }
+    } else recordingUI('OFF', '');
     var requested = disconnectTimer != null;
     clearTimeout(disconnectTimer);
     disconnectTimer = null;

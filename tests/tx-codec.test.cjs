@@ -189,6 +189,23 @@ test('receive header puts Time first and every column has a resizer', () => {
   for (const col of cols) assert.match(head, new RegExp('data-resize-col="rx:' + col + '"'));
 });
 
+test('online page greys out recording with a launcher hint', () => {
+  const html = read('index.html'), css = read('style.css'), js = read('app.js');
+  const hint = '录制需运行 CANoe-Like.bat，在本机页面使用';
+  // Initial (unconnected / online) state is already grey; hint is hover-only.
+  assert.match(html, new RegExp('class="record-bar record-unavailable hidden" id="recordControls"[^>]*title="' + hint + '"'));
+  for (const id of ['recordToggle', 'recordStop', 'recordExport', 'historyButton'])
+    assert.match(html, new RegExp('id="' + id + '"[^>]*title="' + hint + '"[^>]*disabled'));
+  assert.match(html, /id="recordStatus" role="status"><\/span>/);
+  assert.match(css, /\.record-bar\.record-unavailable button:disabled \{[^}]*grayscale/);
+  // Bridge decides local_record; UI only reflects it, never enables recording itself.
+  assert.match(js, /recordReady = st\.local_record === true/);
+  assert.match(js, /classList\.toggle\('record-unavailable', !recordReady\)/);
+  assert.match(js, /\$\('recordControls'\)\.title = recordReady \? '' : recordHint/);
+  assert.doesNotMatch(js, /message = recordHint/);
+  assert.match(css, /\.record-bar\.record-unavailable button:disabled \{[^}]*pointer-events: none/);
+});
+
 test('transmit select-all toggles every row and reports partial state', () => {
   const { api } = appHarness();
   const a = { ...row('0x123', 'AA'), enabled: false };

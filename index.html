@@ -106,12 +106,12 @@
       <option value="record">录制</option>
     </select>
     <button id="otherMode" class="play-btn hidden" title="切回查看"></button>
-    <div class="record-bar hidden" id="recordControls" role="group" aria-label="实时接收录制">
-      <button id="recordToggle" title="运行 CANoe-Like.bat 并在本机页面连接总线" class="play-btn" disabled>开始录制</button>
-      <button id="recordStop" class="play-btn" disabled>停止录制</button>
-      <button id="recordExport" class="play-btn" title="停止录制后，在桥接电脑上选择另存为位置" disabled>导出 ASC</button>
+    <div class="record-bar record-unavailable hidden" id="recordControls" role="group" aria-label="实时接收录制" title="录制需运行 CANoe-Like.bat，在本机页面使用">
+      <button id="recordToggle" title="录制需运行 CANoe-Like.bat，在本机页面使用" class="play-btn" disabled>开始录制</button>
+      <button id="recordStop" class="play-btn" title="录制需运行 CANoe-Like.bat，在本机页面使用" disabled>停止录制</button>
+      <button id="recordExport" class="play-btn" title="录制需运行 CANoe-Like.bat，在本机页面使用" disabled>导出 ASC</button>
       <div class="dd" id="ddHistory">
-        <button class="dd-btn" id="historyButton">导出记录 ▾</button>
+        <button class="dd-btn" id="historyButton" title="录制需运行 CANoe-Like.bat，在本机页面使用" disabled>导出记录 ▾</button>
         <div class="dd-pop hidden" id="historyPop">
           <div class="menu-heading">本机导出 · 最近 10 次</div>
           <div id="historyList"></div>

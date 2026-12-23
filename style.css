@@ -1039,6 +1039,8 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .play-controls { overflow-x: auto; }
 .playbar :is(.play-btn, .dd-btn, select, input[type=number]) { height: 28px; }
 .playbar button:disabled { opacity: .6; cursor: default; }
+.record-bar.record-unavailable { cursor: not-allowed; }
+.record-bar.record-unavailable button:disabled { opacity: .55; color: #8a97a5; background: #eef1f4; border-color: #d3dae1; filter: grayscale(1); pointer-events: none; }
 #btnStart, #recordToggle { min-width: 83px; justify-content: center; }
 #recordToggle.recording { color: #a52017; border-color: #ce6056; background: #ffe8e6; font-weight: 600; }
 #recordStop:enabled, #btnStop:enabled, #otherMode { color: #9b322a; }
