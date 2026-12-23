@@ -12,9 +12,8 @@ on:
       - "graphics.js"
       - "parsers.js"
       - "clp.js"
-      - "start_recording.bat"
       - "SESSION_ASC.md"
-      - "start_realtime.bat"
+      - "CANoe-Like.bat"
       - "tools/package_bridge.py"
       - ".gitattributes"
       - ".github/workflows/package-bridge.yml"
@@ -52,13 +51,13 @@ jobs:
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           & './venv/Scripts/python.exe' -m pip install -r bridge/requirements.txt
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
-          $report = & './start_realtime.bat' --check
+          $report = & './CANoe-Like.bat' --check
           $code = $LASTEXITCODE
           $report | Write-Output
           if ($code -ne 0 -or ($report -join "`n") -notmatch 'Python executable: .*\\venv\\Scripts\\python\.exe') {
             throw 'Launcher did not select the compatible venv'
           }
-          $localReport = & './start_realtime.bat' --local --check
+          $localReport = & './CANoe-Like.bat' --local --check
           $localCode = $LASTEXITCODE
           $localReport | Write-Output
           if ($localCode -ne 0 -or ($localReport -join "`n") -match '--local requires index\.html') { throw 'Downloaded package must support local-page mode with the bundled index.html' }
