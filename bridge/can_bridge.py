@@ -54,6 +54,7 @@ import os
 import signal
 import sys
 import threading
+import queue
 import time
 from collections import OrderedDict, deque
 from pathlib import Path
@@ -853,15 +854,14 @@ async def handler(ws, *args):
                 continue
             if _OWNER is not sess:
                 continue
-            if local_record and msg == {"cmd": "record_start"}:
-                if recording is None or recording.done():
+            if local_record and set(msg) == {"cmd"} and cmd in (
+                    "record_start", "record_pause", "record_resume", "record_stop", "record_export"):
+                if cmd == "record_start" and (recording is None or recording.done()):
                     from record_console import record_local
-                    record_stop = threading.Event()
-                    recording = asyncio.create_task(record_local(sess, record_stop))
-                continue
-            if local_record and msg == {"cmd": "record_stop"}:
-                if recording and not recording.done():
-                    record_stop.set()
+                    controls = queue.Queue(maxsize=1)
+                    recording = asyncio.create_task(record_local(sess, controls))
+                elif recording and not recording.done() and not controls.full():
+                    controls.put_nowait(cmd)
                 continue
             if cmd == "stop":
                 sess.record_closed.set()

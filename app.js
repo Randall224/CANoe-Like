@@ -1203,31 +1203,36 @@
     renderTx();
   }
 
-  var recordReady = false, recording = false;
-  function recordingUI(message, busy, active) {
-    recording = active;
-    var button = $('recordToggle');
-    button.textContent = active ? '停止录制' : '开始录制';
-    button.classList.toggle('recording', active);
-    button.disabled = busy || !recordReady;
+  var recordReady = false, recordState = 'OFF';
+  function recordingUI(phase, message) {
+    recordState = phase;
+    $('recordToggle').textContent = phase === 'VERIFIED' ? '开始新录制' : '开始录制';
+    $('recordToggle').disabled = !recordReady || !['OFF','VERIFIED','FAILED'].includes(phase);
+    $('recordPause').textContent = phase === 'PAUSED' ? '继续录制' : '暂停';
+    $('recordPause').disabled = $('recordStop').disabled = !['RECORDING','PAUSED'].includes(phase);
+    $('recordStop').classList.toggle('recording', phase === 'RECORDING');
+    $('recordExport').disabled = phase !== 'STOPPED';
     $('recordStatus').textContent = message;
   }
   function recordUpdate(msg) {
     if (!recordReady) return;
     var number = msg.count + ' 帧';
     switch (msg.state) {
-      case 'RECORDING': case 'RX':
-        if (msg.state === 'RX' && $('recordToggle').disabled) return;
-        recordingUI('● 录制中 · 全部 Rx · ' + number, false, true); break;
-      case 'FINALIZING':
-        recordingUI('正在校验 ' + number + '，请勿断开', true, true); break;
+      case 'RX':
+        if (recordState !== 'RECORDING') return;
+        // fall through
+      case 'RECORDING': recordingUI('RECORDING', '● 录制中 · 全部 Rx · ' + number); break;
+      case 'PAUSED': recordingUI('PAUSED', '已暂停 · ' + number); break;
+      case 'STOPPED': recordingUI('STOPPED', '已停止 · ' + number + ' · 请先导出再断开或新录'); break;
+      case 'FINALIZING': recordingUI('BUSY', '正在校验 ' + number + '，请勿断开'); break;
       case 'VERIFIED':
         $('recordPath').value = $('recordPath').title = msg.path;
         $('recordPath').classList.remove('hidden');
         $('copyRecord').classList.remove('hidden');
-        recordingUI('已保存 ASC · ' + number, false, false); break;
+        recordingUI('VERIFIED', '已保存 ASC · ' + number); break;
       case 'FAILED':
-        recordingUI('录制未完成 · ' + msg.message, false, false); toast('录制未完成 · ' + msg.message, true); break;
+        recordingUI('FAILED', '录制未完成 · ' + msg.message);
+        toast('录制未完成 · ' + msg.message, true); break;
     }
   }
 
@@ -1242,8 +1247,8 @@
             var importNotice = connectionCancelledImport ? '；已取消日志导入' : '';
             startLiveSession(st);
             recordReady = st.local_record === true;
-            recordingUI(recordReady ? '全部通道 Rx · 后台保存 ASC' :
-              '按钮录制需新版完整包，双击 start_recording.bat 打开本机页', false, false);
+            recordingUI('OFF', recordReady ? '全部通道 Rx · 后台保存 ASC' :
+              '按钮录制需新版完整包，双击 start_recording.bat 打开本机页');
             setLiveConnecting(false);
             hint.className = 'modal-hint ok';
             hint.textContent = '已连接：' + state.live.channels.map(function (c) {
@@ -1664,7 +1669,10 @@
   function disconnectLive() {
     recordReady = false;
     $('recordToggle').disabled = true;
-    if (recording) { recordingUI('连接已断开 · 录制未确认完成', true, false); toast('录制未确认完成，请勿使用临时文件', true); }
+    if (['BUSY','STOPPED','PAUSED','RECORDING'].includes(recordState)) {
+      recordingUI('OFF', '连接已断开 · 录制未确认完成');
+      toast('未确认导出，请勿使用临时文件', true);
+    }
     var requested = disconnectTimer != null;
     clearTimeout(disconnectTimer);
     disconnectTimer = null;
@@ -2760,15 +2768,21 @@
     $('liveConnect').onclick = connectLive;
     if (onCloudPage() || location.protocol === 'file:')
       $('recordStatus').textContent = '录制需新版完整包，双击 start_recording.bat 打开本机页';
-    $('recordToggle').onclick = function (event) {
+    function recordCommand(event, command) {
       if (!event.isTrusted || !recordReady || disconnectTimer != null || !state.live.on) return;
       var ws = state.live.link.ws;
       if (!ws || ws.readyState !== 1) return;
-      ws.send(JSON.stringify({cmd: recording ? 'record_stop' : 'record_start'}));
-      $('recordPath').classList.add('hidden');
-      $('copyRecord').classList.add('hidden');
-      recordingUI(recording ? '正在停止，请勿断开' : '正在启动…', true, true);
-    };
+      ws.send(JSON.stringify({cmd:'record_' + command}));
+      if (command === 'start') {
+        $('recordPath').classList.add('hidden');
+        $('copyRecord').classList.add('hidden');
+      }
+      recordingUI('BUSY', '正在处理，请勿断开…');
+    }
+    $('recordToggle').onclick = e => recordCommand(e, 'start');
+    $('recordPause').onclick = e => recordCommand(e, recordState === 'PAUSED' ? 'resume' : 'pause');
+    $('recordStop').onclick = e => recordCommand(e, 'stop');
+    $('recordExport').onclick = e => recordCommand(e, 'export');
     $('copyRecord').onclick = async function () {
       var field = $('recordPath');
       field.select();

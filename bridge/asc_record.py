@@ -109,6 +109,7 @@ class Recorder:
         self.error = None
         self.accepted = [0] * channels
         self.runs = []
+        self.intervals = []
         self.writer = threading.Thread(target=self._write, daemon=True)
         exclusive(root/'STATUS.txt', b'INCOMPLETE unless Receive.asc exists AND matches verify.json.\r\n'
                   b'Never import .part files. A digest checks content, not power-loss durability.\r\n')
@@ -168,22 +169,36 @@ class Recorder:
         except Exception as exc:
             self.error = str(exc) or 'writer failed'
 
-    def finish(self, start, bridge, normal):
+    def seal(self):
+        """Detach first. Join the writer and flush every run before reporting STOPPED."""
         with self.lock:
             if self.closing.is_set():
                 raise RuntimeError('already stopped')
             self.closing.set()
         self.writer.join()
-        try:
-            if (self.error or not normal or not any(bridge) or bridge != self.accepted
-                    or len(start) != len(bridge)):
-                raise RuntimeError(self.error or 'aborted, disconnected, no Rx data or count mismatch')
-            return self._export(start)
-        finally:
-            for f, _ in self.runs:
-                f.close()
+        if self.error:
+            raise RuntimeError(self.error)
+        for f, _ in self.runs:
+            sync(f)
 
-    def _export(self, baseline):
+    def close(self):
+        self.closing.set()
+        self.writer.join()
+        for f, _ in self.runs:
+            f.close()
+
+    def finish(self, start, bridge, normal):
+        try:
+            self.seal()
+            if not normal or not any(bridge) or bridge != self.accepted or len(start) != len(bridge):
+                raise RuntimeError('aborted, disconnected, no Rx data or count mismatch')
+            return self.export(start)
+        finally:
+            self.close()
+
+    def export(self, baseline):
+        if not self.closing.is_set() or self.writer.is_alive() or self.error:
+            raise RuntimeError('recording not sealed')
         total = sum(self.accepted)
         need(self.root, 64 * total + len(HEADER))
         ordered = heapq.merge(*(chunks(*run) for run in self.runs))
@@ -214,6 +229,9 @@ class Recorder:
             raise ValueError('ASC readback failed')
         receipt = dict(frames=total, rx=written, sha256=digest.hexdigest(),
                        start_rx=baseline, end_rx=[a+b for a,b in zip(baseline,written)])
-        need(self.root, 4096)
-        exclusive(self.root/'verify.json', json.dumps(receipt).encode('ascii'))
+        if self.intervals:
+            receipt.update(intervals=self.intervals, end_rx=self.intervals[-1]['end_rx'])
+        manifest = json.dumps(receipt).encode('ascii')
+        need(self.root, len(manifest) + 4096)
+        exclusive(self.root/'verify.json', manifest)
         return publish(self.root, stage)

@@ -123,7 +123,7 @@ class Interval:
         return counts, ok
 
 
-def capture(s, commands, directory, report=notify):
+def capture(s, commands, directory):
     with destination(directory) as root:
         folder = root.resolve()
         rec = Recorder(root, len(s.channels))
@@ -131,7 +131,7 @@ def capture(s, commands, directory, report=notify):
         requested = False
         try:
             interval.attach()
-            report('RECORDING', interval.start, folder, '· STOP + Enter 停止录制，保持连接')
+            notify('RECORDING', interval.start, folder, '· STOP + Enter 停止录制，保持连接')
             last = time.monotonic()
             for cmd in commands:
                 if not interval.healthy() or rec.error or interval.errors() != interval.baseline:
@@ -140,16 +140,16 @@ def capture(s, commands, directory, report=notify):
                     requested = True
                     break
                 if time.monotonic()-last >= 1:
-                    report('RX', rec.accepted, 'queue', rec.queue.qsize())
+                    notify('RX', rec.accepted, 'queue', rec.queue.qsize())
                     last = time.monotonic()
         finally:
             counts, ok = interval.detach(requested)
             try:
                 if ok:
-                    report('FINALIZING', counts, '· 校验期间请勿断开')
+                    notify('FINALIZING', counts, '· 校验期间请勿断开')
             finally:
                 path = rec.finish(interval.start, counts, ok)
-        report('VERIFIED', counts, folder / path.name)
+        notify('VERIFIED', counts, folder / path.name)
 
 
 def run(s, base):
@@ -180,34 +180,82 @@ def enable(s, base):
     threading.Thread(target=run, args=(s, base), daemon=True).start()
 
 
-async def record_local(session, stop):
-    """One owner socket. File I/O and the merge stay off the bridge loop."""
+def collect(session, controls, report):
+    """Only RESUME re-attaches. STOP seals the writer until explicit export."""
+    import queue
+    with destination(os.environ.get('CANOE_ASC_PARENT')) as root:
+        folder = root.resolve()
+        rec = Recorder(root, len(session.channels))
+        gate = Interval(session, rec)
+        total = [0] * len(session.channels)
+        state = 'NEW'
+        cmd = 'record_start'
+        try:
+            while gate.healthy() and not rec.error:
+                if state == 'RECORDING' and gate.errors() != gate.baseline:
+                    break
+                if ((state == 'NEW' and cmd == 'record_start') or
+                        (state == 'PAUSED' and cmd == 'record_resume')):
+                    gate.attach()
+                    state = 'RECORDING'
+                    last = time.monotonic()
+                    report(state, total)
+                elif state == 'RECORDING' and cmd in ('record_pause', 'record_stop'):
+                    counts, ok = gate.detach(True)
+                    total = [a+b for a,b in zip(total, counts)]
+                    if not ok or total != rec.accepted:
+                        break
+                    end = [a+b for a,b in zip(gate.start, counts)]
+                    rec.intervals.append(dict(start_rx=gate.start, end_rx=end))
+                    state = 'PAUSED'
+                    if cmd == 'record_pause':
+                        report(state, total)
+                if state == 'PAUSED' and cmd == 'record_stop':
+                    if not any(total):
+                        raise RuntimeError('没有收到可导出的报文')
+                    rec.seal()
+                    state = 'STOPPED'
+                    report(state, total)
+                elif state == 'STOPPED' and cmd == 'record_export':
+                    report('FINALIZING', total)
+                    path = rec.export(rec.intervals[0]['start_rx'])
+                    report('VERIFIED', total, folder / path.name)
+                    return
+                if state == 'RECORDING' and time.monotonic()-last >= 1:
+                    report('RX', rec.accepted)
+                    last = time.monotonic()
+                try:
+                    cmd = controls.get(timeout=.1)
+                except queue.Empty:
+                    cmd = None
+            raise RuntimeError(rec.error or '通道中断或接收计数异常')
+        finally:
+            if state == 'RECORDING':
+                gate.detach(False)
+            rec.close()
+
+
+async def record_local(session, controls):
     import asyncio
     import json
     loop = asyncio.get_running_loop()
     updates = asyncio.Queue()
 
-    def commands():
-        while not stop.wait(.05):
-            yield None
-        yield 'STOP'
-
     def enqueue(message):
         if message['state'] != 'RX' or updates.empty():
             updates.put_nowait(message)
 
-    def report(state, counts, *details):
-        message = dict(type='record', state=state, count=0 if state == 'RECORDING' else sum(counts))
-        if state == 'VERIFIED':
-            message['path'] = str(details[0])
+    def report(state, counts, path=None):
+        message = dict(type='record', state=state, count=sum(counts))
+        if path:
+            message['path'] = str(path)
         loop.call_soon_threadsafe(enqueue, message)
 
     def worker():
         try:
-            capture(session, commands(), os.environ.get('CANOE_ASC_PARENT'), report)
+            collect(session, controls, report)
         except Exception as exc:
-            loop.call_soon_threadsafe(updates.put_nowait, dict(
-                type='record', state='FAILED', message=str(exc)))
+            loop.call_soon_threadsafe(enqueue, dict(type='record', state='FAILED', message=str(exc)))
 
     loop.run_in_executor(None, worker)
     while True:
