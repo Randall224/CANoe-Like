@@ -27,6 +27,20 @@
       <span class="title-text">CANoe Like</span>
     </div>
     <button class="play-btn" id="exitClp" hidden>返回工作台</button>
+    <div class="dd" id="ddFile">
+      <button class="dd-btn" id="btnFile">文件<svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
+      <div class="dd-pop dd-pop-menu hidden" id="ddFilePop">
+        <button class="dd-item" id="btnLoadDbc">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
+          <span>导入 DBC/SYM</span>
+        </button>
+        <button class="dd-item" id="btnLoadTrace">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
+          <span>导入数据</span>
+        </button>
+        <button class="dd-item" id="convertOpen" aria-haspopup="dialog">格式转换</button>
+      </div>
+    </div>
     <div class="tb-views" role="group" aria-label="工作区视图">
       <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
       <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4v10h-4zM15 8H8.5m3-3-3 3 3 3"/></svg>接收</button>
@@ -36,16 +50,7 @@
       <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
       <button class="file-chip empty" id="chipTrace" data-kind="trace" title="当前数据文件：未导入（点击切换 / 删除已导入的数据文件）"><b>数据</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
     </div>
-    <!-- 数据导入：两个独立按钮，各自边框，与同栏其他按钮同高 -->
     <div class="top-actions">
-      <button class="top-btn" id="btnLoadDbc">
-        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
-        <span>导入 DBC/SYM</span>
-      </button>
-      <button class="top-btn" id="btnLoadTrace">
-        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
-        <span>导入数据</span>
-      </button>
       <button class="top-btn bus-btn" id="btnRealBus" aria-live="polite">
         <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v2.8M10 2v2.8"/><path d="M4.4 4.8h7.2v2.4a3.6 3.6 0 0 1-7.2 0z"/><path d="M8 10.8V14"/></svg>
         <span>总线 · 未连接</span>
@@ -57,7 +62,7 @@
       <div class="dd" id="ddDisplay">
         <button class="dd-btn" id="btnDisplay">
           <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
-          <span>Display</span>
+          <span>显示</span>
           <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
         </button>
         <div class="dd-pop hidden" id="ddDisplayPop">
@@ -66,10 +71,19 @@
           <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
         </div>
       </div>
+      <div class="dd" id="ddLayout">
+        <button class="dd-btn" id="btnLayout">布局<svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
+        <div class="dd-pop dd-pop-menu hidden" id="ddLayoutPop">
+          <button class="dd-item" data-preset="default"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h18v14H1z M1 8h18 M10 8v7"/></svg>波形在上 · 收发并排</button>
+          <button class="dd-item" data-preset="stack"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h18v14H1z M1 6h18 M1 10h18"/></svg>三栏上下排列</button>
+          <button class="dd-item" data-preset="side"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h18v14H1z M11 1v14 M11 8h8"/></svg>波形在左 · 收发上下</button>
+          <button class="dd-item" data-preset="auto">恢复默认布局与比例</button>
+        </div>
+      </div>
       <div class="dd" id="ddAbout">
         <button class="dd-btn" id="btnAbout">
           <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><circle cx="8" cy="8" r="5.7"/><path d="M8 7.3v3.5"/><path d="M8 5.1v.1"/></svg>
-          <span>About</span>
+          <span>帮助</span>
           <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
         </button>
         <div class="dd-pop dd-pop-menu hidden" id="ddAboutPop">
@@ -87,7 +101,17 @@
           </a>
         </div>
       </div>
-      <span class="pill" id="statusMode">Offline</span>
+      <span class="pill" id="statusMode">离线</span>
+    </div>
+    <div class="record-bar" role="group" aria-label="实时接收录制">
+      <strong>录制</strong>
+      <button id="recordToggle" class="view-btn rx-clear" disabled>开始录制</button>
+      <button id="recordPause" class="view-btn rx-clear" disabled>暂停</button>
+      <button id="recordStop" class="view-btn rx-clear" disabled>停止录制</button>
+      <button id="recordExport" class="view-btn rx-clear" disabled>导出 ASC</button>
+      <span id="recordStatus" role="status">连接本机总线后可录制全部通道 Rx · ASC</span>
+      <input id="recordPath" readonly class="hidden" aria-label="已保存的 ASC 路径">
+      <button class="view-btn rx-clear hidden" id="copyRecord">复制路径</button>
     </div>
   </header>
 
@@ -193,7 +217,7 @@
             <div class="dd fit-only" id="ddDisplayFocus">
               <button class="play-btn dd-btn" id="btnDisplayFocus">
                 <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
-                <span>Display</span>
+                <span>显示</span>
                 <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
               </button>
               <div class="dd-pop hidden">
@@ -339,6 +363,20 @@
   <p id="bookmarkNote" role="status"></p>
   <ul id="bookmarkList"></ul>
 </dialog>
+<dialog id="convertDialog" aria-labelledby="convertHeading">
+  <h2 id="convertHeading">日志格式转换</h2>
+  <p>仅在本机处理，不上传，不改变当前回放。限 48 MiB、100 万帧，支持 Classic CAN 数据帧，通道 1–16。含 FD、RTR 或未知记录时停止转换。</p>
+  <label>源文件 <input type="file" id="convertSource" accept=".asc,.trc,.log"></label>
+  <label>目标格式 <select id="convertTarget">
+    <option value="asc">Vector ASC</option><option value="trc">PCAN TRC 2.1</option><option value="log">candump LOG</option>
+  </select></label>
+  <p>保留帧时间数值（相对增量累加至微秒）、通道、方向、ID 和数据。按时间排序，同刻保留原序。日期和注释不转存，TRC 用 1970 年作零点。LOG 用 can0 对应通道 1，缺方向按 Rx，输出 R/T，部分工具会忽略方向。</p>
+  <form method="dialog">
+    <span id="convertNote" role="status"></span>
+    <button class="play-btn">关闭</button>
+    <button type="button" class="play-btn" id="convertSave">转换并下载</button>
+  </form>
+</dialog>
 <dialog id="ascDialog" aria-labelledby="ascHeading" aria-describedby="ascScope ascCounts ascWarning ascLimits">
   <h2 id="ascHeading">导出冻结会话</h2>
   <p id="ascScope"></p>
@@ -450,18 +488,21 @@
 </div>
 
 <!-- 工具说明（操作手册，支持模糊搜索） -->
-<div class="modal hidden" id="helpDialog">
+<div class="modal hidden" id="helpDialog" role="dialog" aria-modal="true" aria-label="工具说明">
   <div class="modal-box help-box">
     <div class="modal-head">
       <span>工具说明 · CANoe Like</span>
       <button class="modal-x" id="helpClose" title="关闭（Esc）">×</button>
     </div>
     <div class="help-search">
-      <input type="text" id="helpSearch" spellcheck="false" autocomplete="off"
+      <input type="text" id="helpSearch" aria-label="搜索使用手册" spellcheck="false" autocomplete="off"
              placeholder="搜索功能 / 关键词，支持模糊匹配（如 游标、receive、dbc、总线、缩放）">
       <span class="help-count" id="helpCount"></span>
     </div>
-    <div class="help-list" id="helpList"></div>
+    <div class="help-content">
+      <nav id="helpNav" aria-label="手册目录"></nav>
+      <div class="help-list" id="helpList" tabindex="0"></div>
+    </div>
     <div class="modal-foot help-foot">
       <span class="help-foot-hint">输入即筛选 · Esc 关闭</span>
     </div>

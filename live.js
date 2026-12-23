@@ -37,7 +37,8 @@
     ws.onmessage = function (ev) {
       var msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
-      if (msg.type === 'frames' && self.h.onFrames) self.h.onFrames(msg.items);
+      if (msg.type === 'record' && self.ws === ws && self.h.onRecord) self.h.onRecord(msg);
+      else if (msg.type === 'frames' && self.h.onFrames) self.h.onFrames(msg.items);
       else if (msg.type === 'status' && self.h.onStatus) self.h.onStatus(msg);
       else if (msg.type === 'stats' && self.h.onStats) self.h.onStats(msg);
       else if (msg.type === 'tx' && self.h.onTx) self.h.onTx(msg);

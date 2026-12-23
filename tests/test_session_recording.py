@@ -199,3 +199,33 @@ class Recording(unittest.TestCase):
         with self.assertRaises(RuntimeError):
             self.rec.finish(gate.start,counts,normal)
         self.assertIsNone(s.rx_recorder)
+
+    def test_pause_excludes_gap_and_stop_seals_until_export(self):
+        s = self.session()
+        commands = queue.Queue()
+        stages = []
+
+        def report(state, count, path=None):
+            stages.append(state)
+            if state == 'RECORDING':
+                t = 1 if len(stages) == 1 else 3
+                s._push(frame(0,t,[t]),s.channels[0],count=True)
+                commands.put('record_pause' if t == 1 else 'record_stop')
+            elif state == 'PAUSED':
+                s._push(frame(0,2,[2]),s.channels[0],count=True)
+                commands.put('record_resume')
+            elif state == 'STOPPED':
+                self.assertIsNone(s.rx_recorder)
+                self.assertFalse(list(self.tmp.rglob('Receive.asc')))
+                s._push(frame(0,4,[4]),s.channels[0],count=True)
+                commands.put('record_start')  # cannot append to a sealed recording
+                commands.put('record_export')
+            elif state == 'VERIFIED':
+                self.assertEqual(count,[2,0])
+                self.assertEqual(path.read_bytes(),asc.HEADER+
+                    b'1.000000 1 00D Rx d 1 01\r\n3.000000 1 00D Rx d 1 03\r\n')
+                self.assertEqual(s.channels[0].total,4)
+
+        with patch.dict(os.environ,CANOE_ASC_PARENT=str(self.tmp)):
+            demo.collect(s,commands,report)
+        self.assertEqual(stages,['RECORDING','PAUSED','RECORDING','STOPPED','FINALIZING','VERIFIED'])

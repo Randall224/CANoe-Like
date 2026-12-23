@@ -176,6 +176,18 @@ class ManagedDemoTests(unittest.TestCase):
             self.assertEqual(self.request("/api/devices?bitrate="+value)[0], 400)
         self.assertFalse(self.poll_ping()["bridge"]["running"])
 
+    def test_online_owner_cannot_enable_local_recording(self):
+        origin = "https://canoe-like.pages.dev"
+        status, reply, _ = self.request("/api/bridge/start", {"interface": "demo"}, origin)
+        self.assertEqual(status, 200)
+        bridge = reply["bridge"]
+        with connect(bridge["url"], origin=origin) as ws:
+            ws.send(json.dumps({"cmd": "start", "ticket": bridge["ticket"]}))
+            opened = self.read_type(ws, "status")
+            self.assertEqual(opened["state"], "open")
+            self.assertFalse(opened["local_record"])
+            ws.send(json.dumps({"cmd": "stop"}))
+
     def test_manager_denies_an_unrecognized_origin(self):
         status, _, headers = self.request("/api/bridge/start", {"interface": "demo"},
                                            origin="https://unrecognized.example")

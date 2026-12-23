@@ -44,3 +44,28 @@ test('vcan-only logs use zero-based interfaces, mixed interfaces cannot alias si
   assert.equal(m.meta.unsupported,1);assert.equal(m.meta.skipped,1);
   assert.equal(parse('base hex timestamps absolute\n 0.000000 Start of measurement','x.asc').meta.skipped,0);
 });
+
+test('convert six Classic directions with equal times, channel, ID type, DLC and direction intact',async()=>{
+  const convert = window.Parsers.convertTrace;
+  const asc = 'base hex timestamps relative\n0.1 1 00D Rx d 0\n0 2 00Dx Tx d 2 00 FF\n0.200001 2 123 Rx d 1 AB';
+  const logs = {asc};
+  for (const dst of ['log','trc']) logs[dst]=(await convert(asc,'a.asc',dst)).parts.join('');
+  assert.match(logs.log,/\(0\.100000\) can1 0000000D#00FF T/);
+  assert.match(logs.trc,/2 100\.000 DT 2 0000000D Tx - 2 00 FF/);
+  for (const [src,text] of Object.entries(logs)) for (const dst of Object.keys(logs)) {
+    if (src===dst) continue;
+    const result=await convert(text,'a.'+src,dst);
+    assert.deepEqual(rows(result.parts.join(''),'b.'+dst),[
+      [100000,1,13,false,'Rx',0],[100000,2,13,true,'Tx',2,0,255],[300001,2,291,false,'Rx',1,171]]);
+  }
+});
+
+test('conversion refuses partial data, missing direction, sub-microseconds, FD and remote frames',async()=>{
+  const src='(1.000000) can0 123#FF\n';
+  for (const row of ['unknown','(2) can1 123##011','(2) can1 123#R','(2.0000001) can1 123#']){
+    await assert.rejects(window.Parsers.convertTrace(src+row,'a.log','asc'));
+  }
+  for (const row of ['2 1 123 d 0','2 1 123 Rx r 3','2 1 123 Rx d 2 01','2 1 123 Rx d 0 Flags = 1']){
+    await assert.rejects(window.Parsers.convertTrace('1 1 123 Rx d 0\n'+row,'a.asc','trc'));
+  }
+});

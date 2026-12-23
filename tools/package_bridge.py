@@ -5,6 +5,8 @@ import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
 FILES = (
+    "index.html", "app.js", "live.js", "style.css", "graphics.js", "parsers.js", "clp.js",
+    "start_recording.bat", "SESSION_ASC.md",
     "bridge/record_console.py",
     "bridge/asc_record.py",
     "bridge/win_record_store.py",

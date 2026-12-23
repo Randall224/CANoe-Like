@@ -1,4 +1,4 @@
-"""Terminal-only control of the current manager-owned session. No web command."""
+"""Manager-owned Classic Rx recording. Shared by local UI and terminal."""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -178,3 +178,88 @@ def enable(s, base):
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise RuntimeError('no interactive console')
     threading.Thread(target=run, args=(s, base), daemon=True).start()
+
+
+def collect(session, controls, report):
+    """Only RESUME re-attaches. STOP seals the writer until explicit export."""
+    import queue
+    with destination(os.environ.get('CANOE_ASC_PARENT')) as root:
+        folder = root.resolve()
+        rec = Recorder(root, len(session.channels))
+        gate = Interval(session, rec)
+        total = [0] * len(session.channels)
+        state = 'NEW'
+        cmd = 'record_start'
+        try:
+            while gate.healthy() and not rec.error:
+                if state == 'RECORDING' and gate.errors() != gate.baseline:
+                    break
+                if ((state == 'NEW' and cmd == 'record_start') or
+                        (state == 'PAUSED' and cmd == 'record_resume')):
+                    gate.attach()
+                    state = 'RECORDING'
+                    last = time.monotonic()
+                    report(state, total)
+                elif state == 'RECORDING' and cmd in ('record_pause', 'record_stop'):
+                    counts, ok = gate.detach(True)
+                    total = [a+b for a,b in zip(total, counts)]
+                    if not ok or total != rec.accepted:
+                        break
+                    end = [a+b for a,b in zip(gate.start, counts)]
+                    rec.intervals.append(dict(start_rx=gate.start, end_rx=end))
+                    state = 'PAUSED'
+                    if cmd == 'record_pause':
+                        report(state, total)
+                if state == 'PAUSED' and cmd == 'record_stop':
+                    if not any(total):
+                        raise RuntimeError('没有收到可导出的报文')
+                    rec.seal()
+                    state = 'STOPPED'
+                    report(state, total)
+                elif state == 'STOPPED' and cmd == 'record_export':
+                    report('FINALIZING', total)
+                    path = rec.export(rec.intervals[0]['start_rx'])
+                    report('VERIFIED', total, folder / path.name)
+                    return
+                if state == 'RECORDING' and time.monotonic()-last >= 1:
+                    report('RX', rec.accepted)
+                    last = time.monotonic()
+                try:
+                    cmd = controls.get(timeout=.1)
+                except queue.Empty:
+                    cmd = None
+            raise RuntimeError(rec.error or '通道中断或接收计数异常')
+        finally:
+            if state == 'RECORDING':
+                gate.detach(False)
+            rec.close()
+
+
+async def record_local(session, controls):
+    import asyncio
+    import json
+    loop = asyncio.get_running_loop()
+    updates = asyncio.Queue()
+
+    def enqueue(message):
+        if message['state'] != 'RX' or updates.empty():
+            updates.put_nowait(message)
+
+    def report(state, counts, path=None):
+        message = dict(type='record', state=state, count=sum(counts))
+        if path:
+            message['path'] = str(path)
+        loop.call_soon_threadsafe(enqueue, message)
+
+    def worker():
+        try:
+            collect(session, controls, report)
+        except Exception as exc:
+            loop.call_soon_threadsafe(enqueue, dict(type='record', state='FAILED', message=str(exc)))
+
+    loop.run_in_executor(None, worker)
+    while True:
+        result = await updates.get()
+        await session.ws.send(json.dumps(result))
+        if result['state'] in ('VERIFIED', 'FAILED'):
+            return

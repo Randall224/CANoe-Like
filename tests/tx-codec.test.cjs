@@ -95,7 +95,7 @@ function appHarness(savedTx) {
   assert.ok(receive > 0 && limit > receive);
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
     source.slice(receive, limit) +
-    '  window.rxCache = {rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
+    '  window.rxCache = {rxLayoutOrder, rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
     '  window.testApi = { historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
@@ -1804,5 +1804,34 @@ test('ordinary dual-bus logs offer All without changing the default signal bus',
   assert.equal(api.state.traceChannel,1);
   for (const name of ['traceChannel','rxChannelFilter']) {
     assert.deepEqual(elements.get(name).options.map(o=>o.value),['-1','0','1']);
+  }
+});
+
+test('Receive orders expanded signals by occupied byte and bit without changing database order', () => {
+  const { cache } = appHarness();
+  function order(msg, data) {
+    const active = P.activeSignals(msg, data, false);
+    const original = Array.from(active);
+    const sorted = cache.rxLayoutOrder(Object.freeze(active));
+    assert.deepEqual(Array.from(active), original);
+    return Array.from(sorted, s => s.name);
+  }
+  const dbc = ['BO_ 291 Pair: 8 ECU', ...['D','C','B','A'].map((name, i) =>
+    ` SG_ ${name} : ${48-i*16}|16@1+ (1,0) [0|65535] "" ECU`)].join('\n');
+  assert.deepEqual(order(P.parseDatabase(dbc, 'pair.dbc').messages[0], Array(8).fill(0)), ['A','B','C','D']);
+
+  // Intel occupies bits 4..11, so its first cell is bit 7, ahead of Motorola bit 6.
+  // Overlap deliberately exercises stable ties, independent of the signal name.
+  const fields = [{name:'Middle', ...signal(2,{startBit:6,byteOrder:'big'})},
+    {name:'Z', ...signal(8,{startBit:4})}, {name:'A', ...signal(1,{startBit:7})}];
+  assert.deepEqual(Array.from(cache.rxLayoutOrder(fields), s=>s.name), ['Z','A','Middle']);
+  const sym = ['{RECEIVE}', '[Mix]', 'ID=123h', 'Var=Tail unsigned 56,8',
+    'Var=Cross unsigned 12,12 -m', 'Var=Lower unsigned 0,4', 'Var=Upper unsigned 4,8'].join('\n');
+  const msg = P.parseDatabase(sym,'mix.sym').messages[0];
+  for (const n of [2,8]) assert.deepEqual(order(msg, Array(n).fill(0)), ['Upper','Lower','Cross','Tail']);
+  for (const [text, name] of [[equivalentDbc,'m.dbc'], [equivalentSym,'m.sym']]) {
+    const mux = P.parseDatabase(text,name).messages[0];
+    assert.deepEqual(order(mux,[0,0]), ['Speed','Mux','Temp']);
+    assert.deepEqual(order(mux,[1,0]), ['Torque','Mux','Temp']);
   }
 });
