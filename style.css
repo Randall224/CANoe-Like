@@ -85,7 +85,7 @@ button { cursor: pointer; }
 }
 /* ---------- 顶栏控件：按功能分组（导入 / 连接 / 显示 / 帮助 / 状态） ---------- */
 /* 统一 28px 高度（与视图切换 / 显示 / 帮助一致），保证整条顶栏基线齐平 */
-.top-actions { display: flex; align-items: center; gap: 8px; flex: 0 0 auto; }
+.top-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; flex-wrap: wrap; }
 
 /* 顶栏按钮：统一边框圆角与高度 */
 .top-btn {

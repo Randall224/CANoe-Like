@@ -27,16 +27,6 @@
       <span class="title-text">CANoe Like</span>
     </div>
     <button class="play-btn" id="exitClp" hidden>返回工作台</button>
-    <div class="imports" role="group" aria-label="导入">
-      <button class="top-btn" id="btnLoadDbc">
-        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
-        <span>导入 DBC/SYM</span>
-      </button>
-      <button class="top-btn" id="btnLoadTrace">
-        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
-        <span>导入数据</span>
-      </button>
-    </div>
     <div class="tb-views" role="group" aria-label="工作区视图">
       <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
       <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4v10h-4zM15 8H8.5m3-3-3 3 3 3"/></svg>接收</button>
@@ -47,6 +37,16 @@
       <button class="file-chip empty" id="chipTrace" data-kind="trace" title="当前数据文件：未导入（点击切换 / 删除已导入的数据文件）"><b>数据</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
     </div>
     <div class="top-actions">
+      <div class="imports" role="group" aria-label="导入">
+        <button class="top-btn" id="btnLoadDbc">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
+          <span>导入 DBC/SYM</span>
+        </button>
+        <button class="top-btn" id="btnLoadTrace">
+          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
+          <span>导入数据</span>
+        </button>
+      </div>
       <button class="top-btn bus-btn" id="btnRealBus" aria-live="polite">
         <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M6 2v2.8M10 2v2.8"/><path d="M4.4 4.8h7.2v2.4a3.6 3.6 0 0 1-7.2 0z"/><path d="M8 10.8V14"/></svg>
         <span>总线 · 未连接</span>
@@ -80,7 +80,10 @@
           <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
         </button>
         <div class="dd-pop dd-pop-menu hidden" id="ddAboutPop">
-          <button class="dd-item" id="convertOpen" aria-haspopup="dialog">格式转换</button>
+          <button class="dd-item" id="convertOpen" aria-haspopup="dialog">
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2.5 5.5h9"/><path d="M9.5 3 12 5.5 9.5 8"/><path d="M13.5 10.5h-9"/><path d="M6.5 8 4 10.5l2.5 2.5"/></svg>
+            <span>格式转换</span>
+          </button>
           <button class="dd-item" id="btnDemo" title="加载内置示例：1 个 DBC 报文 + 1501 帧日志">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>
             <span>示例数据</span>

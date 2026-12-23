@@ -204,6 +204,11 @@ test('online page greys out recording with a launcher hint', () => {
   assert.match(js, /\$\('recordControls'\)\.title = recordReady \? '' : recordHint/);
   assert.doesNotMatch(js, /message = recordHint/);
   assert.match(css, /\.record-bar\.record-unavailable button:disabled \{[^}]*pointer-events: none/);
+  // Import buttons sit immediately left of the bus button in the titlebar.
+  const order = ['btnLoadDbc', 'btnLoadTrace', 'btnRealBus'].map(id => html.indexOf('id="' + id + '"'));
+  assert.ok(order[0] > 0 && order[0] < order[1] && order[1] < order[2]);
+  assert.equal((html.match(/id="btnLoadDbc"/g) || []).length, 1);
+  assert.equal((html.match(/id="btnLoadTrace"/g) || []).length, 1);
 });
 
 test('transmit select-all toggles every row and reports partial state', () => {
