@@ -59,7 +59,7 @@ class LauncherTests(unittest.TestCase):
             self.assertEqual(a.read_bytes(), b.read_bytes())
             package.verify(a)
             with zipfile.ZipFile(a) as archive:
-                launch = archive.read("start_realtime.bat")
+                launch = archive.read("CANoe-Like.bat")
                 self.assertFalse(launch.startswith(b"\xef\xbb\xbf"))
                 self.assertTrue(launch.endswith(b"\r\n"))
                 self.assertNotIn(b"\n", launch.replace(b"\r\n", b""))

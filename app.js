@@ -905,7 +905,7 @@
         hint.textContent = '连不上本机桥接：可能是浏览器还没放行「访问本地网络中的设备」';
         setGrantHint(true);
       } else {
-        hint.textContent = '未检测到桥接管理器：双击 start_realtime.bat，或手动启动 bridge/can_bridge.py 后直接连接';
+        hint.textContent = '未检测到桥接管理器：双击 CANoe-Like.bat，或手动启动 bridge/can_bridge.py 后直接连接';
       }
       setSetupHint(true);
     });
@@ -1239,7 +1239,7 @@
     recordState = phase;
     var main = $('recordToggle');
     main.textContent = phase === 'RECORDING' ? '暂停' : phase === 'PAUSED' ? '继续录制' : '开始录制';
-    main.title = recordReady ? main.textContent : '运行 start_recording.bat 并在本机页面连接总线';
+    main.title = recordReady ? main.textContent : '运行 CANoe-Like.bat 并在本机页面连接总线';
     main.classList.toggle('recording', phase === 'RECORDING');
     main.disabled = !recordReady || ['STOPPED','BUSY'].includes(phase);
     $('recordStop').disabled = !['RECORDING','PAUSED'].includes(phase);
@@ -2227,7 +2227,7 @@
     { cat: '快速上手', title: '先用示例走一遍', keys: 'demo 入门', body:
       '<ol><li>打开 <b>帮助 → 示例数据</b>，载入一组报文定义和日志，无需连接设备。</li><li>打开「波形」，在报文和信号栏选择感兴趣的信号。点「播放」，再点「暂停」。</li><li>打开「接收」，对照同一时刻的原始字节。想改排列时点「布局」。</li></ol>' },
     { cat: '快速上手', title: '选对入口', body:
-      '<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>start_realtime.bat</code>。<br><b>需要录制</b>　改用 <code>start_recording.bat</code> 打开的本机页面。保留桥接窗口，在线页面不能启动写盘。' },
+      '<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>CANoe-Like.bat</code>，它打开本机页面，实时收发和录制都能用。保留桥接窗口，在线页面不能启动写盘。' },
     { cat: '文件与数据库', title: '导入 DBC / SYM 和日志', keys: '打开 文件 导入数据 数据库 db', body:
       '在 <b>导入 DBC/SYM</b> 直接选择数据库，SYM 无需转换。再用 <b>导入数据</b> 打开 ASC、TRC 或 LOG。只有日志也能看原始帧。<br>普通工作台顶栏的「DBC」「数据」显示当前文件。点击切换或移除已载入的文件，不会删除磁盘原件。' },
     { cat: '文件与数据库', title: '确认日志内容与通道', body:
@@ -2245,7 +2245,7 @@
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
       '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。用「停止周期」停止，也可点底栏「停止全部周期」。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
-      '<ol><li>运行 <code>start_recording.bat</code>，在它打开的页面连接总线。确认通道后点顶栏「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
+      '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后点顶栏「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
     { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
       '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖，取消后保持连接可重试。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
     { cat: '日志转换', title: '互转 ASC、PCAN TRC 2.1 与 candump LOG', keys: '格式转换 转档 convert', body:
