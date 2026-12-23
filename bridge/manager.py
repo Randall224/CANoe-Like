@@ -8,7 +8,7 @@
   3. 提供 /api/bridge/start|stop|status：按网页选择启动 / 停止 can_bridge.py。
 
 浏览器不能枚举本机硬件，也不能启动本地进程，所以“网页选设备 → 自动检测 →
-自动启动桥接”这条链路必须由这个本机小服务完成。直接双击 start_realtime.bat
+自动启动桥接”这条链路必须由这个本机小服务完成。直接双击 CANoe-Like.bat
 即可同时启动管理器和浏览器。
 
 接口（JSON）：
@@ -645,9 +645,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
             self._send(404, {"ok": False, "error": "not found"})
             return
-        target = (ROOT / rel).resolve()
+        static_root = ROOT / "app" if (ROOT / "app" / "index.html").is_file() else ROOT
+        target = (static_root / rel).resolve()
         try:
-            target.relative_to(ROOT)
+            target.relative_to(static_root)
         except ValueError:
             self._send(403, {"ok": False, "error": "forbidden"})
             return

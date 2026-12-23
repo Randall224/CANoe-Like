@@ -85,8 +85,8 @@
     btnLoadTrace: '导入 ASC / TRC / LOG 日志或打开 CLP 分页回放',
     btnCollapseFrames: '折叠 / 展开报文列表',
     btnStart: '按原始时间戳回放', btnStop: '停止并回到起点',
-    btnStep: '前进一帧', btnAnimate: '按固定间隔逐帧播放', btnBreak: '暂停',
-    selSpeed: '回放速度；选「All data」后立即呈现整段数据',
+    btnStep: '前进一帧', btnAnimate: '按固定间隔逐帧播放',
+    selSpeed: '回放速度；选「全部数据」后点播放呈现整段数据',
     chkLoop: '播放结束后从头循环',
     numAnimate: 'Animate：每 N 毫秒推进 N 毫秒数据（再乘速度），1~10000',
     chipA: '单游标：点击启用，再点取消',
@@ -95,9 +95,9 @@
     btnZoomSelect: '框选矩形放大，可连续框选',
     btnFitX: '时间轴适应全部数据', btnFitY: '纵轴按可视范围适应',
     btnFullscreen: '图像区全屏，Esc 退出',
-    btnDisplay: '显示选项：网格 / 列表跟随播放 / 纵轴含义',
+    btnLayout: '工作区排列、网格、列表跟随播放和纵轴含义',
     btnDisplayFocus: '显示选项：网格 / 列表跟随播放 / 纵轴含义',
-    btnAbout: '帮助：示例数据 / 工具说明 / 桥接程序', resizer1: '拖动调整左侧宽度', resizer2: '拖动调整中间宽度',
+    btnAbout: '帮助：格式转换 / 示例数据 / 工具说明 / 桥接程序', resizer1: '拖动调整左侧宽度', resizer2: '拖动调整中间宽度',
     btnDetectDevices: '重新检测本机 CAN 硬件与可用通道',
     hwYes: '改用内置演示信号启动桥接（无需硬件）',
     hwNo: '取消本次连接，不启动桥接',
@@ -176,7 +176,7 @@
     var body = $('traceBody'), msgs = state.filteredMsgs;
     var q = $('traceFilter').value.trim().toLowerCase();
     $('traceCount').textContent = state.db ? msgs.length + ' / ' + state.db.messages.length + ' msgs' : '0 msgs';
-    if (!state.db) { body.innerHTML = '<div class="frame-empty">未加载数据库<br>请点击顶部「文件 → 导入 DBC/SYM」</div>'; return; }
+    if (!state.db) { body.innerHTML = '<div class="frame-empty">未加载数据库<br>请点击顶部「导入 DBC/SYM」</div>'; return; }
     if (!msgs.length) { body.innerHTML = '<div class="frame-empty">没有匹配的报文或信号</div>'; return; }
     var html = [], ctx = null, maxNameW = 0;
     msgs.forEach(function (m, i) {
@@ -494,6 +494,7 @@
   function applyTrace() {
     cancelTraceRead();
     leaveClp();
+    showControls('play');
     var cur = state.traces[state.traceIndex] || null;
     if (state.live.on) {
       if (!cur) { refreshFileChips(); return; }
@@ -568,11 +569,31 @@
   }
 
   /* ---------- replay ---------- */
-  function setPlayingUI(on) {
+  var paused = false;
+  function showControls(mode) {
+    if ($('controlMode').value !== mode) $('controlMode').value = mode;
+    var record = mode === 'record';
+    $('recordControls').classList.toggle('hidden', !record);
+    $('playControls').classList.toggle('hidden', record);
+    var other = $('otherMode');
+    var notice = record ? (state.playing ? '回放中' : paused ? '回放暂停' : '') :
+      ({ RECORDING: '● 录制中', PAUSED: '录制暂停', STOPPED: '待导出', BUSY: '录制处理中', FAILED: '录制失败' }[recordState] ||
+       ($('recordStatus').textContent ? '录制未完成' : ''));
+    other.textContent = notice;
+    other.title = !record && notice ? $('recordStatus').textContent : '切回回放';
+    other.classList.toggle('hidden', !notice);
+  }
+  function setPlayingUI(on, pause) {
+    paused = !!pause;
     state.playing = on;
     $('statusPlay').textContent = on ? (state.mode === 'animate' ? 'Animating' : 'Running') : 'Stopped';
     $('statusPlay').className = on ? 'running' : '';
-    $('btnStart').classList.toggle('playing', on && state.mode === 'standard');
+    var main = $('btnStart');
+    main.classList.toggle('playing', on);
+    main.innerHTML = on ? '<span class="ic" aria-hidden="true">❚❚</span> 暂停' :
+      '<span class="ic" aria-hidden="true">▶</span> ' + (paused ? '继续播放' : '播放');
+    main.dataset.tip = on ? '暂停回放' : paused ? '从暂停处继续' : '按原始时间戳回放';
+    showControls($('controlMode').value);
     $('btnAnimate').classList.toggle('playing', on && state.mode === 'animate');
     updateFoot();
   }
@@ -634,7 +655,6 @@
       renderReceive();
       setPlayingUI(false);
       $('statusPlay').textContent = 'All data';
-      $('statusPlay').className = 'running';
       toast('All data 已呈现（' + state.frames.length + ' 帧，无需逐帧回放）');
       return;
     }
@@ -644,11 +664,13 @@
     if (state.mode === 'animate') {
       toast('Animate：每 ' + state.animateMs + ' ms 前进 ' + (state.animateMs * (state.speed || 1)) + ' ms 数据');
     }
-    setPlayingUI(true); requestAnimationFrame(tick);
+    var alreadyPlaying = state.playing;
+    setPlayingUI(true);
+    if (!alreadyPlaying) requestAnimationFrame(tick);
   }
-  function stopPlayback(reset) {
+  function stopPlayback(reset, pause) {
     var wasPlaying = state.playing;
-    setPlayingUI(false);
+    setPlayingUI(false, pause);
     if (reset) {
       state.time = state.firstTime; state.currentIndex = -1; state.stepIndex = null;
       view.setCurrentTime(state.time);
@@ -733,7 +755,8 @@
     $('healthToggle').setAttribute('aria-expanded', 'false');
     $('statusMode').textContent = on ? '实时' : '离线';
     $('statusMode').classList.toggle('live', on);
-    ['btnStart', 'btnStop', 'btnStep', 'btnAnimate', 'btnBreak'].forEach(function (id) {
+    showControls(on ? 'record' : 'play');
+    ['btnStart', 'btnStop', 'btnStep', 'btnAnimate'].forEach(function (id) {
       var b = $(id); if (b) b.disabled = on;
     });
     $('statusPlay').textContent = on ? 'Live' : 'Stopped';
@@ -882,7 +905,7 @@
         hint.textContent = '连不上本机桥接：可能是浏览器还没放行「访问本地网络中的设备」';
         setGrantHint(true);
       } else {
-        hint.textContent = '未检测到桥接管理器：双击 start_realtime.bat，或手动启动 bridge/can_bridge.py 后直接连接';
+        hint.textContent = '未检测到桥接管理器：双击 CANoe-Like.bat，或手动启动 bridge/can_bridge.py 后直接连接';
       }
       setSetupHint(true);
     });
@@ -1204,15 +1227,25 @@
   }
 
   var recordReady = false, recordState = 'OFF';
+  var historyKey = 'canoe.asc.exports.v1', exportsList = [];
+  function displayExports() {
+    $('historyList').innerHTML = exportsList.map(function (item, index) {
+      return '<button class="dd-item" data-copy-export="' + index + '" title="' + escapeHtml(item.path) +
+        '"><span><b>' + escapeHtml(item.path.split(/[\\/]/).pop()) + '</b><small>' +
+        escapeHtml(new Date(item.time).toLocaleString()) + ' · ' + item.count + ' 帧</small></span>复制路径</button>';
+    }).join('') || '<div class="menu-heading">当前浏览器暂无导出记录</div>';
+  }
   function recordingUI(phase, message) {
     recordState = phase;
-    $('recordToggle').textContent = phase === 'VERIFIED' ? '开始新录制' : '开始录制';
-    $('recordToggle').disabled = !recordReady || !['OFF','VERIFIED','FAILED'].includes(phase);
-    $('recordPause').textContent = phase === 'PAUSED' ? '继续录制' : '暂停';
-    $('recordPause').disabled = $('recordStop').disabled = !['RECORDING','PAUSED'].includes(phase);
-    $('recordStop').classList.toggle('recording', phase === 'RECORDING');
+    var main = $('recordToggle');
+    main.textContent = phase === 'RECORDING' ? '暂停' : phase === 'PAUSED' ? '继续录制' : '开始录制';
+    main.title = recordReady ? main.textContent : '运行 CANoe-Like.bat 并在本机页面连接总线';
+    main.classList.toggle('recording', phase === 'RECORDING');
+    main.disabled = !recordReady || ['STOPPED','BUSY'].includes(phase);
+    $('recordStop').disabled = !['RECORDING','PAUSED'].includes(phase);
     $('recordExport').disabled = phase !== 'STOPPED';
-    $('recordStatus').textContent = message;
+    $('recordStatus').title = $('recordStatus').textContent = message;
+    showControls($('controlMode').value);
   }
   function recordUpdate(msg) {
     if (!recordReady) return;
@@ -1223,13 +1256,20 @@
         // fall through
       case 'RECORDING': recordingUI('RECORDING', '● 录制中 · 全部 Rx · ' + number); break;
       case 'PAUSED': recordingUI('PAUSED', '已暂停 · ' + number); break;
-      case 'STOPPED': recordingUI('STOPPED', '已停止 · ' + number + ' · 请先导出再断开或新录'); break;
+      case 'STOPPED':
+        recordingUI('STOPPED', '已停止 · ' + number + ' · ' + (msg.message || '请先导出再断开或新录'));
+        if (msg.message) toast(msg.message, true);
+        break;
       case 'FINALIZING': recordingUI('BUSY', '正在校验 ' + number + '，请勿断开'); break;
       case 'VERIFIED':
-        $('recordPath').value = $('recordPath').title = msg.path;
-        $('recordPath').classList.remove('hidden');
-        $('copyRecord').classList.remove('hidden');
-        recordingUI('VERIFIED', '已保存 ASC · ' + number); break;
+        recordingUI('VERIFIED', '');
+        exportsList.unshift({path: msg.path, time: Date.now(), count: msg.count});
+        exportsList.length = Math.min(exportsList.length, 10);
+        displayExports();
+        try { localStorage.setItem(historyKey, JSON.stringify(exportsList)); }
+        catch (_) { toast('ASC 已保存，导出记录仅本页有效'); break; }
+        toast('已保存 ASC · ' + number + '，可在导出记录中复制路径');
+        break;
       case 'FAILED':
         recordingUI('FAILED', '录制未完成 · ' + msg.message);
         toast('录制未完成 · ' + msg.message, true); break;
@@ -1247,8 +1287,7 @@
             var importNotice = connectionCancelledImport ? '；已取消日志导入' : '';
             startLiveSession(st);
             recordReady = st.local_record === true;
-            recordingUI('OFF', recordReady ? '全部通道 Rx · 后台保存 ASC' :
-              '按钮录制需新版完整包，双击 start_recording.bat 打开本机页');
+            recordingUI('OFF', '');
             setLiveConnecting(false);
             hint.className = 'modal-hint ok';
             hint.textContent = '已连接：' + state.live.channels.map(function (c) {
@@ -2188,33 +2227,33 @@
     { cat: '快速上手', title: '先用示例走一遍', keys: 'demo 入门', body:
       '<ol><li>打开 <b>帮助 → 示例数据</b>，载入一组报文定义和日志，无需连接设备。</li><li>打开「波形」，在报文和信号栏选择感兴趣的信号。点「播放」，再点「暂停」。</li><li>打开「接收」，对照同一时刻的原始字节。想改排列时点「布局」。</li></ol>' },
     { cat: '快速上手', title: '选对入口', body:
-      '<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>start_realtime.bat</code>。<br><b>需要录制</b>　改用 <code>start_recording.bat</code> 打开的本机页面。保留桥接窗口，在线页面不能启动写盘。' },
+      '<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>CANoe-Like.bat</code>，它打开本机页面，实时收发和录制都能用。保留桥接窗口，在线页面不能启动写盘。' },
     { cat: '文件与数据库', title: '导入 DBC / SYM 和日志', keys: '打开 文件 导入数据 数据库 db', body:
-      '在 <b>文件 → 导入 DBC/SYM</b> 直接选择数据库，SYM 无需转换。再用 <b>文件 → 导入数据</b> 打开 ASC、TRC 或 LOG。只有日志也能看原始帧。<br>普通工作台顶栏的「DBC」「数据」显示当前文件。点击切换或移除已载入的文件，不会删除磁盘原件。' },
+      '在 <b>导入 DBC/SYM</b> 直接选择数据库，SYM 无需转换。再用 <b>导入数据</b> 打开 ASC、TRC 或 LOG。只有日志也能看原始帧。<br>普通工作台顶栏的「DBC」「数据」显示当前文件。点击切换或移除已载入的文件，不会删除磁盘原件。' },
     { cat: '文件与数据库', title: '确认日志内容与通道', body:
       '普通回放支持 Vector 风格 ASC、PCAN TRC 1.0–1.3、2.0、2.1、3.0 的常见 CAN 数据行，以及带数值时间戳的 candump LOG。TRC 1.0 和缺方向的 LOG 默认显示 Rx。请核对导入提示中的跳过数和未支持数，勿将缺失事件当作零值。' },
     { cat: '文件与数据库', title: '只读 CLP 分页回放', keys: '分页 大文件', body:
-      '断开总线，用「文件 → 导入数据」打开单个 CLP。使用 HTTPS 或本机回环页面，浏览器须支持 Web Crypto。按页校验，未读页尚未验证。<br>用「原序号」定位，或逐帧查看。导入匹配的 DBC/SYM 后一次分析一个信号。短窗口受读取预算限制，请看范围提示。点「返回工作台」恢复普通视图。' },
-    { cat: '回放与分析', title: '控制播放进度', keys: '暂停 倍速 replay', body:
-      '在回放栏选择「速度」，点「播放」。用「暂停」保留当前位置，拖动进度条粗定位，用「单步」细查。选择「日志通道」时留意曲线使用哪一路，同一 ID 在不同通道可能含义不同。' },
+      '断开总线，用「导入数据」打开单个 CLP。使用 HTTPS 或本机回环页面，浏览器须支持 Web Crypto。按页校验，未读页尚未验证。<br>用「原序号」定位，或逐帧查看。导入匹配的 DBC/SYM 后一次分析一个信号。短窗口受读取预算限制，请看范围提示。点「返回工作台」恢复普通视图。' },
+    { cat: '回放与分析', title: '控制播放进度', keys: '暂停 倍速 replay 控制栏 模式 动画', body:
+      '控制栏左端可切换「录制」和「回放」。连接时默认显示录制，导入或断开后显示回放。手动切换只换控件，点旁边的状态可回到运行中的任务。<br>选择「速度」，点「播放」。同一按钮变为「暂停」，再点「继续播放」从原处接着看。「停止」回到起点。「动画」按设定间隔推进。拖动进度条粗定位，用「单步」细查。选择「日志通道」时留意曲线使用哪一路，同一 ID 在不同通道可能含义不同。' },
     { cat: '回放与分析', title: '看波形与游标', keys: 'graphics 缩放 曲线 光标', body:
-      '展开报文并选择信号。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「显示」可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
+      '展开报文并选择信号。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
     { cat: '回放与分析', title: '从接收列表定位原始帧', keys: 'trace receive 跳转 书签', body:
-      '检查单次变化时用逐帧列表，查看各 ID 最新值时用按 ID 覆盖。「显示 → 列表跟随播放」控制滚动。普通离线日志或断开后的冻结记录可从逐帧行定位波形，用书签回到具体记录。「A → 逐帧」定位信号通道上不晚于游标 A 的最后一帧。切换数据源后书签不沿用。' },
+      '即使没有启动录制，正常断开后也可回放当前会话最近最多 30 万帧的临时缓存，刷新页面即丢失。<br>检查单次变化时用逐帧列表，查看各 ID 最新值时用按 ID 覆盖。「布局 → 列表跟随播放」控制滚动。普通离线日志或断开后的冻结记录可从逐帧行定位波形，用书签回到具体记录。「A → 逐帧」定位信号通道上不晚于游标 A 的最后一帧。切换数据源后书签不沿用。' },
     { cat: '总线与收发', title: '连接双通道，检查接收', keys: 'live 实时 RX demo', body:
       '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
       '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。用「停止周期」停止，也可点底栏「停止全部周期」。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
-      '<ol><li>运行 <code>start_recording.bat</code>，在它打开的页面连接总线。确认通道后点顶栏「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
-    { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘', body:
-      '点「导出 ASC」，等到「已保存」再点「复制路径」。此时才可「开始新录制」，新记录使用新目录。要回看则断开连接，在「文件 → 导入数据」粘贴路径打开 Receive.asc。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
+      '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后点顶栏「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
+    { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
+      '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖，取消后保持连接可重试。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
     { cat: '日志转换', title: '互转 ASC、PCAN TRC 2.1 与 candump LOG', keys: '格式转换 转档 convert', body:
-      '打开 <b>文件 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。' },
+      '打开 <b>帮助 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。' },
     { cat: '日志转换', title: '核对时间和方向', body:
       '相对时间增量累加到微秒，按时间排序，同刻保持原序。日期、注释不转存，TRC 使用 1970 年作零点。LOG 的 can0 对应通道 1，缺方向按 Rx，输出 R/T 可能被其他读取器忽略。' },
     { cat: '工作台布局', title: '切换视图与布局', keys: '排列 上下 左右 分屏 窗口', body:
-      '顶栏「文件」管理导入和转换，「波形」「接收」「发送」控制工作区。「总线」管理连接，「显示」控制绘图和列表。<br>「布局」可选波形在上、三栏上下排列或波形在左。再点需要的视图，可多选。窄窗默认一次显示一个视图，主动选布局后可以并排。' },
+      '顶栏可直接导入数据库和数据，「帮助」提供格式转换，「波形」「接收」「发送」控制工作区。「总线」管理连接，「布局」控制绘图和列表。<br>「布局」可选波形在上、三栏上下排列或波形在左。再点需要的视图，可多选。窄窗默认一次显示一个视图，主动选布局后可以并排。' },
     { cat: '工作台布局', title: '调整分隔线，恢复窗口', keys: '拖动 最大化 最小化 重置', body:
       '拖动分隔线改比例，双击重置该线。浏览器允许时按布局记住比例。「布局 → 恢复默认布局与比例」清除这些偏好。<br>点 □ 最大化，再点恢复。点 — 收到右侧窄栏，从窄栏恢复。布局切换不改变当前会话。' },
     { cat: '常见问题', title: '连不上，或录制按钮不可用', keys: '权限 故障 禁用 桥接', body:
@@ -2472,7 +2511,7 @@
     $('exitClp').onclick = function () {
       cancelTraceRead();
       leaveClp();
-      $('btnFile').focus();
+      $('btnLoadTrace').focus();
     };
     document.addEventListener('visibilitychange', function () {
       if (clpActive) clpViewer.visibility();
@@ -2482,7 +2521,7 @@
       else $('fileDbc').click();
     };
     var converter = $('convertDialog'), source = $('convertSource'), target = $('convertTarget'), job = 0;
-    $('convertOpen').onclick = function () { converter.showModal(); };
+    $('convertOpen').onclick = function () { closeDisplayMenus(); $('btnAbout').focus(); converter.showModal(); };
     converter.onclose = function () {
       job++;
       source.disabled = target.disabled = $('convertSave').disabled = false;
@@ -2520,13 +2559,17 @@
     };
     $('btnLoadTrace').onclick = function () { $('fileTrace').click(); };
     $('btnDemo').onclick = function () { closeDisplayMenus(); loadDemo(); };
-    $('btnStart').onclick = function () { startPlayback('standard'); };
+    $('controlMode').onchange = function () { showControls(this.value); };
+    $('otherMode').onclick = function () { showControls($('controlMode').value === 'play' ? 'record' : 'play'); };
+    $('btnStart').onclick = function () {
+      if (state.playing) stopPlayback(false, true);
+      else startPlayback(paused ? state.mode : 'standard');
+    };
     $('btnAnimate').onclick = function () { startPlayback('animate'); };
     $('btnStop').onclick = function () { stopPlayback(true); toast('已停止并回到起点'); };
-    $('btnBreak').onclick = function () { stopPlayback(false); toast('已暂停'); };
     $('btnStep').onclick = stepPlayback;
     $('selSpeed').onchange = function () {
-      if (this.value === 'all') { state.instant = true; state.speed = 1; toast('速度：All data（点 Start 立即呈现整段数据）'); }
+      if (this.value === 'all') { state.instant = true; state.speed = 1; toast('速度：All data（点播放立即呈现整段数据）'); }
       else { state.instant = false; state.speed = parseFloat(this.value); }
     };
     $('chkLoop').onchange = function () { state.loop = this.checked; };
@@ -2730,9 +2773,6 @@
       var open = document.querySelector('.dd.open');
       if (open && !open.contains(e.target)) closeDisplayMenus();
     });
-    $('ddFilePop').addEventListener('click', function (e) {
-      if (e.target.closest('button')) { closeDisplayMenus(); $('btnFile').focus(); }
-    }, true);
     $('ddLayoutPop').onclick = function (e) {
       var btn = e.target.closest('[data-preset]');
       if (!btn) return;
@@ -2777,30 +2817,30 @@
       if (e.target.id === 'liveDialog') closeLiveDialog();
     });
     $('liveConnect').onclick = connectLive;
-    if (onCloudPage() || location.protocol === 'file:')
-      $('recordStatus').textContent = '录制需新版完整包，双击 start_recording.bat 打开本机页';
     function recordCommand(event, command) {
       if (!event.isTrusted || !recordReady || disconnectTimer != null || !state.live.on) return;
       var ws = state.live.link.ws;
       if (!ws || ws.readyState !== 1) return;
       ws.send(JSON.stringify({cmd:'record_' + command}));
-      if (command === 'start') {
-        $('recordPath').classList.add('hidden');
-        $('copyRecord').classList.add('hidden');
-      }
-      recordingUI('BUSY', '正在处理，请勿断开…');
+      recordingUI('BUSY', command === 'export' ? '请在本机选择保存位置，勿断开' : '正在处理，请勿断开…');
     }
-    $('recordToggle').onclick = e => recordCommand(e, 'start');
-    $('recordPause').onclick = e => recordCommand(e, recordState === 'PAUSED' ? 'resume' : 'pause');
+    $('recordToggle').onclick = e => recordCommand(e,
+      recordState === 'RECORDING' ? 'pause' : recordState === 'PAUSED' ? 'resume' : 'start');
     $('recordStop').onclick = e => recordCommand(e, 'stop');
     $('recordExport').onclick = e => recordCommand(e, 'export');
-    $('copyRecord').onclick = async function () {
-      var field = $('recordPath');
-      field.select();
-      try {
-        await navigator.clipboard.writeText(field.value);
-        toast('已复制路径，断开后可在「导入数据」文件框粘贴');
-      } catch (_) { toast('已选中路径，按 Ctrl+C 复制'); }
+    try {
+      var entries = JSON.parse(localStorage.getItem(historyKey));
+      if (Array.isArray(entries)) exportsList = entries.filter(x => x && typeof x.path === 'string' &&
+        Number.isInteger(x.count) && Number.isFinite(x.time)).slice(0, 10);
+    } catch (_) {}
+    displayExports();
+    $('historyClose').onclick = function () { closeDisplayMenus(); $('historyButton').focus(); };
+    $('historyList').onclick = async function (e) {
+      var btn = e.target.closest('[data-copy-export]');
+      if (!btn) return;
+      var path = exportsList[btn.dataset.copyExport].path;
+      try { await navigator.clipboard.writeText(path); toast('已复制路径'); }
+      catch (_) { window.prompt('请复制导出路径', path); }
     };
     $('grantRetry').onclick = function () { probeManager(); };
     $('lnkSetupHelp').onclick = function () { closeLiveDialog(); openHelp(); };
@@ -3032,9 +3072,6 @@
     R.imageH = Number.isFinite(sizes[0]) ? clampNum(sizes[0], .15, .85) : defaultImageShare();
     R.recvW = Number.isFinite(sizes[1]) ? clampNum(sizes[1], .15, .85) : .5;
     $('rightViews').dataset.layout = R.preset;
-    document.querySelectorAll('[data-preset]').forEach(function (btn) {
-      btn.setAttribute('aria-pressed', String(btn.dataset.preset === R.preset));
-    });
     function orient(el, horizontal) {
       el.classList.toggle('right-split-h', horizontal);
       el.classList.toggle('right-split-v', !horizontal);
@@ -3052,6 +3089,10 @@
     var R = state.right, max = R.maximized;
     // Compact tabs use a temporary single pane. Keep desktop split sizes and selections.
     var tabs = usesTabs();
+    var activeLayout = R.preset === 'auto' ? (tabs ? null : 'default') : R.preset;
+    document.querySelectorAll('[data-preset]').forEach(function (btn) {
+      btn.setAttribute('aria-pressed', String(btn.dataset.preset === activeLayout));
+    });
     if (tabs) {
       max = R.tab || max || ['image', 'receive', 'transmit'].find(rightVisible) || 'image';
       R.tab = max;

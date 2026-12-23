@@ -2,7 +2,7 @@
 setlocal EnableExtensions DisableDelayedExpansion
 chcp 65001 >nul 2>nul
 set "PYTHONUTF8=1"
-set "PAGE_URL=https://canoe-like.pages.dev/"
+set "PAGE_URL=http://127.0.0.1:8766/"
 set "BROWSER_FLAG=--open-browser"
 set "CHECK_ONLY="
 set "USE_LOCAL="
@@ -11,6 +11,11 @@ set "EXIT_CODE=1"
 
 :parse_args
 if "%~1"=="" goto :args_ready
+if /i "%~1"=="--online" (
+    set "PAGE_URL=https://canoe-like.pages.dev/"
+    shift
+    goto :parse_args
+)
 if /i "%~1"=="--local" (
     set "USE_LOCAL=1"
     shift
@@ -44,9 +49,8 @@ if not exist "bridge\can_bridge.py" goto :no_unzip
 if not exist "bridge\launcher_check.py" goto :no_unzip
 if not exist "bridge\periodic_tx.py" goto :no_unzip
 if not exist "bridge\bitrate.py" goto :no_unzip
-if defined USE_LOCAL (
-    if not exist "index.html" goto :no_local_page
-    set "PAGE_URL=http://127.0.0.1:8766/"
+if "%PAGE_URL%"=="http://127.0.0.1:8766/" (
+    if not exist "app\index.html" if not exist "index.html" goto :no_local_page
 )
 
 set "PY_EXE="
@@ -146,7 +150,7 @@ goto :fail
 echo   [ERR] Incomplete bridge package. Extract the entire archive; do not run inside a ZIP preview.
 goto :fail
 :no_local_page
-echo   [ERR] --local requires index.html. Use the full repository or launch without --local.
+echo   [ERR] --local requires index.html in the app folder. Extract the full package, or launch with --online.
 goto :fail
 :no_python
 echo   [ERR] Python 3.9 or newer not found. Python 3.12 x64 is recommended.
@@ -160,8 +164,10 @@ call :usage
 set "EXIT_CODE=0"
 goto :finish
 :usage
-echo   start_realtime.bat [--local] [--no-browser] [--check]
-echo     --local        Open the local copy of the full repository.
+echo   CANoe-Like.bat [--online] [--local] [--no-browser] [--check]
+echo     (default)      Open the bundled local page with every feature, including recording.
+echo     --online       Open the online page instead (recording unavailable there).
+echo     --local        Same as the default; kept for compatibility.
 echo     --no-browser   Start the manager without opening a browser.
 echo     --check        Check files and Python only; open no browser or port.
 exit /b 0

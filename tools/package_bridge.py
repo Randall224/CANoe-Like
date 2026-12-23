@@ -4,21 +4,29 @@ from pathlib import Path
 import zipfile
 
 ROOT = Path(__file__).resolve().parents[1]
+# (source in repo, path inside the ZIP): the extracted package is grouped by
+# purpose -- app/ page, bridge/ service, docs/ notes, one launcher at top.
 FILES = (
-    "index.html", "app.js", "live.js", "style.css", "graphics.js", "parsers.js", "clp.js",
-    "start_recording.bat", "SESSION_ASC.md",
-    "bridge/record_console.py",
-    "bridge/asc_record.py",
-    "bridge/win_record_store.py",
-    "bridge/bitrate.py",
-    "bridge/PCANBasic.dll",
-    "bridge/can_bridge.py",
-    "bridge/driver_errors.py",
-    "bridge/launcher_check.py",
-    "bridge/manager.py",
-    "bridge/periodic_tx.py",
-    "bridge/requirements.txt",
-    "start_realtime.bat",
+    ("index.html", "app/index.html"),
+    ("app.js", "app/app.js"),
+    ("live.js", "app/live.js"),
+    ("style.css", "app/style.css"),
+    ("graphics.js", "app/graphics.js"),
+    ("parsers.js", "app/parsers.js"),
+    ("clp.js", "app/clp.js"),
+    ("SESSION_ASC.md", "docs/SESSION_ASC.md"),
+    ("bridge/record_console.py", "bridge/record_console.py"),
+    ("bridge/asc_record.py", "bridge/asc_record.py"),
+    ("bridge/win_record_store.py", "bridge/win_record_store.py"),
+    ("bridge/bitrate.py", "bridge/bitrate.py"),
+    ("bridge/PCANBasic.dll", "bridge/PCANBasic.dll"),
+    ("bridge/can_bridge.py", "bridge/can_bridge.py"),
+    ("bridge/driver_errors.py", "bridge/driver_errors.py"),
+    ("bridge/launcher_check.py", "bridge/launcher_check.py"),
+    ("bridge/manager.py", "bridge/manager.py"),
+    ("bridge/periodic_tx.py", "bridge/periodic_tx.py"),
+    ("bridge/requirements.txt", "bridge/requirements.txt"),
+    ("CANoe-Like.bat", "CANoe-Like.bat"),
 )
 
 
@@ -34,14 +42,14 @@ def payload(name):
 
 def verify(path):
     with zipfile.ZipFile(path) as archive:
-        if sorted(archive.namelist()) != sorted(FILES):
+        if sorted(archive.namelist()) != sorted(arc for _, arc in FILES):
             raise ValueError("Unexpected or missing ZIP entries")
         faulty = archive.testzip()
         if faulty:
             raise ValueError(f"Corrupt ZIP entry: {faulty}")
-        for name in FILES:
-            if archive.read(name) != payload(name):
-                raise ValueError(f"Outdated or incorrectly encoded ZIP entry: {name}")
+        for source, arc in FILES:
+            if archive.read(arc) != payload(source):
+                raise ValueError(f"Outdated or incorrectly encoded ZIP entry: {arc}")
 
 
 def build(path):
@@ -49,11 +57,11 @@ def build(path):
     tmp = path.with_name(path.name + ".tmp")
     try:
         with zipfile.ZipFile(tmp, "w", compression=zipfile.ZIP_DEFLATED, compresslevel=9) as archive:
-            for name in FILES:
+            for source, name in FILES:
                 info = zipfile.ZipInfo(name, date_time=(1980, 1, 1, 0, 0, 0))
                 info.create_system = 0
                 info.external_attr = 0x20
-                archive.writestr(info, payload(name), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
+                archive.writestr(info, payload(source), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         verify(tmp)
         tmp.replace(path)
     finally:

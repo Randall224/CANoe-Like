@@ -27,19 +27,15 @@
       <span class="title-text">CANoe Like</span>
     </div>
     <button class="play-btn" id="exitClp" hidden>返回工作台</button>
-    <div class="dd" id="ddFile">
-      <button class="dd-btn" id="btnFile">文件<svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
-      <div class="dd-pop dd-pop-menu hidden" id="ddFilePop">
-        <button class="dd-item" id="btnLoadDbc">
-          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
-          <span>导入 DBC/SYM</span>
-        </button>
-        <button class="dd-item" id="btnLoadTrace">
-          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
-          <span>导入数据</span>
-        </button>
-        <button class="dd-item" id="convertOpen" aria-haspopup="dialog">格式转换</button>
-      </div>
+    <div class="imports" role="group" aria-label="导入">
+      <button class="top-btn" id="btnLoadDbc">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><ellipse cx="8" cy="4" rx="5" ry="2"/><path d="M3 4v8c0 1.1 2.24 2 5 2s5-.9 5-2V4"/><path d="M3 8c0 1.1 2.24 2 5 2s5-.9 5-2"/></svg>
+        <span>导入 DBC/SYM</span>
+      </button>
+      <button class="top-btn" id="btnLoadTrace">
+        <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
+        <span>导入数据</span>
+      </button>
     </div>
     <div class="tb-views" role="group" aria-label="工作区视图">
       <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
@@ -59,25 +55,22 @@
     <!-- 显示选项 / 帮助：菜单类按钮，中性色以区别于上面的操作按钮 -->
     <div class="title-actions">
       <span class="tb-sep"></span>
-      <div class="dd" id="ddDisplay">
-        <button class="dd-btn" id="btnDisplay">
-          <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M2 5h3.2M9.2 5H14M2 11h5.6M11.6 11H14"/><circle cx="7.2" cy="5" r="1.7"/><circle cx="9.6" cy="11" r="1.7"/></svg>
-          <span>显示</span>
-          <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
-        </button>
-        <div class="dd-pop hidden" id="ddDisplayPop">
-          <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
-          <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
-          <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
-        </div>
-      </div>
       <div class="dd" id="ddLayout">
         <button class="dd-btn" id="btnLayout">布局<svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
         <div class="dd-pop dd-pop-menu hidden" id="ddLayoutPop">
+          <div class="menu-heading">工作区排列</div>
           <button class="dd-item" data-preset="default"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h18v14H1z M1 8h18 M10 8v7"/></svg>波形在上 · 收发并排</button>
           <button class="dd-item" data-preset="stack"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h18v14H1z M1 6h18 M1 10h18"/></svg>三栏上下排列</button>
           <button class="dd-item" data-preset="side"><svg viewBox="0 0 20 16" aria-hidden="true"><path d="M1 1h18v14H1z M11 1v14 M11 8h8"/></svg>波形在左 · 收发上下</button>
           <button class="dd-item" data-preset="auto">恢复默认布局与比例</button>
+          <div id="ddDisplay" role="group" aria-labelledby="btnDisplay">
+            <div class="menu-heading" id="btnDisplay">显示选项</div>
+            <div id="ddDisplayPop">
+            <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
+            <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
+            <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
+            </div>
+          </div>
         </div>
       </div>
       <div class="dd" id="ddAbout">
@@ -87,15 +80,16 @@
           <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
         </button>
         <div class="dd-pop dd-pop-menu hidden" id="ddAboutPop">
+          <button class="dd-item" id="convertOpen" aria-haspopup="dialog">格式转换</button>
           <button class="dd-item" id="btnDemo" title="加载内置示例：1 个 DBC 报文 + 1501 帧日志">
-            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.4v6.2"/><path d="M5.7 6.3 8 8.6l2.3-2.3"/><path d="M3 10.6v1.9A1.5 1.5 0 0 0 4.5 14h7a1.5 1.5 0 0 0 1.5-1.5v-1.9"/></svg>
+            <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>
             <span>示例数据</span>
           </button>
           <button class="dd-item" id="btnHelp" title="打开使用说明（可搜索）">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.3C6.8 3.4 5.2 3.1 3.2 3.1v8.1c2 0 3.6.3 4.8 1.2 1.2-.9 2.8-1.2 4.8-1.2V3.1c-2 0-3.6.3-4.8 1.2z"/><path d="M8 4.3v8.1"/></svg>
             <span>工具说明…</span>
           </button>
-          <a class="dd-item" href="bridge.zip" download title="下载本地桥接程序包：在连着 CAN 设备的电脑上解压后双击 start_realtime.bat" style="text-decoration:none">
+          <a class="dd-item" href="bridge.zip" download title="下载本地桥接程序包：在连着 CAN 设备的电脑上解压后双击 CANoe-Like.bat" style="text-decoration:none">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
             <span>桥接程序</span>
           </a>
@@ -103,27 +97,34 @@
       </div>
       <span class="pill" id="statusMode">离线</span>
     </div>
-    <div class="record-bar" role="group" aria-label="实时接收录制">
-      <strong>录制</strong>
-      <button id="recordToggle" class="view-btn rx-clear" disabled>开始录制</button>
-      <button id="recordPause" class="view-btn rx-clear" disabled>暂停</button>
-      <button id="recordStop" class="view-btn rx-clear" disabled>停止录制</button>
-      <button id="recordExport" class="view-btn rx-clear" disabled>导出 ASC</button>
-      <span id="recordStatus" role="status">连接本机总线后可录制全部通道 Rx · ASC</span>
-      <input id="recordPath" readonly class="hidden" aria-label="已保存的 ASC 路径">
-      <button class="view-btn rx-clear hidden" id="copyRecord">复制路径</button>
-    </div>
   </header>
 
-  <!-- 常驻栏：只放播放控制，横跨三栏上方（与打开哪个视图无关） -->
+  <!-- 常驻控制栏 -->
   <div class="playbar">
-    <div class="play-controls" role="group" aria-label="回放">
-      <strong class="replay-label">回放</strong>
+    <select id="controlMode" aria-label="控制栏模式" title="仅切换控制栏，运行中的任务继续">
+      <option value="play">回放</option>
+      <option value="record">录制</option>
+    </select>
+    <button id="otherMode" class="play-btn hidden" title="切回查看"></button>
+    <div class="record-bar hidden" id="recordControls" role="group" aria-label="实时接收录制">
+      <button id="recordToggle" title="运行 CANoe-Like.bat 并在本机页面连接总线" class="play-btn" disabled>开始录制</button>
+      <button id="recordStop" class="play-btn" disabled>停止录制</button>
+      <button id="recordExport" class="play-btn" title="停止录制后，在桥接电脑上选择另存为位置" disabled>导出 ASC</button>
+      <div class="dd" id="ddHistory">
+        <button class="dd-btn" id="historyButton">导出记录 ▾</button>
+        <div class="dd-pop hidden" id="historyPop">
+          <div class="menu-heading">本机导出 · 最近 10 次</div>
+          <div id="historyList"></div>
+          <button class="dd-item" id="historyClose">关闭</button>
+        </div>
+      </div>
+      <span id="recordStatus" role="status"></span>
+    </div>
+    <div class="play-controls" id="playControls" role="group" aria-label="回放">
       <button class="play-btn" id="btnStart"><span class="ic" aria-hidden="true">▶</span> 播放</button>
       <button class="play-btn" id="btnStop"><span class="ic" aria-hidden="true">■</span> 停止</button>
       <button class="play-btn" id="btnStep"><span class="ic" aria-hidden="true">⤼</span> 单步</button>
       <button class="play-btn" id="btnAnimate"><span class="ic" aria-hidden="true">▷|</span> 动画</button>
-      <button class="play-btn" id="btnBreak"><span class="ic" aria-hidden="true">❚❚</span> 暂停</button>
       <span class="play-sep"></span>
       <label class="inline">速度 <select id="selSpeed">
         <option value="0.25">0.25×</option><option value="0.5">0.5×</option>

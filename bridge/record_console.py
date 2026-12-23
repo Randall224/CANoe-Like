@@ -11,6 +11,15 @@ import time
 from asc_record import Recorder
 
 
+def check_linux_mount(parent):
+    mounts = [m.split() for m in Path('/proc/self/mountinfo').read_text().splitlines()]
+    def mountpoint(m):
+        return Path(m[4].replace(r'\040', ' ').replace(r'\011', '\t').replace(r'\012', '\n').replace(r'\134', chr(92)))
+    mount = max((m for m in mounts if mountpoint(m) in (parent, *parent.parents)), key=lambda m: len(m[4]))
+    if mount[mount.index('-')+1] not in ('ext4', 'xfs', 'btrfs', 'overlay') or mountpoint(mount) == parent:
+        raise ValueError('unsupported mount')
+
+
 @contextmanager
 def destination(base=None):
     name = 'CANoe-Rx-' + secrets.token_hex(10)
@@ -36,10 +45,7 @@ def destination(base=None):
     for p in (parent, *parent.parents):
         if (p/'.git').is_file() or (p/'.git/HEAD').exists() or p.stat().st_mode & 0o022:
             raise ValueError('repository or writable ancestor')
-    mounts = [m.split() for m in Path('/proc/self/mountinfo').read_text().splitlines()]
-    mount = max((m for m in mounts if Path(m[4]) in (parent, *parent.parents)), key=lambda m: len(m[4]))
-    if mount[mount.index('-')+1] not in ('ext4', 'xfs', 'btrfs', 'overlay') or Path(mount[4]) == parent:
-        raise ValueError('unsupported mount')
+    check_linux_mount(parent)
     root = parent / name
     root.mkdir(mode=0o700)
     fd = os.open(root, os.O_DIRECTORY | os.O_NOFOLLOW)
@@ -180,11 +186,70 @@ def enable(s, base):
     threading.Thread(target=run, args=(s, base), daemon=True).start()
 
 
+def choose_target(closed):
+    """Only the native dialog can supply the destination. Never read a web path."""
+    import json
+    import subprocess
+    # Tk owns the main thread of a short-lived process, not the bridge event loop.
+    with subprocess.Popen([sys.executable, __file__, '--save-as'], stdin=subprocess.DEVNULL,
+                          stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, close_fds=True) as proc:
+        while True:
+            try:
+                data, _ = proc.communicate(timeout=.2)
+                break
+            except subprocess.TimeoutExpired:
+                if closed.is_set():
+                    proc.terminate()
+                    return None
+        if proc.returncode:
+            raise RuntimeError('无法打开另存为，请检查 Python 的 Tcl/Tk 和本机桌面')
+        name = json.loads(data)
+        return Path(name) if name else None
+
+
+def save_copy(source, target, closed):
+    """Copy only the verified ASC, publish in the chosen folder without replacing."""
+    import json
+    import shutil
+    from asc_record import create, file_digest, sync
+    if not target.is_absolute() or target.suffix.lower() != '.asc':
+        raise ValueError('请选择本机 .asc 文件名')
+    if sys.platform == 'win32':
+        import ctypes
+        if (len(target.drive) != 2 or ':' in target.name
+                or ctypes.windll.kernel32.GetDriveTypeW(target.anchor) != 3):
+            raise ValueError('请选择本机固定磁盘')
+    folder = target.parent
+    if sys.platform == 'linux':
+        check_linux_mount(folder)
+    if (folder.resolve(strict=True) != folder or Path(__file__).resolve().parents[1] in target.parents
+            or any((d/'.git').is_file() or (d/'.git/HEAD').exists() for d in target.parents)):
+        raise ValueError('请选择程序、仓库和链接目录之外的本机目录')
+    if target.exists():
+        raise FileExistsError('文件已存在，请另取新名称')
+    expected = json.loads((source.parent/'verify.json').read_bytes())['sha256']
+    stage = folder / ('.canoe-' + secrets.token_hex(12) + '.part')
+    out = create(stage)
+    try:
+        with out, source.open('rb') as src:
+            shutil.copyfileobj(src, out, 256 * 1024)
+            sync(out)
+        if file_digest(stage) != expected or closed.is_set():
+            raise OSError('连接已断开或副本校验失败')
+        if sys.platform == 'win32':
+            from win_record_store import publish_new
+            publish_new(stage, target)
+        else:
+            os.link(stage, target, follow_symlinks=False)
+    finally:
+        stage.unlink(missing_ok=True)
+
+
 def collect(session, controls, report):
     """Only RESUME re-attaches. STOP seals the writer until explicit export."""
     import queue
     with destination(os.environ.get('CANOE_ASC_PARENT')) as root:
-        folder = root.resolve()
+        verified = None
         rec = Recorder(root, len(session.channels))
         gate = Interval(session, rec)
         total = [0] * len(session.channels)
@@ -217,9 +282,24 @@ def collect(session, controls, report):
                     state = 'STOPPED'
                     report(state, total)
                 elif state == 'STOPPED' and cmd == 'record_export':
+                    cmd = None
+                    try:
+                        target = choose_target(session.record_closed)
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        report('STOPPED', total, message=str(exc))
+                        continue
+                    if not target:
+                        report('STOPPED', total, message='已取消，仍可导出')
+                        continue
                     report('FINALIZING', total)
-                    path = rec.export(rec.intervals[0]['start_rx'])
-                    report('VERIFIED', total, folder / path.name)
+                    if verified is None:
+                        verified = rec.export(rec.intervals[0]['start_rx'])
+                    try:
+                        save_copy(verified, target, session.record_closed)
+                    except (OSError, ValueError) as exc:
+                        report('STOPPED', total, message=str(exc))
+                        continue
+                    report('VERIFIED', total, target)
                     return
                 if state == 'RECORDING' and time.monotonic()-last >= 1:
                     report('RX', rec.accepted)
@@ -245,11 +325,13 @@ async def record_local(session, controls):
         if message['state'] != 'RX' or updates.empty():
             updates.put_nowait(message)
 
-    def report(state, counts, path=None):
-        message = dict(type='record', state=state, count=sum(counts))
+    def report(state, counts, path=None, message=None):
+        update = dict(type='record', state=state, count=sum(counts))
         if path:
-            message['path'] = str(path)
-        loop.call_soon_threadsafe(enqueue, message)
+            update['path'] = str(path)
+        if message:
+            update['message'] = message
+        loop.call_soon_threadsafe(enqueue, update)
 
     def worker():
         try:
@@ -263,3 +345,17 @@ async def record_local(session, controls):
         await session.ws.send(json.dumps(result))
         if result['state'] in ('VERIFIED', 'FAILED'):
             return
+
+
+if __name__ == '__main__' and sys.argv[1:] == ['--save-as']:
+    import json
+    import tkinter as tk
+    from tkinter import filedialog
+    window = tk.Tk()
+    window.withdraw()
+    window.attributes('-topmost', True)
+    name = filedialog.asksaveasfilename(parent=window, title='CANoe Like - Save ASC',
+        initialfile='Receive.asc', initialdir=str(Path.home()), defaultextension='.asc',
+        filetypes=[('CAN ASCII', '*.asc')])
+    window.destroy()
+    print(json.dumps(name or ''))
