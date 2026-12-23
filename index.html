@@ -92,6 +92,16 @@
       </div>
       <span class="pill" id="statusMode">Offline</span>
     </div>
+    <div class="record-bar" role="group" aria-label="实时接收录制">
+      <strong>录制</strong>
+      <button id="recordToggle" class="view-btn rx-clear" disabled>开始录制</button>
+      <button id="recordPause" class="view-btn rx-clear" disabled>暂停</button>
+      <button id="recordStop" class="view-btn rx-clear" disabled>停止录制</button>
+      <button id="recordExport" class="view-btn rx-clear" disabled>导出 ASC</button>
+      <span id="recordStatus" role="status">连接本机总线后可录制全部通道 Rx · ASC</span>
+      <input id="recordPath" readonly class="hidden" aria-label="已保存的 ASC 路径">
+      <button class="view-btn rx-clear hidden" id="copyRecord">复制路径</button>
+    </div>
   </header>
 
   <!-- 常驻栏：只放播放控制，横跨三栏上方（与打开哪个视图无关） -->
@@ -252,15 +262,6 @@
                 <button class="view-btn" data-view-max="receive" title="最大化：Receive 占满第三栏">□</button>
                 <button class="view-btn" data-view-min="receive" title="最小化：Receive 收到右侧窄栏">—</button>
               </span>
-            </div>
-            <div class="record-bar">
-              <button id="recordToggle" class="view-btn rx-clear" disabled>开始录制</button>
-              <button id="recordPause" class="view-btn rx-clear" disabled>暂停</button>
-              <button id="recordStop" class="view-btn rx-clear" disabled>停止录制</button>
-              <button id="recordExport" class="view-btn rx-clear" disabled>导出 ASC</button>
-              <span id="recordStatus" role="status">连接本机总线后可录制全部通道 Rx · ASC</span>
-              <input id="recordPath" readonly class="hidden" aria-label="已保存的 ASC 路径">
-              <button class="view-btn rx-clear hidden" id="copyRecord">复制路径</button>
             </div>
             <div class="view-body rx-body" id="rxBody">
               <div class="rx-head"><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整通道列宽（双击恢复默认）"></i></span><span data-col="dir">方向<i class="col-resizer" data-resize-col="rx:dir" title="拖动调整方向列宽（双击恢复默认）"></i></span><span></span><span data-col="id"><button type="button" id="rxSortId" class="rx-sort" title="按 ID 升序、降序、原顺序切换（仅改变显示）" aria-label="ID：当前为原顺序">ID</button><i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name"><button type="button" id="rxSortName" class="rx-sort" title="按名称升序、降序、原顺序切换（仅改变显示）" aria-label="Name：当前为原顺序">Name</button><i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>

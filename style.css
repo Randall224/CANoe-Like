@@ -1042,11 +1042,19 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .clp-mode .statusbar > :not(#cancelTraceImport):not(#quickStop) { display:none; }
 .clp-mode .statusbar:not(:has(#cancelTraceImport:not(.hidden),#quickStop:not(.hidden))) { display:none; }
 
-.record-bar { display:flex; flex:none; align-items:center; flex-wrap:wrap; gap:6px; padding:4px 8px; border-bottom:1px solid #dde5ee; font-size:12px; color:#405367; }
-.record-bar button { flex:none; }
+.record-bar {
+  order: 2; flex: 0 0 100%; min-width: 0; display: flex; align-items: center; flex-wrap: wrap;
+  gap: 6px; padding-top: 5px; border-top: 1px solid var(--border); font-size: 12px; color: #405367;
+}
+.record-bar strong { display: flex; align-items: center; gap: 6px; margin-right: 3px; }
+.record-bar strong::before { content: ""; width: 7px; height: 7px; border: 2px solid currentColor; border-radius: 50%; }
+.record-bar:has(.recording) strong { color: #b42318; }
+.record-bar:has(.recording) strong::before { background: currentColor; }
+.record-bar button { flex: none; height: 24px; font-size: 12px; border-radius: 4px; }
+#recordToggle:enabled, #recordExport:enabled { color: white; background: var(--accent); border-color: var(--accent); }
 .record-bar button:disabled { opacity:.6; cursor:default; }
 .record-bar .recording { color:#b42318; border-color:#db7973; background:#fff5f4; }
-#recordPath { flex:1; min-width:85px; font-size:12px; }
+#recordPath { flex: 1 1 95px; min-width: 0; max-width: 480px; padding: 3px 5px; border: 1px solid var(--border); border-radius: 4px; font-size: 12px; text-overflow: ellipsis; }
 #recordStatus { overflow-wrap:anywhere; }
 
 #convertDialog label { display:block; margin:12px 0; font-size:13px; }
