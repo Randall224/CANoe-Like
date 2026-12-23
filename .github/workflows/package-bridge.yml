@@ -5,6 +5,15 @@ on:
     branches: [main]
     paths:
       - "bridge/**"
+      - "index.html"
+      - "app.js"
+      - "live.js"
+      - "style.css"
+      - "graphics.js"
+      - "parsers.js"
+      - "clp.js"
+      - "start_recording.bat"
+      - "SESSION_ASC.md"
       - "start_realtime.bat"
       - "tools/package_bridge.py"
       - ".gitattributes"
@@ -52,9 +61,7 @@ jobs:
           $localReport = & './start_realtime.bat' --local --check
           $localCode = $LASTEXITCODE
           $localReport | Write-Output
-          if ($localCode -ne 1 -or ($localReport -join "`n") -notmatch '--local requires index\.html') {
-            throw 'Downloaded package must reject local-page mode without index.html'
-          }
+          if ($localCode -ne 0 -or ($localReport -join "`n") -match '--local requires index\.html') { throw 'Downloaded package must support local-page mode with the bundled index.html' }
           exit 0
 
   package:
