@@ -791,6 +791,12 @@ async def handler(ws, *args):
     loop = asyncio.get_running_loop()
     sess = Session(ws, loop)
     tasks = []
+    recording = None
+    origin = os.environ.get("CANOE_RECORD_ORIGIN")
+    request = getattr(ws, "request", None)
+    headers = request.headers if request else getattr(ws, "request_headers", {})
+    local_record = bool(_MANAGED_TICKET and origin and headers.get("Origin") == origin
+                        and not os.environ.get("CANOE_ASC_CONSOLE"))
     try:
         await ws.send(json.dumps({"type": "hello", "version": BRIDGE_VERSION,
                                   "python_can": can is not None,
@@ -826,7 +832,7 @@ async def handler(ws, *args):
                             print("[ASC] OFF · console unavailable", file=sys.stderr)
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
                     await ws.send(json.dumps({
-                        "type": "status", "state": "open", "drain_on_stop": True,
+                        "type": "status", "state": "open", "drain_on_stop": True, "local_record": local_record,
                         "interface": sess.cfg["interface"],
                         "channel": sess.cfg["channel"],
                         "bitrate": sess.cfg["bitrate"] if sess.cfg["interface"] != "socketcan" else None,
@@ -846,6 +852,16 @@ async def handler(ws, *args):
                 await ws.send(json.dumps({"type": "pong"}))
                 continue
             if _OWNER is not sess:
+                continue
+            if local_record and msg == {"cmd": "record_start"}:
+                if recording is None or recording.done():
+                    from record_console import record_local
+                    record_stop = threading.Event()
+                    recording = asyncio.create_task(record_local(sess, record_stop))
+                continue
+            if local_record and msg == {"cmd": "record_stop"}:
+                if recording and not recording.done():
+                    record_stop.set()
                 continue
             if cmd == "stop":
                 sess.record_closed.set()
@@ -894,6 +910,8 @@ async def handler(ws, *args):
         pass
     finally:
         sess.record_closed.set()
+        if recording:
+            tasks.append(recording)
         sess.cycle.clear()
         for task in tasks:
             task.cancel()

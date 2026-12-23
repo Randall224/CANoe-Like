@@ -1203,15 +1203,47 @@
     renderTx();
   }
 
+  var recordReady = false, recording = false;
+  function recordingUI(message, busy, active) {
+    recording = active;
+    var button = $('recordToggle');
+    button.textContent = active ? '停止录制' : '开始录制';
+    button.classList.toggle('recording', active);
+    button.disabled = busy || !recordReady;
+    $('recordStatus').textContent = message;
+  }
+  function recordUpdate(msg) {
+    if (!recordReady) return;
+    var number = msg.count + ' 帧';
+    switch (msg.state) {
+      case 'RECORDING': case 'RX':
+        if (msg.state === 'RX' && $('recordToggle').disabled) return;
+        recordingUI('● 录制中 · 全部 Rx · ' + number, false, true); break;
+      case 'FINALIZING':
+        recordingUI('正在校验 ' + number + '，请勿断开', true, true); break;
+      case 'VERIFIED':
+        $('recordPath').value = $('recordPath').title = msg.path;
+        $('recordPath').classList.remove('hidden');
+        $('copyRecord').classList.remove('hidden');
+        recordingUI('已保存 ASC · ' + number, false, false); break;
+      case 'FAILED':
+        recordingUI('录制未完成 · ' + msg.message, false, false); toast('录制未完成 · ' + msg.message, true); break;
+    }
+  }
+
   function openLiveLink(url, cfg, hint) {
     if (!state.live.link) {
       state.live.link = new LiveLink({
         onNotice: function (m) { toast(m, true); },
+        onRecord: recordUpdate,
         onStatus: function (st) {
           txHandleCycleStats(st.final, true);
           if (st.state === 'open') {
             var importNotice = connectionCancelledImport ? '；已取消日志导入' : '';
             startLiveSession(st);
+            recordReady = st.local_record === true;
+            recordingUI(recordReady ? '全部通道 Rx · 后台保存 ASC' :
+              '按钮录制需新版完整包，双击 start_recording.bat 打开本机页', false, false);
             setLiveConnecting(false);
             hint.className = 'modal-hint ok';
             hint.textContent = '已连接：' + state.live.channels.map(function (c) {
@@ -1630,6 +1662,11 @@
     link.stop();
   }
   function disconnectLive() {
+    recordReady = false;
+    $('recordToggle').disabled = true;
+    if (recording) { recordingUI('连接已断开 · 录制未确认完成', true, false); toast('录制未确认完成，请勿使用临时文件', true); }
+    else if ($('recordPath').classList.contains('hidden') && !$('recordStatus').textContent.includes('未'))
+      $('recordStatus').textContent = '连接本机总线后可录制全部通道 Rx · ASC';
     var requested = disconnectTimer != null;
     clearTimeout(disconnectTimer);
     disconnectTimer = null;
@@ -2686,6 +2723,25 @@
       if (e.target.id === 'liveDialog') closeLiveDialog();
     });
     $('liveConnect').onclick = connectLive;
+    if (onCloudPage() || location.protocol === 'file:')
+      $('recordStatus').textContent = '录制需新版完整包，双击 start_recording.bat 打开本机页';
+    $('recordToggle').onclick = function (event) {
+      if (!event.isTrusted || !recordReady || disconnectTimer != null || !state.live.on) return;
+      var ws = state.live.link.ws;
+      if (!ws || ws.readyState !== 1) return;
+      ws.send(JSON.stringify({cmd: recording ? 'record_stop' : 'record_start'}));
+      $('recordPath').classList.add('hidden');
+      $('copyRecord').classList.add('hidden');
+      recordingUI(recording ? '正在停止，请勿断开' : '正在启动…', true, true);
+    };
+    $('copyRecord').onclick = async function () {
+      var field = $('recordPath');
+      field.select();
+      try {
+        await navigator.clipboard.writeText(field.value);
+        toast('已复制路径，断开后可在「导入数据」文件框粘贴');
+      } catch (_) { toast('已选中路径，按 Ctrl+C 复制'); }
+    };
     $('grantRetry').onclick = function () { probeManager(); };
     $('lnkSetupHelp').onclick = function () { closeLiveDialog(); openHelp(); };
     $('btnDetectDevices').onclick = function () { detectLiveDevices(); };

@@ -1,4 +1,4 @@
-"""Terminal-only control of the current manager-owned session. No web command."""
+"""Manager-owned Classic Rx recording. Shared by local UI and terminal."""
 from contextlib import contextmanager
 import os
 from pathlib import Path
@@ -123,7 +123,7 @@ class Interval:
         return counts, ok
 
 
-def capture(s, commands, directory):
+def capture(s, commands, directory, report=notify):
     with destination(directory) as root:
         folder = root.resolve()
         rec = Recorder(root, len(s.channels))
@@ -131,7 +131,7 @@ def capture(s, commands, directory):
         requested = False
         try:
             interval.attach()
-            notify('RECORDING', interval.start, folder, '· STOP + Enter 停止录制，保持连接')
+            report('RECORDING', interval.start, folder, '· STOP + Enter 停止录制，保持连接')
             last = time.monotonic()
             for cmd in commands:
                 if not interval.healthy() or rec.error or interval.errors() != interval.baseline:
@@ -140,16 +140,16 @@ def capture(s, commands, directory):
                     requested = True
                     break
                 if time.monotonic()-last >= 1:
-                    notify('RX', rec.accepted, 'queue', rec.queue.qsize())
+                    report('RX', rec.accepted, 'queue', rec.queue.qsize())
                     last = time.monotonic()
         finally:
             counts, ok = interval.detach(requested)
             try:
                 if ok:
-                    notify('FINALIZING', counts, '· 校验期间请勿断开')
+                    report('FINALIZING', counts, '· 校验期间请勿断开')
             finally:
                 path = rec.finish(interval.start, counts, ok)
-        notify('VERIFIED', counts, folder / path.name)
+        report('VERIFIED', counts, folder / path.name)
 
 
 def run(s, base):
@@ -178,3 +178,40 @@ def enable(s, base):
     if not sys.stdin.isatty() or not sys.stderr.isatty():
         raise RuntimeError('no interactive console')
     threading.Thread(target=run, args=(s, base), daemon=True).start()
+
+
+async def record_local(session, stop):
+    """One owner socket. File I/O and the merge stay off the bridge loop."""
+    import asyncio
+    import json
+    loop = asyncio.get_running_loop()
+    updates = asyncio.Queue()
+
+    def commands():
+        while not stop.wait(.05):
+            yield None
+        yield 'STOP'
+
+    def enqueue(message):
+        if message['state'] != 'RX' or updates.empty():
+            updates.put_nowait(message)
+
+    def report(state, counts, *details):
+        message = dict(type='record', state=state, count=0 if state == 'RECORDING' else sum(counts))
+        if state == 'VERIFIED':
+            message['path'] = str(details[0])
+        loop.call_soon_threadsafe(enqueue, message)
+
+    def worker():
+        try:
+            capture(session, commands(), os.environ.get('CANOE_ASC_PARENT'), report)
+        except Exception as exc:
+            loop.call_soon_threadsafe(updates.put_nowait, dict(
+                type='record', state='FAILED', message=str(exc)))
+
+    loop.run_in_executor(None, worker)
+    while True:
+        result = await updates.get()
+        await session.ws.send(json.dumps(result))
+        if result['state'] in ('VERIFIED', 'FAILED'):
+            return

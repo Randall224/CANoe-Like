@@ -172,7 +172,7 @@ class BridgeProc:
             except Exception:
                 pass
 
-    def start(self, interface, channel, bitrate, channels=None):
+    def start(self, interface, channel, bitrate, channels=None, record_origin=None):
         with self.lock:
             if self.status()["running"]:
                 return False, "另一个页面已占用桥接，请在原页面断开后重试", {}
@@ -196,6 +196,11 @@ class BridgeProc:
             # Only manager startup can grant terminal access; never forward API options.
             env.pop("CANOE_ASC_CONSOLE", None)
             env.pop("CANOE_ASC_PARENT", None)
+            env.pop("CANOE_RECORD_ORIGIN", None)
+            if record_origin and not self.record_console:
+                env["CANOE_RECORD_ORIGIN"] = record_origin
+                if self.record_parent:
+                    env["CANOE_ASC_PARENT"] = self.record_parent
             if self.record_console:
                 env["CANOE_ASC_CONSOLE"] = "1"
                 if self.record_parent:
@@ -493,6 +498,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
             body = obj
         self.send_response(code)
         self.send_header("Content-Type", content_type)
+        self.send_header("X-Frame-Options", "DENY")
         if self.path.startswith("/api/"):
             self.send_header("Cache-Control", "no-store")
         self.send_header("Content-Length", str(len(body)))
@@ -619,7 +625,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 if mgr.status()["running"]:
                     self._send(409, {"ok": False, "error": "另一个页面已占用桥接，请在原页面断开后重试"})
                     return
-                ok, err, info = mgr.start(iface, first_channel, bitrate, channels)
+                origin = self.headers.get("Origin")
+                local = "http://" + self.headers["Host"]
+                ok, err, info = mgr.start(iface, first_channel, bitrate, channels,
+                                          origin if origin == local and self.server.server_address[0] == "127.0.0.1" else None)
             self._send(200 if ok else 500, {"ok": ok, "error": err, "bridge": info})
         elif path == "/api/bridge/stop":
             stopped = mgr.stop_client(data.get("ticket"))
@@ -666,8 +675,8 @@ def main():
     if args.record_console and (args.host != "127.0.0.1" or args.page_url or
                                 not sys.stdin.isatty() or not sys.stderr.isatty()):
         ap.error("recording console requires a local interactive terminal and local page")
-    if args.private_parent and (not args.record_console or sys.platform != "linux"):
-        ap.error("private parent only supported on Linux with recording console")
+    if args.private_parent and (not (args.record_console or args.demo_only) or sys.platform != "linux"):
+        ap.error("private parent only supported on Linux with recording console or Demo")
 
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)

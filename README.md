@@ -271,7 +271,7 @@ OFF (0)          ← 值 0
 
 被拒过一次后浏览器会记住：到地址栏左侧的站点设置里把「本地网络访问」改成允许，再点 **重试**。
 
-双击 `start_realtime.bat` 默认打开在线页面。完整仓库可运行 `start_realtime.bat --local` 打开**同源的本地页面**；单独下载的 `bridge.zip` 不含 `index.html`，不能用 `--local`。
+双击 `start_realtime.bat` 默认打开在线页面。新版桥接包和完整仓库均可运行 `start_realtime.bat --local` 打开**同源的本地页面**。
 
 ### 更新部署
 
@@ -283,7 +283,7 @@ OFF (0)          ← 值 0
 
 ## 本机同会话录制（软件 Demo 试用）
 
-从带页面的源码目录或专用解压包运行 [本机录制入口](SESSION_ASC.md)。页面正常连接两路 Demo，终端确认开始与结束，生成一个接收数据 ASC。默认关闭，不接受网页指定路径，不改变实时历史上限。普通多通道日志可选「全部」连续回放，分析信号仍取第一路。Windows 入口待原生验收。
+解压新版 `bridge.zip` 后双击 `start_recording.bat`，本机页面连接总线，在「接收」点「开始录制」和「停止录制」。等「已保存 ASC」再断开，复制路径后从「导入数据」打开。默认不录，在线页面无写盘权限。详见[范围与限制](SESSION_ASC.md)。
 
 ## 实时总线（Real Bus）
 
@@ -337,7 +337,7 @@ python bridge/manager.py --open-browser                                        #
 python bridge/manager.py --open-browser --page-url https://canoe-like.pages.dev/   # 在线页面
 ```
 
-管理器的静态托管目录里没有前端文件时（例如只用 `bridge.zip` 解压出来的目录），本地页面会 404，
+管理器的静态托管目录里没有前端文件时（例如旧版精简桥接包），本地页面会 404，
 直接打开在线页面即可。
 
 管理器默认 HTTP 端口 `8766`，桥接 WebSocket 端口 `8765`；可用 `--port` / `--ws-port` 改。
