@@ -1257,6 +1257,7 @@
     detectFormat: detectFormat,
     messageKey: messageKey,
     frameKey: frameKey,
+    signalBits: signalBits,
     signalActive: signalActive,
     activeSignals: activeSignals,
     messageRxLengthMatches: messageRxLengthMatches,

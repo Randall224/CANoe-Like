@@ -3243,6 +3243,16 @@
     rxFrameById.set(rid, f);
     return rid;
   }
+  // 仅对展开的接收行排序。位置取自完整定义，不因当前短帧缺少尾部字节而改变。
+  function rxLayoutOrder(sigs) {
+    return sigs.map(function (sig) {
+      var bits = Parsers.signalBits(sig, Infinity) || [];
+      // 每个字节按布局图从 Bit7 到 Bit0，取信号覆盖的最早格子。
+      var first = bits.reduce(function (pos, bit) { return Math.min(pos, bit ^ 7); }, Infinity);
+      return { sig: sig, first: first };
+    }).sort(function (a, b) { return a.first - b.first; })
+      .map(function (entry) { return entry.sig; });
+  }
   function rxSigsHtml(frame, sigs) {
     return sigs.map(function (sig) {
       var v = Parsers.decodeSignal(sig, frame.data);
@@ -3513,7 +3523,7 @@
       '<span class="rx-id">' + hexId(key) + '</span>' +
       '<span class="rx-name">' + escapeHtml(rxFrameName(msg, f)) + '</span>' +
       '<span class="rx-data">' + txBytesText(f.data || []) + '</span></div>';
-    if (open) html += '<div class="rx-sigs">' + rxSigsHtml(f, sigs) + '</div>';
+    if (open) html += '<div class="rx-sigs">' + rxSigsHtml(f, rxLayoutOrder(sigs)) + '</div>';
     return html + '</div>';
   }
   function rxFrameEnd() {
@@ -3754,6 +3764,7 @@
       parts[6].textContent = txBytesText(f.data || []);
       var panel = row.querySelector('.rx-sigs');
       if (open) {
+        sigs = rxLayoutOrder(sigs);
         if (!panel) {
           panel = document.createElement('div');
           panel.className = 'rx-sigs';
@@ -5038,7 +5049,7 @@
       if (open && !panel) {
         panel = document.createElement('div');
         panel.className = 'rx-sigs';
-        panel.innerHTML = rxSigsHtml(frame, sigs);
+        panel.innerHTML = rxSigsHtml(frame, rxLayoutOrder(sigs));
         row.appendChild(panel);
       } else if (!open && panel) {
         panel.remove();
