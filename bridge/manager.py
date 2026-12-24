@@ -680,7 +680,7 @@ def main():
     ap.add_argument("--record-console", action="store_true", help="仅本机页面，终端授权当前会话的 ASC 接收录制")
     ap.add_argument("--demo-only", action="store_true", help="仅演示，不枚举设备")
     ap.add_argument("--no-update", action="store_true",
-                    help="不自动同步最新页面，直接用打包自带页面（忽略同步缓存）")
+                    help="不自动更新（页面与 bridge），直接用本地现有版本（忽略同步缓存）")
     ap.add_argument("--private-parent", help="仅 Linux 录制终端的私有目录")
     args = ap.parse_args()
     if args.record_console and (args.host != "127.0.0.1" or args.page_url or
@@ -689,8 +689,8 @@ def main():
     if args.private_parent and (not (args.record_console or args.demo_only) or sys.platform != "linux"):
         ap.error("private parent only supported on Linux with recording console or Demo")
 
-    # 启动时同步官方最新页面到本机缓存，本机页面（含录制）即为最新版，
-    # 不必每次手动下载 zip。只同步静态页面，不更新 bridge 本身；
+    # 全量自动更新（含 bridge）由 CANoe-Like.bat 在启动管理器前完成；
+    # 这里再快速同步官方最新页面到本机缓存，本机页面（含录制）即为最新版。
     # 失败/离线保留本地旧版。在线页面本身即最新，无需同步。
     no_update = args.no_update or os.environ.get("CANOE_NO_UPDATE") == "1"
     page_is_online = bool(args.page_url) and urlparse(args.page_url).hostname not in (

@@ -58,8 +58,20 @@ def cache_dir(root):
 
 
 def static_dir(root, use_cache=True):
-    """管理器托管目录：完整缓存优先，其次打包自带 app/，最后仓库根。"""
+    """管理器托管目录：完整缓存优先，其次打包自带 app/，最后仓库根。
+
+    全量自动更新刚换过 app/ 时，旧页面缓存可能比新 app/ 还旧：
+    更新状态文件比缓存同步记录新，就先托管 app/，等页面同步刷新缓存。
+    """
+    root = Path(root)
     if use_cache and complete_dir(cache_dir(root)):
+        state = root / ".update-state.json"
+        meta = cache_dir(root) / META_NAME
+        try:
+            if state.is_file() and state.stat().st_mtime > meta.stat().st_mtime:
+                return bundled_dir(root)
+        except OSError:
+            pass
         return cache_dir(root)
     return bundled_dir(root)
 
@@ -193,7 +205,17 @@ def sync_page(root, timeout=4.0, fetcher=None, origin=OFFICIAL_ORIGIN):
     if total > MAX_TOTAL_BYTES:
         return "offline", "页面同步失败（总大小异常），使用本地版"
 
-    changed = any(base_bytes[name] != body for name, body, _ in results)
+    # 与托管基准和现有缓存都比：全量更新后 app/ 已新、缓存还旧时，
+    # 即使站点页面与 app/ 相同，也要把缓存换成新版，不能只刷新 meta。
+    cache_bytes = {}
+    if complete_dir(cache):
+        for name in PAGE_FILES:
+            try:
+                cache_bytes[name] = (cache / name).read_bytes()
+            except OSError:
+                cache_bytes[name] = None
+    changed = any(base_bytes[name] != body or cache_bytes.get(name) != body
+                  for name, body, _ in results)
     if not changed and complete_dir(cache):
         # 内容没变；仅在校验器更新时刷新 meta，避免下次重复下载
         new_meta = {"version": 1, "origin": origin,

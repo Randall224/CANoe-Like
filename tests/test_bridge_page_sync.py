@@ -1,7 +1,9 @@
 import importlib.util
 import json
 from pathlib import Path
+import os
 import tempfile
+import time
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -98,6 +100,22 @@ class PageSyncTests(unittest.TestCase):
         page_sync.sync_page(self.root, fetcher=FakeSite("v2"))
         meta = json.loads((self.root / ".page-cache/.sync-meta.json").read_text())
         self.assertEqual(set(meta["files"]), set(page_sync.PAGE_FILES))
+
+    def test_stale_cache_after_package_update_not_served(self):
+        # 全量更新后 app/ 已是 v2、缓存还是 v1：先托管 app/，
+        # 页面同步后缓存也被换成 v2（站点与 app/ 相同也不能只刷 meta）
+        page_sync.sync_page(self.root, fetcher=FakeSite("v1"))
+        for name in page_sync.PAGE_FILES:
+            (self.root / "app" / name).write_bytes(body_for(name, "v2"))
+        state = self.root / ".update-state.json"
+        state.write_text("{}", encoding="utf-8")
+        future = time.time() + 10
+        os.utime(state, (future, future))
+        self.assertEqual(page_sync.static_dir(self.root), self.root / "app")
+        status, _ = page_sync.sync_page(self.root, fetcher=FakeSite("v2"))
+        self.assertEqual(status, "updated")
+        for name in page_sync.PAGE_FILES:
+            self.assertEqual(self.cached(name), body_for(name, "v2"))
 
 
 if __name__ == "__main__":

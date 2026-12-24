@@ -1,0 +1,214 @@
+import importlib.util
+import io
+import json
+from pathlib import Path
+import tempfile
+import unittest
+import zipfile
+
+ROOT = Path(__file__).resolve().parents[1]
+spec = importlib.util.spec_from_file_location(
+    "self_update", ROOT / "bridge/self_update.py")
+self_update = importlib.util.module_from_spec(spec)
+spec.loader.exec_module(self_update)
+
+
+def package_files(tag, extra=None, drop=()):
+    files = {
+        "CANoe-Like.bat": ("@echo off\r\nrem %s\r\n" % tag).encode(),
+        "app/index.html": ("<html><title>CANoe Like %s</title>"
+                           "<script src=app.js></script></html>" % tag).encode() * 4,
+        "app/app.js": ("// app %s " % tag).encode() * 16,
+        "bridge/manager.py": ("# manager %s\n" % tag).encode() * 8,
+        "bridge/can_bridge.py": ("# bridge %s\n" % tag).encode() * 8,
+        "bridge/self_update.py": ("# updater %s\n" % tag).encode() * 8,
+        "bridge/old_only.py": ("# old %s\n" % tag).encode() * 8,
+        "docs/SESSION_ASC.md": ("# docs %s\n" % tag).encode() * 8,
+    }
+    for name in drop:
+        files.pop(name, None)
+    if extra:
+        files.update(extra)
+    return files
+
+
+def make_zip(files):
+    buf = io.BytesIO()
+    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as archive:
+        for name, data in files.items():
+            archive.writestr(name, data)
+    return buf.getvalue()
+
+
+class FakeSite:
+    def __init__(self, body, etag='"v2"', fail=False):
+        self.body, self.etag, self.fail = body, etag, fail
+        self.methods = []
+
+    def __call__(self, method, url, headers, timeout):
+        self.methods.append(method)
+        if self.fail:
+            raise OSError("network down")
+        if headers.get("If-None-Match") == self.etag:
+            return 304, {"etag": self.etag}, b"", url
+        resp_headers = {"etag": self.etag, "content-length": str(len(self.body)),
+                        "content-type": "application/zip"}
+        return 200, resp_headers, (b"" if method == "HEAD" else self.body), url
+
+
+class SelfUpdateTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory()
+        self.root = Path(self.temp.name)
+        self.old = package_files("v1")
+        for name, data in self.old.items():
+            path = self.root / name
+            path.parent.mkdir(parents=True, exist_ok=True)
+            path.write_bytes(data)
+        # 上一版清单与本地一致（含之后会被删掉的 old_only.py）
+        (self.root / ".update-state.json").write_text(json.dumps({
+            "etag": '"v1"', "sha256": "old", "size": 1,
+            "files": sorted(self.old)}), encoding="utf-8")
+        # 用户自己的文件，任何情况下都不能动
+        (self.root / "my.dbc").write_bytes(b"user dbc")
+        (self.root / "bridge/my_notes.txt").write_bytes(b"user notes")
+        (self.root / ".page-cache").mkdir()
+        (self.root / ".page-cache/index.html").write_bytes(b"cached")
+
+    def tearDown(self):
+        self.temp.cleanup()
+
+    def assert_user_files_kept(self):
+        self.assertEqual((self.root / "my.dbc").read_bytes(), b"user dbc")
+        self.assertEqual((self.root / "bridge/my_notes.txt").read_bytes(),
+                         b"user notes")
+        self.assertEqual((self.root / ".page-cache/index.html").read_bytes(),
+                         b"cached")
+
+    def test_update_syncs_add_change_delete_and_keeps_user_files(self):
+        new = package_files("v2", drop=("bridge/old_only.py",), extra={
+            "bridge/new_module.py": b"# new module\n" * 8})
+        site = FakeSite(make_zip(new))
+        status, _ = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "updated")
+        for name, data in new.items():
+            self.assertEqual((self.root / name).read_bytes(), data, name)
+        self.assertFalse((self.root / "bridge/old_only.py").exists())
+        self.assert_user_files_kept()
+        state = json.loads((self.root / ".update-state.json").read_text())
+        self.assertEqual(state["etag"], '"v2"')
+        self.assertEqual(state["files"], sorted(new))
+        self.assertFalse((self.root / ".update-journal.json").exists())
+        self.assertEqual(list(self.root.glob(".update-*")), [
+            self.root / ".update-state.json"])
+
+    def test_unchanged_etag_does_not_download_zip(self):
+        body = make_zip(package_files("v1"))
+        site = FakeSite(body, etag='"v1"')
+        status, _ = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "current")
+        self.assertEqual(site.methods, ["HEAD"])  # 条件请求 304，不下 zip
+
+    def test_offline_keeps_existing_version(self):
+        status, msg = self_update.update_package(
+            self.root, fetcher=FakeSite(b"", fail=True))
+        self.assertEqual(status, "offline")
+        self.assertIn("现有版本", msg)
+        self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
+                         self.old["bridge/manager.py"])
+        self.assert_user_files_kept()
+
+    def test_invalid_zip_rejected_wholesale(self):
+        for body in (b"not a zip" * 200,
+                     make_zip({"../evil.py": b"x" * 2048}),
+                     make_zip(package_files("v2", drop=("bridge/manager.py",)))):
+            status, _ = self_update.update_package(
+                self.root, fetcher=FakeSite(body))
+            self.assertEqual(status, "offline")
+            self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
+                             self.old["bridge/manager.py"])
+            self.assertTrue((self.root / "bridge/old_only.py").exists())
+        self.assert_user_files_kept()
+
+    def test_path_traversal_and_symlink_rejected(self):
+        files = package_files("v2")
+        buf = io.BytesIO()
+        with zipfile.ZipFile(buf, "w") as archive:
+            for name, data in files.items():
+                archive.writestr(name, data)
+            info = zipfile.ZipInfo("bridge/link.py")
+            info.create_system = 3
+            info.external_attr = 0o120777 << 16
+            archive.writestr(info, "/etc/passwd")
+        status, _ = self_update.update_package(
+            self.root, fetcher=FakeSite(buf.getvalue()))
+        self.assertEqual(status, "offline")
+        self.assertFalse((self.root / "bridge/link.py").exists())
+
+    def test_apply_failure_rolls_back(self):
+        new = package_files("v2", drop=("bridge/old_only.py",), extra={
+            "bridge/new_module.py": b"# new\n" * 8})
+        real_replace = self_update.os.replace
+        calls = {"n": 0}
+
+        def flaky(src, dst):
+            calls["n"] += 1
+            if str(dst).endswith("manager.py") and ".update-tmp" in str(src):
+                raise OSError("file locked")
+            return real_replace(src, dst)
+
+        self_update.os.replace = flaky
+        try:
+            status, msg = self_update.update_package(
+                self.root, fetcher=FakeSite(make_zip(new)))
+        finally:
+            self_update.os.replace = real_replace
+        self.assertEqual(status, "offline")
+        self.assertIn("回退", msg)
+        for name, data in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), data, name)
+        self.assertFalse((self.root / "bridge/new_module.py").exists())
+        self.assert_user_files_kept()
+
+    def test_interrupted_update_recovered_on_next_start(self):
+        # 模拟上次替换中途被杀：新文件已落盘、日志与备份还在
+        backup = self.root / ".update-backup-test"
+        (backup / "bridge").mkdir(parents=True)
+        (backup / "bridge/manager.py").write_bytes(self.old["bridge/manager.py"])
+        (self.root / "bridge/manager.py").write_bytes(b"# half new\n")
+        (self.root / "bridge/added.py").write_bytes(b"# added\n")
+        (self.root / ".update-journal.json").write_text(json.dumps({
+            "backup": backup.name, "added": ["bridge/added.py"],
+            "replaced": ["bridge/manager.py"], "deleted": []}), encoding="utf-8")
+        status, msg = self_update.update_package(
+            self.root, fetcher=FakeSite(b"", fail=True))
+        self.assertEqual(status, "offline")
+        self.assertIn("回退", msg)
+        self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
+                         self.old["bridge/manager.py"])
+        self.assertFalse((self.root / "bridge/added.py").exists())
+        self.assertFalse((self.root / ".update-journal.json").exists())
+
+    def test_first_run_same_content_only_records_state(self):
+        (self.root / ".update-state.json").unlink()
+        site = FakeSite(make_zip(self.old), etag='"v1"')
+        status, _ = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "current")
+        state = json.loads((self.root / ".update-state.json").read_text())
+        self.assertEqual(state["etag"], '"v1"')
+        # 第二次启动条件请求即确认最新，不再下载
+        site2 = FakeSite(make_zip(self.old), etag='"v1"')
+        status, _ = self_update.update_package(self.root, fetcher=site2)
+        self.assertEqual(status, "current")
+        self.assertEqual(site2.methods, ["HEAD"])
+
+    def test_source_checkout_skipped(self):
+        (self.root / ".git").mkdir()
+        site = FakeSite(make_zip(package_files("v2")))
+        status, _ = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "skipped")
+        self.assertEqual(site.methods, [])
+
+
+if __name__ == "__main__":
+    unittest.main()

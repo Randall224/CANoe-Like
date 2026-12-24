@@ -18,3 +18,9 @@ Thumbs.db
 
 # 启动时自动同步的最新页面缓存
 /.page-cache/
+
+# 全自动更新的状态/日志/临时目录
+/.update-state.json
+/.update-journal.json
+/.update-backup-*/
+/.update-stage-*/

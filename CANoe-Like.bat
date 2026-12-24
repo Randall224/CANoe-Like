@@ -9,6 +9,21 @@ set "UPDATE_FLAG="
 set "USE_LOCAL="
 set "WORKDIR_SET="
 set "EXIT_CODE=1"
+rem Run from a temporary copy so the auto-updater can safely replace this
+rem script itself (cmd reads a running .bat by byte offset).
+if defined CANOE_LAUNCHER_HOME goto :bootstrap_done
+set "CANOE_LAUNCHER_HOME=%~dp0"
+set "CANOE_LAUNCHER_TMP=%TEMP%\CANoe-Like-launcher-%RANDOM%%RANDOM%.bat"
+copy /y "%~f0" "%CANOE_LAUNCHER_TMP%" >nul 2>nul
+if not exist "%CANOE_LAUNCHER_TMP%" goto :bootstrap_no_tmp
+call "%CANOE_LAUNCHER_TMP%" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+del "%CANOE_LAUNCHER_TMP%" >nul 2>nul
+exit /b %EXIT_CODE%
+:bootstrap_no_tmp
+rem Cannot stage a temp copy: skip auto-update rather than risk the script.
+set "UPDATE_FLAG=--no-update"
+:bootstrap_done
 
 :parse_args
 if "%~1"=="" goto :args_ready
@@ -43,7 +58,7 @@ call :usage
 goto :finish
 
 :args_ready
-pushd "%~dp0" >nul 2>nul
+pushd "%CANOE_LAUNCHER_HOME%" >nul 2>nul
 if errorlevel 1 goto :bad_dir
 set "WORKDIR_SET=1"
 title CANoe Like Bridge
@@ -56,6 +71,7 @@ if not exist "bridge\launcher_check.py" goto :no_unzip
 if not exist "bridge\periodic_tx.py" goto :no_unzip
 if not exist "bridge\bitrate.py" goto :no_unzip
 if not exist "bridge\page_sync.py" goto :no_unzip
+if not exist "bridge\self_update.py" goto :no_unzip
 if "%PAGE_URL%"=="http://127.0.0.1:8766/" (
     if not exist "app\index.html" if not exist "index.html" goto :no_local_page
 )
@@ -65,26 +81,26 @@ set "PY_FALLBACK="
 set "PY_OLD="
 set "PY_CANDIDATE=%CD%\.venv\Scripts\python.exe"
 call :try_py
-if defined PY_EXE goto :py_ready
+if defined PY_EXE goto :py_discovered
 set "PY_CANDIDATE=%CD%\venv\Scripts\python.exe"
 call :try_py
-if defined PY_EXE goto :py_ready
+if defined PY_EXE goto :py_discovered
 if defined VIRTUAL_ENV (
     set "PY_CANDIDATE=%VIRTUAL_ENV%\Scripts\python.exe"
     call :try_py
 )
-if defined PY_EXE goto :py_ready
+if defined PY_EXE goto :py_discovered
 
 for /f "delims=" %%P in ('where.exe $PATH:python.exe 2^>nul') do (
     set "PY_CANDIDATE=%%P"
     call :try_py
 )
-if defined PY_EXE goto :py_ready
+if defined PY_EXE goto :py_discovered
 for /f "delims=" %%P in ('py.exe -3 -c "import sys; print(sys.executable)" 2^>nul') do (
     set "PY_CANDIDATE=%%P"
     call :try_py
 )
-if defined PY_EXE goto :py_ready
+if defined PY_EXE goto :py_discovered
 
 for %%V in (314 313 312 311 310 39) do (
     set "PY_CANDIDATE=%LOCALAPPDATA%\Programs\Python\Python%%V\python.exe"
@@ -92,11 +108,29 @@ for %%V in (314 313 312 311 310 39) do (
     set "PY_CANDIDATE=%ProgramFiles%\Python%%V\python.exe"
     call :try_py
 )
-if defined PY_EXE goto :py_ready
-if defined PY_FALLBACK goto :deps_missing
+if defined PY_EXE goto :py_discovered
+if defined PY_FALLBACK goto :py_discovered
 if defined PY_OLD goto :old_python
 goto :no_python
 
+:py_discovered
+rem Full auto-update (page + bridge) before anything starts. The updater
+rem itself runs from a temp copy so it can replace bridge\self_update.py.
+if defined CHECK_ONLY goto :update_done
+if defined UPDATE_FLAG goto :update_done
+if defined CANOE_SKIP_UPDATE_ONCE goto :update_done
+set "UPDATE_PY=%PY_EXE%"
+if not defined UPDATE_PY set "UPDATE_PY=%PY_FALLBACK%"
+if not defined UPDATE_PY goto :update_done
+set "UPDATE_TMP=%TEMP%\CANoe-Like-self-update-%RANDOM%%RANDOM%.py"
+copy /y "bridge\self_update.py" "%UPDATE_TMP%" >nul 2>nul
+if not exist "%UPDATE_TMP%" goto :update_done
+"%UPDATE_PY%" -X utf8 -B "%UPDATE_TMP%" --root "%CD%"
+set "UPDATE_CODE=%ERRORLEVEL%"
+del "%UPDATE_TMP%" >nul 2>nul
+if "%UPDATE_CODE%"=="10" goto :reexec_updated
+:update_done
+if not defined PY_EXE goto :deps_missing
 :py_ready
 "%PY_EXE%" -X utf8 -B "bridge\launcher_check.py" --report
 if errorlevel 1 goto :deps_missing
@@ -114,6 +148,12 @@ if "%EXIT_CODE%"=="0" goto :finish
 echo.
 echo   [ERR] Bridge exited with code %EXIT_CODE%. Check the error above (for example, port 8766 is in use).
 goto :fail
+
+:reexec_updated
+set "CANOE_SKIP_UPDATE_ONCE=1"
+call "%CANOE_LAUNCHER_HOME%CANoe-Like.bat" %*
+set "EXIT_CODE=%ERRORLEVEL%"
+goto :finish
 
 :try_py
 if defined PY_EXE exit /b 0
@@ -176,7 +216,7 @@ echo     (default)      Open the bundled local page with every feature, includin
 echo     --online       Open the online page instead (recording unavailable there).
 echo     --local        Same as the default; kept for compatibility.
 echo     --no-browser   Start the manager without opening a browser.
-echo     --no-update    Skip auto-syncing the latest page; use the bundled page.
+echo     --no-update    Skip auto-update (page and bridge); use the local copy as-is.
 echo     --check        Check files and Python only; open no browser or port.
 exit /b 0
 :fail

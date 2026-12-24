@@ -27,6 +27,7 @@ FILES = (
     ("bridge/page_sync.py", "bridge/page_sync.py"),
     ("bridge/periodic_tx.py", "bridge/periodic_tx.py"),
     ("bridge/requirements.txt", "bridge/requirements.txt"),
+    ("bridge/self_update.py", "bridge/self_update.py"),
     ("CANoe-Like.bat", "CANoe-Like.bat"),
 )
 
