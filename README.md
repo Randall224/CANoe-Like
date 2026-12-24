@@ -321,13 +321,20 @@ SLCAN（USB-CAN 串口）若要自动扫描串口，另装 `pyserial`。
 
 ### 2. 一键启动
 
-双击 **`CANoe-Like.bat`**：管理器先绑定本机端口，成功后才打开浏览器。默认打开**本地页面**（含录制）。也可以在命令提示符运行：
+双击 **`CANoe-Like.bat`**：管理器先绑定本机端口，成功后才打开浏览器。默认打开**本地页面**（含录制）。
+启动时管理器会从官方站点把最新页面文件同步到本机 `.page-cache/` 缓存再托管，所以页面功能更新后
+**不用重新下载 zip**，双击即是最新版；同步失败或离线时自动用本地旧版，不影响启动。
+只同步静态页面，bridge 程序本身不自动更新（桥接有新版时仍需下载新 zip）。
+不想同步时加 `--no-update`（或设环境变量 `CANOE_NO_UPDATE=1`），直接用打包自带页面。
+也可以在命令提示符运行：
 
 ```bat
 REM 只检查文件、解释器和依赖，不开浏览器或端口
 CANoe-Like.bat --check
 REM 打开在线页面（不能录制）
 CANoe-Like.bat --online
+REM 不自动同步页面，用打包自带页面
+CANoe-Like.bat --no-update
 REM 只启动管理器
 CANoe-Like.bat --no-browser
 ```
@@ -433,6 +440,7 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 | `bridge/can_bridge.py` | CAN ↔ WebSocket 桥接服务（python-can / demo 后端，RX 推送 + TX 发送） |
 | `bridge/periodic_tx.py` | 桥接端按连接管理周期发送，支持单条启停和下一周期更新 |
 | `bridge/manager.py` | 本地桥接管理器：硬件检测、启动 / 停止桥接、托管页面 |
+| `bridge/page_sync.py` | 启动时从官方站点同步最新页面到 `.page-cache/`，失败保留本地旧版 |
 | `bridge/PCANBasic.dll` | PEAK 的 PCAN-Basic 用户态库；实际 PCAN 设备仍需正确安装 PEAK 驱动 |
 | `CANoe-Like.bat` | 一键启动：先自检 Python 与依赖（缺库时给出 pip 命令，不自动安装），再启动管理器并打开浏览器 |
 | `bridge.zip` | 给别人的桥接程序包（桥接组件、依赖清单、`PCANBasic.dll` 和 `CANoe-Like.bat`），从在线页面的帮助菜单下载 |

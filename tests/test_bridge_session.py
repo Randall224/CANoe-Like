@@ -50,7 +50,7 @@ class ManagedDemoTests(unittest.TestCase):
             ws_port = free_port()
         self.origin = f"http://127.0.0.1:{self.port}"
         manager = subprocess.Popen(
-            [sys.executable, "-B", str(ROOT / "bridge/manager.py"), "--port", str(self.port), "--ws-port", str(ws_port)],
+            [sys.executable, "-B", str(ROOT / "bridge/manager.py"), "--port", str(self.port), "--ws-port", str(ws_port), "--no-update"],
             stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
         )
         self.addCleanup(self.shutdown_manager, manager)

@@ -24,6 +24,7 @@ FILES = (
     ("bridge/driver_errors.py", "bridge/driver_errors.py"),
     ("bridge/launcher_check.py", "bridge/launcher_check.py"),
     ("bridge/manager.py", "bridge/manager.py"),
+    ("bridge/page_sync.py", "bridge/page_sync.py"),
     ("bridge/periodic_tx.py", "bridge/periodic_tx.py"),
     ("bridge/requirements.txt", "bridge/requirements.txt"),
     ("CANoe-Like.bat", "CANoe-Like.bat"),

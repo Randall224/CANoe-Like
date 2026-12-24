@@ -15,3 +15,6 @@ __pycache__/
 *.py[co]
 .DS_Store
 Thumbs.db
+
+# 启动时自动同步的最新页面缓存
+/.page-cache/

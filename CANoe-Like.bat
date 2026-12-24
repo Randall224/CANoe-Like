@@ -5,6 +5,7 @@ set "PYTHONUTF8=1"
 set "PAGE_URL=http://127.0.0.1:8766/"
 set "BROWSER_FLAG=--open-browser"
 set "CHECK_ONLY="
+set "UPDATE_FLAG="
 set "USE_LOCAL="
 set "WORKDIR_SET="
 set "EXIT_CODE=1"
@@ -23,6 +24,11 @@ if /i "%~1"=="--local" (
 )
 if /i "%~1"=="--no-browser" (
     set "BROWSER_FLAG="
+    shift
+    goto :parse_args
+)
+if /i "%~1"=="--no-update" (
+    set "UPDATE_FLAG=--no-update"
     shift
     goto :parse_args
 )
@@ -49,6 +55,7 @@ if not exist "bridge\can_bridge.py" goto :no_unzip
 if not exist "bridge\launcher_check.py" goto :no_unzip
 if not exist "bridge\periodic_tx.py" goto :no_unzip
 if not exist "bridge\bitrate.py" goto :no_unzip
+if not exist "bridge\page_sync.py" goto :no_unzip
 if "%PAGE_URL%"=="http://127.0.0.1:8766/" (
     if not exist "app\index.html" if not exist "index.html" goto :no_local_page
 )
@@ -101,7 +108,7 @@ echo.
 echo   [RUN] Starting the bridge manager on 127.0.0.1:8766.
 echo         Close this window or press Ctrl+C to stop.
 if defined BROWSER_FLAG echo         The page opens after the port is ready.
-"%PY_EXE%" -X utf8 -B "bridge\manager.py" %BROWSER_FLAG% --page-url "%PAGE_URL%"
+"%PY_EXE%" -X utf8 -B "bridge\manager.py" %BROWSER_FLAG% %UPDATE_FLAG% --page-url "%PAGE_URL%"
 set "EXIT_CODE=%ERRORLEVEL%"
 if "%EXIT_CODE%"=="0" goto :finish
 echo.
@@ -164,11 +171,12 @@ call :usage
 set "EXIT_CODE=0"
 goto :finish
 :usage
-echo   CANoe-Like.bat [--online] [--local] [--no-browser] [--check]
+echo   CANoe-Like.bat [--online] [--local] [--no-browser] [--no-update] [--check]
 echo     (default)      Open the bundled local page with every feature, including recording.
 echo     --online       Open the online page instead (recording unavailable there).
 echo     --local        Same as the default; kept for compatibility.
 echo     --no-browser   Start the manager without opening a browser.
+echo     --no-update    Skip auto-syncing the latest page; use the bundled page.
 echo     --check        Check files and Python only; open no browser or port.
 exit /b 0
 :fail
