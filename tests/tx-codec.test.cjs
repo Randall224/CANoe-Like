@@ -96,7 +96,7 @@ function appHarness(savedTx) {
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
     source.slice(receive, limit) +
     '  window.rxCache = {rxLayoutOrder, rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
-    '  window.testApi = { historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
     now = time;
@@ -1856,4 +1856,23 @@ test('Receive orders expanded signals by occupied byte and bit without changing 
     assert.deepEqual(order(mux,[0,0]), ['Speed','Mux','Temp']);
     assert.deepEqual(order(mux,[1,0]), ['Torque','Mux','Temp']);
   }
+});
+
+test('Graphics follows selected cards across messages and keeps hidden card palette slots', () => {
+  const {api} = appHarness(), s = api.state;
+  const env = {window:{}};
+  vm.runInNewContext(read('graphics.js'),env);
+  const view = Object.create(env.window.GraphicsView.prototype);
+  Object.assign(view,{series:[],relayoutRanges(){},fitAll(){}});
+  api.setView(view);
+  const signals = [1,2,3].map(messageId => ({messageId,name:'Value'}));
+  s.allSeries = signals.map(sig=>({sig,name:sig.name,points:[{t:1,v:sig.messageId}]}));
+  for (const id of [3,1,2]) s.selectedSigs.set(id+'|Value',{sig:signals[id-1],visible:true});
+  api.updatePlot(false);
+  assert.deepEqual(Array.from(view.series,x=>x.sig.messageId),[3,1,2]);
+  const colors=Array.from(view.series,x=>x.color);
+  s.selectedSigs.get('1|Value').visible=false;
+  api.updatePlot(false);
+  assert.deepEqual(Array.from(view.series,x=>[x.points[0].v,x.color]),[[3,colors[0]],[2,colors[2]]]);
+  assert.deepEqual(s.allSeries.map(x=>x.sig.messageId),[1,2,3]);
 });

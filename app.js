@@ -396,10 +396,15 @@
   }
   function updatePlot(keepView) {
     clearTracePin();
-    state.activeSeries = state.allSeries.filter(function (sr) {
-      var item = state.selectedSigs.get(sigKey(sr.sig.messageId, signalToken(sr.sig)));
-      return !!item && item.visible;
-    }).map(function (sr) { return { name: sr.name, sig: sr.sig, points: sr.points }; });
+    // Follow card order, including hidden cards when assigning palette slots.
+    var bySignal = new Map(), idx = 0;
+    state.allSeries.forEach(function (sr) { bySignal.set(sr.sig, sr); });
+    state.activeSeries = [];
+    state.selectedSigs.forEach(function (item) {
+      var color = PALETTE[idx++ % PALETTE.length];
+      var sr = bySignal.get(item.sig);
+      if (item.visible && sr) state.activeSeries.push({ name: sr.name, sig: sr.sig, points: sr.points, color: color });
+    });
     view.hasData = state.frames.length > 0;
     view.emptyText = state.frames.length
       ? '在左栏展开报文、勾选信号，曲线会显示在这里'

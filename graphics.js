@@ -309,7 +309,7 @@
       var flat = Math.abs(max - min) < 1e-9;   // 常量信号：纵轴按该值居中
       return {
         name: sr.name, sig: sr.sig, points: sr.points,
-        color: PALETTE[i % PALETTE.length],
+        color: sr.color || PALETTE[i % PALETTE.length],
         dataMin: min, dataMax: max, rawMin: min, rawMax: max, flat: flat,
         min: min, max: max, cat: null
       };
