@@ -2257,8 +2257,8 @@
       '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后点顶栏「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
     { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
       '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖，取消后保持连接可重试。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
-    { cat: '日志转换', title: '互转 ASC、PCAN TRC 2.1 与 candump LOG', keys: '格式转换 转档 convert', body:
-      '打开 <b>帮助 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。' },
+    { cat: '日志转换', title: '互转 ASC、PCAN TRC 与 candump LOG', keys: '格式转换 转档 convert', body:
+      '打开 <b>帮助 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。自动识别 TRC 1.0–1.3、2.0、2.1、3.0 及列结构明确的旧版。无总线列按通道 1，1.0 缺方向需确认按 Rx 写出。<br>选择 PCAN TRC 后可切换输出版本（默认 2.1）。1.1 和 2.0 只能保存通道 1，1.1 要求时间为 0.1 毫秒的整数倍。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。' },
     { cat: '日志转换', title: '核对时间和方向', body:
       '相对时间增量累加到微秒，按时间排序，同刻保持原序。日期、注释不转存，TRC 使用 1970 年作零点。LOG 的 can0 对应通道 1，缺方向按 Rx，输出 R/T 可能被其他读取器忽略。' },
     { cat: '工作台布局', title: '切换视图与布局', keys: '排列 上下 左右 分屏 窗口', body:
@@ -2530,20 +2530,39 @@
       else $('fileDbc').click();
     };
     var converter = $('convertDialog'), source = $('convertSource'), target = $('convertTarget'), job = 0;
+    var trcVersion = $('trcVersion');
+    target.onchange = function () {
+      $('trcOutput').classList.toggle('hidden', target.value !== 'trc');
+      $('convertNote').textContent = '';
+    };
     $('convertOpen').onclick = function () { closeDisplayMenus(); $('btnAbout').focus(); converter.showModal(); };
     converter.onclose = function () {
       job++;
-      source.disabled = target.disabled = $('convertSave').disabled = false;
+      source.disabled = target.disabled = trcVersion.disabled = $('convertSave').disabled = false;
       source.value = $('convertNote').textContent = '';
+      trcVersion.value = '2.1';
+      $('convertDetected').textContent = '自动识别';
     };
-    source.onchange = function () {
+    source.onchange = async function () {
+      var file = source.files[0], detected = $('convertDetected');
+      detected.textContent = '自动识别';
       $('convertNote').textContent = '';
-      if (source.files.length) target.value = /\.asc$/i.test(source.files[0].name) ? 'trc' : 'asc';
+      if (!file) return;
+      target.value = /\.asc$/i.test(file.name) ? 'trc' : 'asc';
+      target.onchange();
+      try {
+        var header = await file.slice(0, 16384).text();
+        if (source.files[0] !== file) return;
+        var fmt = Parsers.detectFormat(header, file.name);
+        var v = fmt === 'trc' && /^\s*;\s*\$FILEVERSION\s*=\s*(\d+\.\d+)\s*$/im.exec(header);
+        detected.textContent = fmt === 'trc' ? 'PCAN TRC' + (v ? ' ' + v[1] : '') :
+          fmt === 'asc' ? 'Vector ASC' : fmt === 'log' ? 'candump LOG' : '未识别';
+      } catch (_) { if (source.files[0] === file) detected.textContent = '无法读取文件'; }
     };
     $('convertSave').onclick = async function () {
       var file = source.files[0], note = $('convertNote'), id = ++job;
       if (!file || file.size > 48 * 1024 * 1024) { note.textContent = '请选择 48 MiB 以内的日志'; return; }
-      source.disabled = target.disabled = this.disabled = true;
+      source.disabled = target.disabled = trcVersion.disabled = this.disabled = true;
       note.textContent = '正在读取…';
       try {
         var text = await file.text();
@@ -2552,6 +2571,9 @@
           note.textContent = '正在转换 ' + Math.floor(progress * 100) + '%';
           await new Promise(resolve => setTimeout(resolve, 0));
           return job === id;
+        }, {
+          trcVersion: trcVersion.value,
+          confirmRx: () => window.confirm('TRC 1.0 没有方向或通道信息，无法还原实际收发方向。确定将全部帧按通道 1、Rx 写出吗？')
         });
         if (!result || job !== id) return;
         var link = document.createElement('a');
@@ -2559,11 +2581,11 @@
         link.download = file.name.replace(/\.[^.]+$/, '') + '-converted.' + target.value;
         link.click();
         setTimeout(function () { URL.revokeObjectURL(link.href); }, 30000);
-        note.textContent = '已生成 ' + result.count + ' 帧';
+        note.textContent = '已生成 ' + result.count + ' 帧' + (result.notice ? ' · ' + result.notice : '');
       } catch (error) {
         if (job === id) note.textContent = error.message;
       } finally {
-        if (job === id) source.disabled = target.disabled = this.disabled = false;
+        if (job === id) source.disabled = target.disabled = trcVersion.disabled = this.disabled = false;
       }
     };
     $('btnLoadTrace').onclick = function () { $('fileTrace').click(); };

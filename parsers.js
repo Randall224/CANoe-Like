@@ -252,11 +252,49 @@
 
   // One iterator owns time compensation, metadata and file order for the
   // whole input. Suspend between complete lines, never inside a record.
+  // PEAK TRC pp. 3–21. Playback is permissive, conversion must account for every field.
+  function trcConversion(text, version, columns) {
+    var declarations = text.match(/^[ \t\uFEFF]*;[ \t]*\$(?:FILEVERSION|COLUMNS)\b/gim) || [];
+    if (declarations.length !== Number(!!version) + Number(!!columns) ||
+        version && !/^(1\.[0-3]|2\.[01]|3\.0)$/.test(version))
+      throw new Error('未知 TRC 版本、重复或无效的文件头。');
+    if (columns || version && version[0] !== '1') {
+      var layouts = {'2.0': /^N?OTId[lL]D$/, '2.1': /^N?OTB?IdR?[lL]D$/, '3.0': /^N?OTB?IdR?V?S?A?r?s?[lL]D$/};
+      if (!columns || !layouts[version] || !layouts[version].test(columns.join('')) ||
+          columns.some(c => c.length !== 1) || /;\s*\$COLUMNS[^\r\n]*,\s*(?:,|$)/im.test(text))
+        throw new Error('TRC 版本与 $COLUMNS 不匹配或缺少列定义。');
+    }
+    var idPattern = version === '3.0' ? /^(?:[0-7][\da-f]{2}|[\da-f]{8})$/i : /^(?:0[0-7][\da-f]{2}|[\da-f]{8})$/i;
+    return function (line, row) {
+      var t = line.split(/\s+/), id, offset;
+      if (columns) {
+        id = t[columns.indexOf('I')];
+        offset = t[columns.indexOf('O')];
+        if (columns.some((c,i) => c === 'N' ? !/^\d+$/.test(t[i]) : 'RVSArs'.includes(c) && t[i] !== '-'))
+          throw new Error('第 ' + row + ' 行含无效序号或非空附加字段。');
+      } else {
+        // Infer a headerless legacy layout once, then enforce it for the whole file.
+        var detected = /^(Rx|Tx)$/i.test(t[2]) ? '1.1' : /^(Rx|Tx)$/i.test(t[3]) ?
+          (t[5] === '-' ? '1.3' : '1.2') : '1.0';
+        version = version || detected;
+        if (version !== detected || !/^\d+\)$/.test(t[0]) || (version === '1.1' && t[4] === '-'))
+          throw new Error('第 ' + row + ' 行与 TRC 1.x 格式不符。');
+        id = t[version === '1.0' ? 2 : version === '1.1' ? 3 : 4];
+        offset = t[1];
+      }
+      if (!idPattern.test(id) || !/^\d+(?:\.\d{1,3}0*)?$/.test(offset))
+        throw new Error('第 ' + row + ' 行 TRC 标识符或微秒时间无效。');
+      return version;
+    };
+  }
+
   function* traceBatches(text, filename, converting) {
     var fmt = detectFormat(text, filename);
     var trcColumns = fmt === 'trc' ? parseTrcColumns(text) : null;
     var version = fmt === 'trc' && /^\s*;\s*\$FILEVERSION\s*=\s*(\S+)/im.exec(text);
     var unknownTrc = version && !/^(?:1\.[0-3]|2\.[01]|3\.0)$/.test(version[1]);
+    var checkTrc = converting && fmt === 'trc' && trcConversion(text, version && version[1], trcColumns);
+    var trcVersion, assumedRx = false;
     var hasCanInterface;
     var start = 0, lines = 0;
     var decimal = fmt === 'asc' && /^\s*base\s+dec\b/im.test(text);
@@ -293,19 +331,21 @@
         }
       }
       if (converting && f) {
+        if (fmt === 'log' && !/\s[RT]$/i.test(line)) assumedRx = true;
+        if (checkTrc) trcVersion = checkTrc(line, lines);
         // The viewer accepts additional dialects. Convert only unambiguous rows.
         if (fmt === 'asc' && !/^\d+(?:\.\d+)?\s+[1-9]\d*\s+\S+\s+(?:\S+\s+)?(?:Rx|Tx)\s+d\s+\d+(?:\s+[\da-f]+)*$/i.test(line) ||
-            fmt === 'log' && !/^\(\d+(?:\.\d+)?\)\s+can\d+\s+/i.test(line) ||
-            fmt === 'trc' && (!trcColumns || trcColumns.join(',') !== 'N,O,T,B,I,d,R,L,D' || line.split(/\s+/, 7)[6] !== '-'))
+            fmt === 'log' && !/^\(\d+(?:\.\d+)?\)\s+can\d+\s+/i.test(line))
           throw new Error('第 ' + lines + ' 行含不支持的记录或附加字段，未转换。');
-        var precision = fmt === 'trc' ? /^\S+\s+\d+\.\d{3}\d*[1-9]/ : /^\(?\d+\.\d{6}\d*[1-9]/;
-        if (precision.test(line) || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
-            f.time < 0 || f.channel > 16 || f.fd || !f.dir)
-          throw new Error('第 ' + lines + ' 行不符合 Classic CAN、方向、通道 1–16 或微秒精度要求。');
+        var precision = /^\(?\d+\.\d{6}\d*[1-9]/;
+        if ((!checkTrc && precision.test(line)) || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
+            f.time < 0 || f.channel > 16 || f.fd || (!f.dir && trcVersion !== '1.0'))
+          throw new Error('第 ' + lines + ' 行不符合 Classic CAN（不支持 FD）、方向、通道 1–16 或微秒精度要求。');
         f.time = Math.round(f.time * 1e6) / 1e6;
         if (frames.length >= 1000000) throw new Error('格式转换限 100 万帧。');
       }
       if (f) frames.push(f);
+      else if (checkTrc && !line.startsWith(';')) throw new Error('第 ' + lines + ' 行不是支持的 Classic CAN 数据帧（请检查 RTR、错误、状态或未知记录）。');
       else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock|\d+(?:\.\d+)?\s+Start of measurement$)/i.test(line)) headers++;
       else if (unknownTrc || /\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame|remote request)\b|\b(?:Rx|Tx)\s+r\b|^\([^)]+\)\s+\S+\s+[0-9a-f]+#(?:#|R)/i.test(line) ||
                (fmt === 'trc' && /\b(?:RR|ER|EC|ST|XL)\b/i.test(line))) unsupported++;
@@ -317,6 +357,7 @@
       meta: {
         filename: filename || '',
         format: fmt,
+        ...(converting ? {trcVersion, assumedRx, noBus: checkTrc && (trcColumns ? !trcColumns.includes('B') : ['1.0','1.1'].includes(trcVersion))} : {}),
         lines: lines,
         skipped: skipped,
         headers: headers,
@@ -328,13 +369,12 @@
 
   // Only numeric trace data belongs in the file. In particular, never serialize
   // the bridge's channel keys, device labels or any other session properties.
-  async function convertTrace(text, filename, target, pause) {
+  async function convertTrace(text, filename, target, pause, options) {
+    options = options || {};
     var source = detectFormat(text, filename);
     if (!['asc','trc','log'].includes(source) || !['asc','trc','log'].includes(target))
       throw new Error('请选择 ASC、TRC 或 LOG 日志。');
-    if (source === target) throw new Error('请选择不同的目标格式。');
-    if (source === 'trc' && !/^\s*;\$FILEVERSION=2\.1\s*$/im.test(text))
-      throw new Error('转换仅支持带标准列的 PCAN TRC 2.1。');
+    if (source === target && target !== 'trc') throw new Error('请选择不同的目标格式。');
     var batches = traceBatches(text, filename, true);
     for (var step = batches.next(); !step.done; step = batches.next()) {
       if (pause && await pause(step.value / 2) === false) return null;
@@ -342,19 +382,36 @@
     var parsed = step.value;
     if (parsed.meta.skipped || parsed.meta.unsupported)
       throw new Error('发现未识别行或不支持的记录（如 FD、RTR 或错误帧），未生成文件。');
-    var parts = await encodeClassicLog(parsed.frames, pause && (x => pause(.5 + x / 2)), target);
-    return parts && {parts: parts, count: parsed.frames.length};
+    var version = options.trcVersion || '2.1';
+    if (target === 'trc' && version === parsed.meta.trcVersion) throw new Error('请选择不同的目标版本或格式。');
+    if (parsed.meta.trcVersion === '1.0') {
+      if (!options.confirmRx || !options.confirmRx()) throw new Error('TRC 1.0 缺少方向，未转换。');
+      parsed.frames.forEach(f => { f.dir = 'Rx'; });
+    }
+    var parts = await encodeClassicLog(parsed.frames, pause && (x => pause(.5 + x / 2)), target, version);
+    var notices = [];
+    if (parsed.meta.noBus) notices.push('按通道 1');
+    if (parsed.meta.assumedRx || parsed.meta.trcVersion === '1.0') notices.push('缺方向按 Rx');
+    if (/^\s*(?:;\s*\$STARTTIME\s*=|date\s)/im.test(text)) notices.push('不保留日期');
+    var notice = notices.join(' · ');
+    return parts && {parts: parts, count: parsed.frames.length, notice: notice};
   }
 
   function encodeClassicAsc(frames, pause) {
     return encodeClassicLog(frames, pause, 'asc');
   }
 
-  async function encodeClassicLog(frames, pause, target) {
+  async function encodeClassicLog(frames, pause, target, version) {
     if (!frames.length) throw new Error('没有可导出的记录');
     // Keep the header terminator after the metadata inserted at parts[1].
     var parts = ['base hex timestamps absolute\r\n', 'no internal events logged\r\n'], lines = [];
-    if (target === 'trc') parts = [';$FILEVERSION=2.1\r\n;$STARTTIME=25569\r\n;$COLUMNS=N,O,T,B,I,d,R,L,D\r\n; Session offsets, epoch reference only\r\n'];
+    if (target === 'trc') {
+      if (!/^(1\.[123]|2\.[01]|3\.0)$/.test(version)) throw new Error('不支持的 TRC 输出版本。');
+      parts = [';$FILEVERSION=' + version + '\r\n;$STARTTIME=25569\r\n'];
+      if (version[0] !== '1') parts.push(';$COLUMNS=' +
+        (version === '2.0' ? 'N,O,T,I,d,l,D' : 'N,O,T,B,I,d,R,L,D') + '\r\n');
+      parts.push('; Session offsets, epoch reference only\r\n');
+    }
     if (target === 'log') parts = [];
     var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
     function invalid(index, reason) {
@@ -376,11 +433,21 @@
       // Three digits also prevent ID 0xD being read as the data marker.
       var line = stamp + ' ' + f.channel + ' ' + idText(frameKey(f)).slice(2) + ' ' + f.dir + ' d ' + f.dlc;
       if (target !== 'asc') {
-        var id = f.id.toString(16).toUpperCase().padStart(f.extended ? 8 : target === 'trc' ? 4 : 3, '0');
+        var id = f.id.toString(16).toUpperCase().padStart(f.extended ? 8 : target === 'trc' && version !== '3.0' ? 4 : 3, '0');
         if (target === 'trc') {
           var us = Math.round(f.time * 1e6);
           var ms = Math.floor(us / 1000) + '.' + String(us % 1000).padStart(3, '0');
-          line = (i+1) + ' ' + ms + ' DT ' + f.channel + ' ' + id + ' ' + f.dir + ' - ' + f.dlc;
+          if ((version === '1.1' || version === '2.0') && f.channel !== 1)
+            invalid(i, '的通道无法保留，请改用 TRC 2.1');
+          if (version === '1.1' && us % 100)
+            invalid(i, '时间不符合 1.1 的 0.1 毫秒精度，请改用 TRC 2.1');
+          if (version[0] === '1') {
+            line = (i+1) + ') ' + (version === '1.1' ? ms.slice(0,-2) : ms + ' ' + f.channel) +
+              ' ' + f.dir + ' ' + id + (version === '1.3' ? ' - ' : ' ') + f.dlc;
+          } else {
+            line = (i+1) + ' ' + ms + ' DT ' + (version === '2.0' ? '' : f.channel + ' ') +
+              id + ' ' + f.dir + (version === '2.0' ? ' ' : ' - ') + f.dlc;
+          }
         } else line = '(' + stamp + ') can' + (f.channel-1) + ' ' + id + '#';
       }
       for (var j = 0; j < f.dlc; j++) {
