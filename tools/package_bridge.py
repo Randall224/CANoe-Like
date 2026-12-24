@@ -1,5 +1,7 @@
 """Build or verify the distributable Windows CANoe-Like bridge ZIP."""
 import argparse
+import hashlib
+import json
 from pathlib import Path
 import zipfile
 
@@ -24,7 +26,6 @@ FILES = (
     ("bridge/driver_errors.py", "bridge/driver_errors.py"),
     ("bridge/launcher_check.py", "bridge/launcher_check.py"),
     ("bridge/manager.py", "bridge/manager.py"),
-    ("bridge/page_sync.py", "bridge/page_sync.py"),
     ("bridge/periodic_tx.py", "bridge/periodic_tx.py"),
     ("bridge/requirements.txt", "bridge/requirements.txt"),
     ("bridge/self_update.py", "bridge/self_update.py"),
@@ -42,9 +43,26 @@ def payload(name):
     return data
 
 
+def package_version():
+    """版本号由包内容哈希自动生成：任一文件变化版本号即变化，无需人手维护。"""
+    digest = hashlib.sha256()
+    for source, arc in FILES:
+        digest.update(arc.encode())
+        digest.update(b"\0")
+        digest.update(payload(source))
+        digest.update(b"\0")
+    return "build-" + digest.hexdigest()[:12]
+
+
+def version_entry():
+    return (json.dumps({"version": package_version()}, ensure_ascii=False)
+            + "\n").encode("utf-8")
+
+
 def verify(path):
     with zipfile.ZipFile(path) as archive:
-        if sorted(archive.namelist()) != sorted(arc for _, arc in FILES):
+        expected = sorted([arc for _, arc in FILES] + ["version.json"])
+        if sorted(archive.namelist()) != expected:
             raise ValueError("Unexpected or missing ZIP entries")
         faulty = archive.testzip()
         if faulty:
@@ -52,6 +70,17 @@ def verify(path):
         for source, arc in FILES:
             if archive.read(arc) != payload(source):
                 raise ValueError(f"Outdated or incorrectly encoded ZIP entry: {arc}")
+        if archive.read("version.json") != version_entry():
+            raise ValueError("Outdated version.json entry")
+    # 站点根目录的 version.json 供启动检查：版本号 + zip 校验信息
+    site_version = ROOT / "version.json"
+    if site_version.is_file():
+        info = json.loads(site_version.read_text(encoding="utf-8"))
+        data = Path(path).read_bytes()
+        if (info.get("version") != package_version()
+                or info.get("zip_sha256") != hashlib.sha256(data).hexdigest()
+                or info.get("zip_size") != len(data)):
+            raise ValueError("Outdated site version.json; rebuild the package")
 
 
 def build(path):
@@ -64,8 +93,19 @@ def build(path):
                 info.create_system = 0
                 info.external_attr = 0x20
                 archive.writestr(info, payload(source), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-        verify(tmp)
+            info = zipfile.ZipInfo("version.json", date_time=(1980, 1, 1, 0, 0, 0))
+            info.create_system = 0
+            info.external_attr = 0x20
+            archive.writestr(info, version_entry(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
         tmp.replace(path)
+        data = path.read_bytes()
+        site_info = {"version": package_version(),
+                     "zip_sha256": hashlib.sha256(data).hexdigest(),
+                     "zip_size": len(data)}
+        (ROOT / "version.json").write_text(
+            json.dumps(site_info, ensure_ascii=False, indent=2) + "\n",
+            encoding="utf-8")
+        verify(path)
     finally:
         if tmp.exists():
             tmp.unlink()

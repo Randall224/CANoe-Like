@@ -1,3 +1,4 @@
+import hashlib
 import importlib.util
 import io
 import json
@@ -24,6 +25,7 @@ def package_files(tag, extra=None, drop=()):
         "bridge/self_update.py": ("# updater %s\n" % tag).encode() * 8,
         "bridge/old_only.py": ("# old %s\n" % tag).encode() * 8,
         "docs/SESSION_ASC.md": ("# docs %s\n" % tag).encode() * 8,
+        "version.json": json.dumps({"version": tag}).encode(),
     }
     for name in drop:
         files.pop(name, None)
@@ -41,19 +43,28 @@ def make_zip(files):
 
 
 class FakeSite:
-    def __init__(self, body, etag='"v2"', fail=False):
+    """站点替身：/version.json 小文件 + /bridge.zip。version 由 etag 去引号。"""
+
+    def __init__(self, body, etag='"v2"', fail=False, bad_version=False):
         self.body, self.etag, self.fail = body, etag, fail
+        self.bad_version = bad_version
         self.methods = []
+        self.urls = []
 
     def __call__(self, method, url, headers, timeout):
         self.methods.append(method)
+        self.urls.append(url)
         if self.fail:
             raise OSError("network down")
-        if headers.get("If-None-Match") == self.etag:
-            return 304, {"etag": self.etag}, b"", url
-        resp_headers = {"etag": self.etag, "content-length": str(len(self.body)),
-                        "content-type": "application/zip"}
-        return 200, resp_headers, (b"" if method == "HEAD" else self.body), url
+        if url.endswith("/version.json"):
+            if self.bad_version:
+                return 200, {"content-type": "application/json"}, b"not json", url
+            info = {"version": self.etag.strip('"'),
+                    "zip_sha256": hashlib.sha256(self.body).hexdigest(),
+                    "zip_size": len(self.body)}
+            return 200, {"content-type": "application/json"}, \
+                json.dumps(info).encode(), url
+        return 200, {"content-type": "application/zip"}, self.body, url
 
 
 class SelfUpdateTests(unittest.TestCase):
@@ -67,7 +78,7 @@ class SelfUpdateTests(unittest.TestCase):
             path.write_bytes(data)
         # 上一版清单与本地一致（含之后会被删掉的 old_only.py）
         (self.root / ".update-state.json").write_text(json.dumps({
-            "etag": '"v1"', "sha256": "old", "size": 1,
+            "version": "v1", "sha256": "old", "size": 1,
             "files": sorted(self.old)}), encoding="utf-8")
         # 用户自己的文件，任何情况下都不能动
         (self.root / "my.dbc").write_bytes(b"user dbc")
@@ -96,18 +107,30 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertFalse((self.root / "bridge/old_only.py").exists())
         self.assert_user_files_kept()
         state = json.loads((self.root / ".update-state.json").read_text())
-        self.assertEqual(state["etag"], '"v2"')
+        self.assertEqual(state["version"], "v2")
         self.assertEqual(state["files"], sorted(new))
         self.assertFalse((self.root / ".update-journal.json").exists())
         self.assertEqual(list(self.root.glob(".update-*")), [
             self.root / ".update-state.json"])
 
-    def test_unchanged_etag_does_not_download_zip(self):
+    def test_same_version_only_fetches_version_file(self):
         body = make_zip(package_files("v1"))
         site = FakeSite(body, etag='"v1"')
-        status, _ = self_update.update_package(self.root, fetcher=site)
+        status, msg = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
-        self.assertEqual(site.methods, ["HEAD"])  # 条件请求 304，不下 zip
+        self.assertIn("版本 v1，已是最新", msg)
+        # 只拉小版本文件，不查 zip、不下载
+        self.assertEqual(len(site.urls), 1)
+        self.assertTrue(site.urls[0].endswith("/version.json"))
+
+    def test_bad_version_file_falls_back(self):
+        site = FakeSite(make_zip(package_files("v2")), bad_version=True)
+        status, msg = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "offline")
+        self.assertIn("现有版本", msg)
+        self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
+                         self.old["bridge/manager.py"])
+        self.assert_user_files_kept()
 
     def test_offline_keeps_existing_version(self):
         status, msg = self_update.update_package(
@@ -189,18 +212,12 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertFalse((self.root / "bridge/added.py").exists())
         self.assertFalse((self.root / ".update-journal.json").exists())
 
-    def test_first_run_same_content_only_records_state(self):
+    def test_first_run_same_version_no_download(self):
         (self.root / ".update-state.json").unlink()
         site = FakeSite(make_zip(self.old), etag='"v1"')
         status, _ = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
-        state = json.loads((self.root / ".update-state.json").read_text())
-        self.assertEqual(state["etag"], '"v1"')
-        # 第二次启动条件请求即确认最新，不再下载
-        site2 = FakeSite(make_zip(self.old), etag='"v1"')
-        status, _ = self_update.update_package(self.root, fetcher=site2)
-        self.assertEqual(status, "current")
-        self.assertEqual(site2.methods, ["HEAD"])
+        self.assertEqual(len(site.urls), 1)  # 本地 version.json 一致，不下载
 
     def test_source_checkout_skipped(self):
         (self.root / ".git").mkdir()

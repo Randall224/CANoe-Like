@@ -2,8 +2,8 @@
 # -*- coding: utf-8 -*-
 """启动时把整个工具包（含 bridge 本身）自动同步到官方最新版。
 
-只从官方站点下载 bridge.zip：先用 ETag/Last-Modified 条件请求判断变化，
-没变不下载；变了才下载，校验条目白名单与关键文件后才同步增删改。
+启动只拉官方站点的小版本文件 version.json 比对版本号：一致不下载
+直接启动；不一致才下载 bridge.zip，校验哈希/条目白名单/关键文件后同步增删改。
 只管理包内已知路径，用户自己的文件（DBC、日志、配置等）保留不动；
 只删除上一版包清单里有、新版没有的文件。替换前备份并写日志，
 任一步失败自动回退旧版；离线或校验不过直接用现有版本，不影响启动。
@@ -31,15 +31,17 @@ from urllib.parse import urlparse
 
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 ZIP_PATH = "/bridge.zip"
+VERSION_PATH = "/version.json"
+VERSION_NAME = "version.json"
 STATE_NAME = ".update-state.json"
 JOURNAL_NAME = ".update-journal.json"
 MAX_ZIP_BYTES = 8 * 1024 * 1024
 MAX_ENTRIES = 200
 MAX_ENTRY_BYTES = 10 * 1024 * 1024
 MAX_TOTAL_BYTES = 32 * 1024 * 1024
-REQUIRED = ("CANoe-Like.bat", "app/index.html", "bridge/manager.py",
+REQUIRED = ("CANoe-Like.bat", "version.json", "app/index.html", "bridge/manager.py",
             "bridge/can_bridge.py", "bridge/self_update.py")
-_ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
+_ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|version\.json|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
                        r"(/[A-Za-z0-9_.\-]+)*)$")
 # 首次更新时上一版包的清单（之后以 .update-state.json 记录的清单为准），
 # 删除只发生在这个清单与新包的差集里，用户文件永远不在删除范围。
@@ -262,12 +264,23 @@ def _is_package_layout(root):
             and not (root / ".git").exists())
 
 
-def update_package(root, timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN):
-    """检查并同步整个工具包。返回 (status, message)。
+def _local_version(root, state):
+    data = _read_json(Path(root) / VERSION_NAME)
+    version = data.get("version")
+    if isinstance(version, str) and version:
+        return version
+    version = state.get("version")
+    return version if isinstance(version, str) and version else None
 
-    status: "updated" 已更新 / "current" 已是最新 / "offline" 失败用现有版 /
-    "skipped" 非解压包布局跳过。fetcher 可注入以便测试：
-    fetcher(method, url, headers, timeout) -> (status, headers小写, body, final_url)。
+
+def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN):
+    """按版本号检查并同步整个工具包。返回 (status, message)。
+
+    启动只拉小版本文件比对：一致直接启动（不查 zip、不下载）；
+    不一致才下载 zip，校验 sha256/大小后同步。status: "updated" /
+    "current" / "offline" 失败用现有版 / "skipped" 非解压包布局。
+    fetcher 可注入：fetcher(method, url, headers, timeout) ->
+    (status, headers小写, body, final_url)。
     """
     root = Path(root)
     recovered = _recover(root)
@@ -275,8 +288,10 @@ def update_package(root, timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN):
     if not _is_package_layout(root):
         return "skipped", prefix + "非解压包目录，跳过自动更新"
     fetch = fetcher or _fetch
-    url = origin.rstrip("/") + ZIP_PATH
     state = _read_json(root / STATE_NAME)
+    local = _local_version(root, state)
+    # 版本检查短超时：已是最新/离线时快速放行不卡启动；
+    # 真有新版下载 zip 时才给较长时限。
     deadline = time.monotonic() + timeout
 
     def remaining():
@@ -285,67 +300,80 @@ def update_package(root, timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN):
             raise UpdateError("更新超时")
         return left
 
-    validators = {}
-    if state.get("etag"):
-        validators["If-None-Match"] = state["etag"]
-    if state.get("last_modified"):
-        validators["If-Modified-Since"] = state["last_modified"]
     try:
-        status, headers, _body, final_url = fetch("HEAD", url, validators, remaining())
+        status, _headers, body, final_url = fetch(
+            "GET", origin.rstrip("/") + VERSION_PATH, {}, remaining())
         _check_final_url(final_url, origin)
-        if status == 304:
-            return "current", prefix + "已是最新版"
         if status != 200:
-            raise UpdateError("HTTP %s" % status)
-        if state and headers.get("etag") and headers["etag"] == state.get("etag"):
-            return "current", prefix + "已是最新版"
-        if (state and headers.get("last-modified")
-                and headers["last-modified"] == state.get("last_modified")
-                and headers.get("content-length")
-                and str(headers["content-length"]) == str(state.get("size"))):
-            return "current", prefix + "已是最新版"
-        status, headers, body, final_url = fetch("GET", url, validators, remaining())
-        _check_final_url(final_url, origin)
-        if status == 304:
-            return "current", prefix + "已是最新版"
-        if status != 200:
-            raise UpdateError("HTTP %s" % status)
+            raise UpdateError("版本文件 HTTP %s" % status)
+        if len(body) > 64 * 1024:
+            raise UpdateError("版本文件大小异常")
+        info = json.loads(body.decode("utf-8"))
+        if not isinstance(info, dict):
+            raise UpdateError("版本文件格式异常")
+        remote = info.get("version")
+        zip_sha = info.get("zip_sha256")
+        zip_size = info.get("zip_size")
+        if not (isinstance(remote, str) and 0 < len(remote) <= 64
+                and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9.\-_]*", remote)):
+            raise UpdateError("版本号异常")
+        if not (isinstance(zip_sha, str)
+                and re.fullmatch(r"[0-9a-f]{64}", zip_sha)):
+            raise UpdateError("版本文件校验信息异常")
+        if not (isinstance(zip_size, int) and 1024 <= zip_size <= MAX_ZIP_BYTES):
+            raise UpdateError("版本文件大小信息异常")
     except Exception as exc:
-        return "offline", prefix + "自动更新失败（%s），使用现有版本" % exc
+        shown = local or "未知"
+        return "offline", prefix + "版本 %s，检查更新失败（%s），使用现有版本" % (shown, exc)
 
-    digest = _sha256(body)
+    if local == remote:
+        return "current", prefix + "版本 %s，已是最新" % remote
+
+    try:
+        deadline = time.monotonic() + download_timeout
+        status, _headers, body, final_url = fetch(
+            "GET", origin.rstrip("/") + ZIP_PATH, {}, remaining())
+        _check_final_url(final_url, origin)
+        if status != 200:
+            raise UpdateError("更新包 HTTP %s" % status)
+        if len(body) != zip_size or _sha256(body) != zip_sha:
+            raise UpdateError("更新包校验不一致")
+    except Exception as exc:
+        shown = local or "未知"
+        return "offline", prefix + "版本 %s，更新到 %s 失败（%s），使用现有版本" % (
+            shown, remote, exc)
+
     stage = None
     try:
         stage = Path(tempfile.mkdtemp(prefix=".update-stage-", dir=str(root)))
         new_files = _validate_and_extract(body, stage)
+        staged_version = _read_json(stage / VERSION_NAME).get("version")
+        if staged_version != remote:
+            raise UpdateError("更新包版本号与版本文件不一致")
         old_files = state.get("files") or list(BASELINE_FILES)
         applied = _apply(root, stage, new_files, old_files)
     except Exception as exc:
-        return "offline", prefix + "自动更新失败（%s），已回退现有版本" % exc
+        shown = local or "未知"
+        return "offline", prefix + "版本 %s，更新失败（%s），已回退现有版本" % (shown, exc)
     finally:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
-    new_state = {"version": 1, "origin": origin, "sha256": digest,
-                 "size": len(body), "files": new_files,
+    new_state = {"version": remote, "origin": origin, "sha256": zip_sha,
+                 "size": zip_size, "files": new_files,
                  "updated_at": int(time.time())}
-    if headers.get("etag"):
-        new_state["etag"] = headers["etag"]
-    if headers.get("last-modified"):
-        new_state["last_modified"] = headers["last_modified"]
     try:
         _write_json_atomic(root / STATE_NAME, new_state)
     except OSError:
         pass
     if applied:
-        return "updated", prefix + "已自动更新到最新版"
-    return "current", prefix + "已是最新版"
-
+        return "updated", prefix + "已自动更新到版本 %s" % remote
+    return "current", prefix + "版本 %s，已是最新" % remote
 
 def main(argv=None):
     ap = argparse.ArgumentParser(description="CANoe Like 全自动更新")
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent),
                     help="解压包根目录")
-    ap.add_argument("--timeout", type=float, default=10.0)
+    ap.add_argument("--timeout", type=float, default=2.5)
     args = ap.parse_args(argv)
     if os.environ.get("CANOE_NO_UPDATE") == "1" or os.environ.get("CANOE_SKIP_UPDATE_ONCE") == "1":
         print("  自动更新: 已跳过（--no-update）")

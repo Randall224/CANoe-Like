@@ -70,7 +70,6 @@ if not exist "bridge\can_bridge.py" goto :no_unzip
 if not exist "bridge\launcher_check.py" goto :no_unzip
 if not exist "bridge\periodic_tx.py" goto :no_unzip
 if not exist "bridge\bitrate.py" goto :no_unzip
-if not exist "bridge\page_sync.py" goto :no_unzip
 if not exist "bridge\self_update.py" goto :no_unzip
 if "%PAGE_URL%"=="http://127.0.0.1:8766/" (
     if not exist "app\index.html" if not exist "index.html" goto :no_local_page
@@ -132,9 +131,9 @@ if "%UPDATE_CODE%"=="10" goto :reexec_updated
 :update_done
 if not defined PY_EXE goto :deps_missing
 :py_ready
-"%PY_EXE%" -X utf8 -B "bridge\launcher_check.py" --report
-if errorlevel 1 goto :deps_missing
 if defined CHECK_ONLY (
+    "%PY_EXE%" -X utf8 -B "bridge\launcher_check.py" --report
+    if errorlevel 1 goto :deps_missing
     set "EXIT_CODE=0"
     goto :finish
 )

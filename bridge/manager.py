@@ -55,10 +55,6 @@ if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from bitrate import DEFAULT_BITRATE, BitrateError, bus_bitrate_kwargs, parse_bitrate
 try:
-    import page_sync
-except Exception:  # 同步模块缺失时退化为只用打包自带页面
-    page_sync = None
-try:
     from driver_errors import classify_open_error, is_virtual_device
 except Exception:  # 兜底：文件缺失时退化成原样显示错误
     def classify_open_error(detail):
@@ -649,10 +645,9 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
             self._send(404, {"ok": False, "error": "not found"})
             return
-        if page_sync is not None:
-            static_root = page_sync.static_dir(ROOT, use_cache=self.server.use_page_cache)
-        else:
-            static_root = ROOT / "app" if (ROOT / "app" / "index.html").is_file() else ROOT
+        # 只托管打包自带页面（app/，源码目录为根目录）；旧 .page-cache 不再使用，
+        # 避免旧缓存遮住全量更新后的新版页面。
+        static_root = ROOT / "app" if (ROOT / "app" / "index.html").is_file() else ROOT
         static_root = static_root.resolve()
         target = (static_root / rel).resolve()
         try:
@@ -680,7 +675,7 @@ def main():
     ap.add_argument("--record-console", action="store_true", help="仅本机页面，终端授权当前会话的 ASC 接收录制")
     ap.add_argument("--demo-only", action="store_true", help="仅演示，不枚举设备")
     ap.add_argument("--no-update", action="store_true",
-                    help="不自动更新（页面与 bridge），直接用本地现有版本（忽略同步缓存）")
+                    help="不自动更新，直接用本地现有版本")
     ap.add_argument("--private-parent", help="仅 Linux 录制终端的私有目录")
     args = ap.parse_args()
     if args.record_console and (args.host != "127.0.0.1" or args.page_url or
@@ -689,12 +684,8 @@ def main():
     if args.private_parent and (not (args.record_console or args.demo_only) or sys.platform != "linux"):
         ap.error("private parent only supported on Linux with recording console or Demo")
 
-    # 全量自动更新（含 bridge）由 CANoe-Like.bat 在启动管理器前完成；
-    # 这里再快速同步官方最新页面到本机缓存，本机页面（含录制）即为最新版。
-    # 失败/离线保留本地旧版。在线页面本身即最新，无需同步。
-    no_update = args.no_update or os.environ.get("CANOE_NO_UPDATE") == "1"
-    page_is_online = bool(args.page_url) and urlparse(args.page_url).hostname not in (
-        "127.0.0.1", "localhost")
+    # 更新只做一次：全量自动更新（含页面与 bridge）由 CANoe-Like.bat
+    # 在启动管理器前完成，这里不再单独联网同步页面。
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
     except OSError as exc:
@@ -714,7 +705,6 @@ def main():
         # Both HTTP and the child WS admission list are local-only in this mode.
         httpd.origins = {"http://" + h for h in local_hosts}
     httpd.demo_only = args.demo_only
-    httpd.use_page_cache = not no_update
     httpd.mgr = BridgeProc(args.ws_port, httpd.origins)
     httpd.mgr.record_console = args.record_console
     httpd.mgr.record_parent = args.private_parent
@@ -727,10 +717,6 @@ def main():
                 signal.signal(sig, lambda *_a: sys.exit(0))
             except Exception:
                 pass
-    if page_sync is not None and not no_update and not page_is_online and not args.demo_only:
-        _status, message = page_sync.sync_page(ROOT)
-        print("  页面同步: %s" % message, flush=True)
-
     url = "http://127.0.0.1:%d/" % args.port
     print("CANoe Like bridge manager %s" % VERSION)
     print("  页面/API: %s" % url)
@@ -740,7 +726,7 @@ def main():
     print("  按 Ctrl+C 退出（会自动停止桥接）")
     browser_timer = None
     if args.open_browser:
-        browser_timer = threading.Timer(0.8, webbrowser.open, args=[args.page_url or url])
+        browser_timer = threading.Timer(0.05, webbrowser.open, args=[args.page_url or url])
         browser_timer.daemon = True
         browser_timer.start()
     try:
