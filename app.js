@@ -314,7 +314,8 @@
       var color = PALETTE[idx++ % PALETTE.length];
       html.push('<div class="sel-sig-card' + (item.visible ? '' : ' off') + '" data-key="' + escapeHtml(item.key) + '">' +
         '<div class="sel-sig-top"><span class="nm"><i style="background:' + color + '"></i>' + escapeHtml(signalLabel(item.sig)) + '</span>' +
-        '<button class="eye-btn" data-eye="' + escapeHtml(item.key) + '">' + (item.visible ? '显示' : '隐藏') + '</button></div>' +
+        '<button class="eye-btn" data-eye="' + escapeHtml(item.key) + '">' + (item.visible ? '显示' : '隐藏') + '</button>' +
+        '<button class="del-btn" data-del="' + escapeHtml(item.key) + '" title="删除该信号（等同于在左栏取消勾选）" aria-label="删除信号 ' + escapeHtml(signalLabel(item.sig)) + '">×</button></div>' +
         '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + escapeHtml(item.msg.name) + '</div>' +
         '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(f ? Parsers.formatValue(item.sig, v) : '--') + '</b></span>' +
         '<span>Min <b>' + escapeHtml(stats.min) + '</b></span><span>Max <b>' + escapeHtml(stats.max) + '</b></span></div></div>');
@@ -2249,17 +2250,24 @@
     { cat: '文件与数据库', title: '只读 CLP 分页回放', keys: '分页 大文件', body:
       '断开总线，用「导入数据」打开单个 CLP。使用 HTTPS 或本机回环页面，浏览器须支持 Web Crypto。按页校验，未读页尚未验证。<br>用「原序号」定位，或逐帧查看。导入匹配的 DBC/SYM 后一次分析一个信号。短窗口受读取预算限制，请看范围提示。点「返回工作台」恢复普通视图。' },
     { cat: '回放与分析', title: '控制播放进度', keys: '暂停 倍速 replay 控制栏 模式 动画', body:
-      '控制栏左端可切换「录制」和「回放」。连接时默认显示录制，导入或断开后显示回放。手动切换只换控件，点旁边的状态可回到运行中的任务。<br>选择「速度」，点「播放」。同一按钮变为「暂停」，再点「继续播放」从原处接着看。「停止」回到起点。「动画」按设定间隔推进。拖动进度条粗定位，用「单步」细查。选择「日志通道」时留意曲线使用哪一路，同一 ID 在不同通道可能含义不同。' },
+      '控制栏左端可切换「录制」和「回放」。连接时默认显示录制，导入或断开后显示回放。手动切换只换控件，点旁边的状态可回到运行中的任务。<br>选择「速度」，点「播放」。同一按钮变为「暂停」，再点「继续播放」从原处接着看。「停止」回到起点。「动画」按设定间隔推进。用「单步」逐帧细查；速度选「全部数据」可一次呈现整段（普通回放没有进度滑块）。选择「日志通道」时留意曲线使用哪一路，同一 ID 在不同通道可能含义不同。' },
     { cat: '回放与分析', title: '看波形与游标', keys: 'graphics 缩放 曲线 光标', body:
       '展开报文并选择信号。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
     { cat: '回放与分析', title: '从接收列表定位原始帧', keys: 'trace receive 跳转 书签', body:
       '即使没有启动录制，正常断开后也可回放当前会话最近最多 30 万帧的临时缓存，刷新页面即丢失。<br>检查单次变化时用逐帧列表，查看各 ID 最新值时用按 ID 覆盖。「布局 → 列表跟随播放」控制滚动。普通离线日志或断开后的冻结记录可从逐帧行定位波形，用书签回到具体记录。「A → 逐帧」定位信号通道上不晚于游标 A 的最后一帧。切换数据源后书签不沿用。' },
+    { cat: '回放与分析', title: '用 Filter 只看指定信号的值', keys: 'filter 过滤 筛选 方案 信号值 receive', body:
+      '<b>Filter 只影响「接收」列表</b>（离线回放与实时总线都可用），不改波形、中栏卡片、书签或导出的 ASC。<br>' +
+      '① 点「接收」标题栏的 <b>Filter</b> 打开管理窗口：拖动标题栏可移动窗口，拖右下角可调整大小；<br>' +
+      '② 报文默认折叠，点 <code>▸</code> 展开信号（竖排、带 DBC 注释，鼠标停在信号名上可看长度、起始位、字节序、因子/偏移与范围）；搜索框按 ID / 报文名 / 信号名过滤，命中信号时自动展开并高亮，<code>×</code> 清空；<br>' +
+      '③ 勾选需要的信号，填方案名（如 <code>Filter1</code>），点 <b>启动 Filter</b>：接收列表变为一行一个 <code>Time / 通道 / 信号 = 值</code>（如 <code>SON_FuelLevel_D = OFF (0)</code>），点时间仍可定位波形；Time / 通道 两列可拖动表头分隔线调宽（双击恢复默认）；<br>' +
+      '④ 可保存多套方案，在 <b>Filter 方案 ▾</b> 下拉中点选即切换启用，每项末尾 <code>×</code> 删除；<b>新建</b> 清空勾选建新方案，<b>覆盖保存</b> 把当前勾选与名称写回下拉选中的方案；<br>' +
+      '⑤ 点 <b>停用 Filter</b> 或 Filter 按钮旁的 <code>×</code> 恢复显示全部报文，已保存方案不删。方案存在浏览器本标签页，刷新保留、关闭标签页清除。' },
     { cat: '总线与收发', title: '连接双通道，检查接收', keys: 'live 实时 RX demo', body:
       '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
       '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。用「停止周期」停止，也可点底栏「停止全部周期」。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
-      '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后点顶栏「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
+      '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后，在常驻栏左端切到「录制」再点「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
     { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
       '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖，取消后保持连接可重试。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
     { cat: '日志转换', title: '互转 ASC、PCAN TRC 与 candump LOG', keys: '格式转换 转档 convert', body:
@@ -2275,7 +2283,7 @@
     { cat: '常见问题', title: '能看到字节却没有曲线', keys: '空白 缺点 信号', body:
       '先检查是否选中波形和信号，再核对通道、数据库 ID、标准或扩展帧及实际数据长度。左栏来自数据库，未定义的 ID 只看原始帧。CLP 中超出帧尾的信号留空。' },
     { cat: '范围与隐私', title: '文件留在本机', keys: '限制 安全 Windows', body:
-      '本手册面向 Classic CAN（每帧最多 8 字节）。日志、数据库在浏览器本地处理，普通日志整份载入，较大文件会占用更多内存。后台录制由本机桥接写入私有目录，网页不能指定写入位置。<br>本轮验证使用 Linux、Chromium 和软件 Demo，未验证 Windows 真机、实体总线或商业工具互通。' }
+      '本手册面向 Classic CAN（每帧最多 8 字节）。日志、数据库在浏览器本地处理，普通日志整份载入，较大文件会占用更多内存。后台录制由本机桥接写入私有目录，网页不能指定写入位置。<br>普通回放与实时 Demo 在 Windows / Edge 验证过；本机写盘录制（Windows 私有目录与 ACL 校验）、实体 CAN 总线与商业工具互通尚未验收。' }
   ];
   var chapters = Array.from(new Set(HELP.map(function (e) { return e.cat; })));
   var helpChapter = chapters[0];
@@ -2724,9 +2732,11 @@
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
       if (!$('helpDialog').classList.contains('hidden')) { closeHelp(); return; }
+      if ($('filterDialog').open) return;
       if (document.querySelector('.dd.open')) return;   // 先收起下拉菜单，不直接退出全屏
       if (document.querySelector('.graphics-panel').classList.contains('focused')) setFocusMode(false);
     });
+
     $('chipA').onclick = function () { view.toggleCursorMode('A'); };
     $('chipB').onclick = function () { view.toggleCursorMode('B'); };
     $('btnFit').onclick = function () { view.zoomReset(); };   // 全域适应：时间轴 + 纵轴一起复位
@@ -2772,6 +2782,7 @@
     // 鼠标移出菜单（按钮 + 弹出面板）才收起；按钮与面板间有 3px 间隙，
     // 用短延时兜住"从按钮移到面板"的那一瞬间，面板里的 mousemove 会清掉这个延时
     Array.prototype.forEach.call(document.querySelectorAll('.dd'), function (d) {
+      if (d.id === 'ddFilterSchemes') return;   // 方案下拉靠点外部/关闭收起，避免点击项时误关
       var leaveTimer = null;
       d.addEventListener('mousemove', function () { clearTimeout(leaveTimer); });
       d.addEventListener('mouseleave', function () {
@@ -2782,6 +2793,7 @@
       });
     });
     Array.prototype.forEach.call(document.querySelectorAll('.dd-btn'), function (btn) {
+      if (btn.closest('.dd').id === 'ddFilterSchemes') return;   // 方案下拉独立控制
       btn.setAttribute('aria-expanded', 'false');
       btn.onkeydown = function (e) {
         if (e.key !== 'ArrowDown') return;
@@ -2836,6 +2848,28 @@
       $('helpNav').appendChild(btn);
     });
     $('helpClose').onclick = closeHelp;
+    // 工具说明窗口：拖动标题栏移动（关闭再打开保持位置）
+    (function () {
+      var modal = $('helpDialog'), box = modal.querySelector('.help-box'), head = box.querySelector('.modal-head');
+      var dragging = false, sx = 0, sy = 0, tx = 0, ty = 0;
+      head.addEventListener('mousedown', function (e) {
+        if (e.target.closest('button')) return;
+        var m = /translate\((-?[\d.]+)px,\s*(-?[\d.]+)px\)/.exec(box.style.transform || '');
+        tx = m ? parseFloat(m[1]) : 0; ty = m ? parseFloat(m[2]) : 0;
+        sx = e.clientX - tx; sy = e.clientY - ty;
+        dragging = true;
+        e.preventDefault();
+      });
+      document.addEventListener('mousemove', function (e) {
+        if (!dragging) return;
+        var maxX = Math.max(0, (window.innerWidth - box.offsetWidth) / 2);
+        var maxY = Math.max(0, (window.innerHeight - box.offsetHeight) / 2);
+        tx = Math.max(-maxX, Math.min(maxX, e.clientX - sx));
+        ty = Math.max(-maxY, Math.min(maxY, e.clientY - sy));
+        box.style.transform = 'translate(' + tx + 'px, ' + ty + 'px)';
+      });
+      document.addEventListener('mouseup', function () { dragging = false; });
+    })();
     $('helpDialog').addEventListener('mousedown', function (e) {
       if (e.target.id === 'helpDialog') closeHelp();
     });
@@ -3004,6 +3038,8 @@
       if (e.target.matches('input[data-pick]')) togglePick(e.target.dataset.pick);
     });
     $('selSignals').addEventListener('click', function (e) {
+      var del = e.target.closest('.del-btn');
+      if (del) { togglePick(del.dataset.del); return; }
       var eye = e.target.closest('.eye-btn');
       if (!eye) return;
       var item = state.selectedSigs.get(eye.dataset.eye);
@@ -3086,6 +3122,344 @@
   var rxRowEls = new Map(), rxLastOrderLen = 0;   // 覆盖模式行元素缓存，避免每 tick 全表 querySelector
   var rxChronEnd = 0, rxChronSource = null, rxTxTotal = 0;
   var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
+  // Receive Filter 状态（作用于 Receive 显示，不影响波形/中栏/导出）
+  var RX_FILTER_STORE = 'canoeLike.rxFilters';
+  var rxFilter = { schemes: [], active: '', selected: '' };
+  var filterChecked = new Set(), filterActiveKeys = new Set(), filterSigs = new Map(), filterSigsDb = null;
+  var filterExpanded = new Set(), filterHits = new Map();
+  var rxFilterHeadOriginal = null, rxFilterRender = { source: null, start: 0, end: 0, rows: 0 };
+
+    // Receive Filter：多套方案、同一时刻启用一套，一行一个信号值（仅影响 Receive）
+    // 状态变量声明在外层 IIFE（见 rxFloor 附近），供 renderReceive 等共用。
+    function closeFilterSchemesMenu() {
+      $('filterSchemesPop').classList.add('hidden');
+      $('filterSchemesBtn').setAttribute('aria-expanded', 'false');
+    }
+    function saveRxFilterStore() {
+      try {
+        sessionStorage.setItem(RX_FILTER_STORE, JSON.stringify({
+          schemes: rxFilter.schemes, active: rxFilter.active
+        }));
+      } catch (_) {}
+    }
+    function loadRxFilterStore() {
+      try {
+        var raw = sessionStorage.getItem(RX_FILTER_STORE);
+        if (!raw) return;
+        var data = JSON.parse(raw);
+        if (!data || !Array.isArray(data.schemes)) return;
+        rxFilter.schemes = data.schemes.filter(function (s) {
+          return s && typeof s.name === 'string' && Array.isArray(s.keys);
+        });
+        rxFilter.active = rxFilter.schemes.some(function (s) { return s.name === data.active; }) ? data.active : '';
+        rxFilter.selected = rxFilter.active;
+      } catch (_) {}
+    }
+    function rxFilterScheme(name) {
+      for (var i = 0; i < rxFilter.schemes.length; i++) if (rxFilter.schemes[i].name === name) return rxFilter.schemes[i];
+      return null;
+    }
+    function nextFilterName() {
+      var n = 1;
+      while (rxFilterScheme('Filter' + n)) n++;
+      return 'Filter' + n;
+    }
+    function buildFilterSigs() {
+      filterSigs = new Map();
+      var db = state.db;
+      filterSigsDb = db;
+      if (!db) return;
+      filterActiveKeys.forEach(function (key) {
+        var bar = key.indexOf('|'), id = Number(key.slice(0, bar)), token = key.slice(bar + 1);
+        if (!Number.isFinite(id)) return;
+        var msg = null;
+        for (var i = 0; i < db.messages.length; i++) if (db.messages[i].id === id) { msg = db.messages[i]; break; }
+        if (!msg || !msg.signals) return;
+        for (var j = 0; j < msg.signals.length; j++) {
+          if (signalToken(msg.signals[j]) === token) {
+            if (!filterSigs.has(id)) filterSigs.set(id, []);
+            filterSigs.get(id).push(msg.signals[j]);
+            break;
+          }
+        }
+      });
+    }
+    function syncFilterUI() {
+      var on = !!rxFilter.active, btn = $('rxFilter'), off = $('rxFilterOff');
+      btn.classList.toggle('active', on);
+      btn.textContent = on ? 'Filter ▾ ' + rxFilter.active : 'Filter';
+      btn.title = on ? 'Filter 已启用（' + rxFilter.active + '）：点击管理方案' : 'Filter：保存多套方案，只显示选中信号的值';
+      off.classList.toggle('hidden', !on);
+      $('rxOverwriteWrap').classList.toggle('hidden', on);
+      $('rxPager').classList.add('hidden');
+      var head = $('rxList').closest('.rx-body').querySelector('.rx-head');
+      if (head) {
+        if (on) {
+          if (!rxFilterHeadOriginal) rxFilterHeadOriginal = head.innerHTML;
+          if (!head.classList.contains('rx-head-filter')) {
+            head.classList.add('rx-head-filter');
+            head.innerHTML =
+              '<span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span>' +
+              '<span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整 通道 列宽（双击恢复默认）"></i></span>' +
+              '<span>信号 = 值</span>';
+          }
+        } else if (rxFilterHeadOriginal && head.classList.contains('rx-head-filter')) {
+          head.classList.remove('rx-head-filter');
+          head.innerHTML = rxFilterHeadOriginal;
+        }
+      }
+      var sch = on ? rxFilterScheme(rxFilter.active) : null;
+      filterActiveKeys = new Set(sch ? sch.keys : []);
+      buildFilterSigs();
+      rxFilterRender.source = null;
+    }
+    function renderFilterSchemes() {
+      var box = $('filterSchemes');
+      if (!rxFilter.schemes.length) {
+        box.innerHTML = '<div class="dd-item" style="color:#8899a8;cursor:default">暂无已保存方案</div>';
+        $('filterSchemesLabel').textContent = 'Filter 方案';
+        return;
+      }
+      $('filterSchemesLabel').textContent = (rxFilter.active ? rxFilter.active : 'Filter 方案') + ' (' + rxFilter.schemes.length + ')';
+      box.innerHTML = rxFilter.schemes.map(function (s) {
+        var mark = s.name === rxFilter.active ? '启用中' : (s.name === rxFilter.selected ? '✓' : '');
+        return '<div class="dd-item filter-scheme-item" data-filter-name="' + escapeHtml(s.name) + '">' +
+          '<span class="fn">' + escapeHtml(s.name) + '</span>' +
+          '<span class="n">' + s.keys.length + ' 信号</span>' +
+          (mark ? '<span class="on">' + mark + '</span>' : '') +
+          '<button class="filter-scheme-del" type="button" title="删除方案 ' + escapeHtml(s.name) + '">×</button></div>';
+      }).join('');
+    }
+    function renderFilterTree() {
+      var db = state.db;
+      if (!db || !db.messages.length) {
+        $('filterTree').innerHTML = '<div class="filter-empty">未加载 DBC / SYM<br>请先在顶部导入数据库</div>';
+        return;
+      }
+      var q = $('filterSearch').value.trim().toLowerCase();
+      filterHits = new Map();
+      var wantId = null, hm = q.match(/^0x([0-9a-f]+)$/);
+      if (hm) wantId = parseInt(hm[1], 16);
+      var msgs = db.messages.filter(function (m) {
+        var sigHits = [];
+        if (q) (m.signals || []).forEach(function (s) {
+          if (signalLabel(s).toLowerCase().indexOf(q) >= 0) sigHits.push(signalToken(s));
+        });
+        if (sigHits.length) filterHits.set(m.id, sigHits);
+        return !q || (wantId != null && m.id % 0x80000000 === wantId) ||
+          hexId(m.id).toLowerCase().indexOf(q) >= 0 ||
+          (m.name || '').toLowerCase().indexOf(q) >= 0 || sigHits.length > 0;
+      });
+      if (!msgs.length) {
+        $('filterTree').innerHTML = '<div class="filter-empty">没有匹配的报文或信号</div>';
+        return;
+      }
+      var html = [];
+      msgs.forEach(function (m) {
+        var sigs = m.signals || [], hits = filterHits.get(m.id);
+        var expanded = filterExpanded.has(m.id) || !!hits;
+        var shown = hits ? sigs.filter(function (s) { return hits.indexOf(signalToken(s)) >= 0; }) : sigs;
+        html.push('<div class="filter-block"><div class="filter-msg">' +
+          '<button class="expand-btn" type="button" data-filter-exp="' + m.id + '" title="展开 / 折叠该报文的信号">' +
+          (expanded ? '▾' : '▸') + '</button>' +
+          '<span class="idc">' + highlight(hexId(m.id), q) + '</span>' +
+          '<span class="nm">' + highlight(m.name || '', q) + '</span>' +
+          '<span class="cnt">' + sigs.length + ' 信号</span></div>');
+        if (expanded) {
+          if (shown.length) {
+            var allOn = shown.every(function (s) { return filterChecked.has(sigKey(m.id, signalToken(s))); });
+            html.push('<label class="filter-sigs-all"><input type="checkbox" data-filter-all="' + m.id + '"' +
+              (allOn ? ' checked' : '') + '> 全选本报文</label>');
+            html.push('<div class="filter-sigs">' + shown.map(function (s) {
+              var key = sigKey(m.id, signalToken(s));
+              var tip = s.name + '（' + s.length + ' bit）\n' +
+                '起始位 ' + s.startBit + ' · ' +
+                (s.byteOrder === 'little' ? 'Intel' : 'Motorola') + (s.signed ? ' 有符号' : ' 无符号') + '\n' +
+                '因子 ' + s.factor + ' / 偏移 ' + s.offset + '\n' +
+                '范围 ' + s.min + ' ~ ' + s.max + (s.unit ? ' ' + s.unit : '') +
+                (s.comment ? '\n注释：' + s.comment : '');
+              return '<div class="filter-sig-row"><label class="filter-sig">' +
+                '<input type="checkbox" data-filter-sig="' + escapeHtml(key) + '"' +
+                (filterChecked.has(key) ? ' checked' : '') + '>' +
+                '<span class="nm" data-tip="' + escapeHtml(tip) + '" data-tipkey="' + escapeHtml(key) + '">' +
+                highlight(s.name, q) + '</span>' +
+                (s.comment ? '<span class="sig-cmt">' + escapeHtml(s.comment) + '</span>' : '') +
+                '</label></div>';
+            }).join('') + '</div>');
+          } else html.push('<div class="filter-empty" style="padding:4px 10px 8px 30px;text-align:left">无信号</div>');
+        }
+        html.push('</div>');
+      });
+      $('filterTree').innerHTML = html.join('');
+    }
+    function stopRxFilter() {
+      if (!rxFilter.active) return;
+      rxFilter.active = '';
+      saveRxFilterStore();
+      syncFilterUI();
+      renderReceive(true);
+      toast('已停用 Filter，Receive 恢复显示全部');
+    }
+    $('rxFilter').onclick = function () {
+      var sch = (rxFilter.selected && rxFilterScheme(rxFilter.selected)) ||
+        (rxFilter.active && rxFilterScheme(rxFilter.active));
+      if (sch) {
+        filterChecked = new Set(sch.keys);
+        rxFilter.selected = sch.name;
+        $('filterName').value = sch.name;
+      } else {
+        filterChecked = new Set();
+        rxFilter.selected = '';
+        $('filterName').value = nextFilterName();
+      }
+      $('filterSearch').value = '';
+      renderFilterTree();
+      renderFilterSchemes();
+      $('filterDialog').showModal();
+    };
+    $('rxFilterOff').onclick = stopRxFilter;
+    $('filterStop').onclick = stopRxFilter;
+    $('filterCancel').onclick = function () { $('filterDialog').close(); };
+    $('filterSearch').oninput = renderFilterTree;
+    $('filterClear').onclick = function () { $('filterSearch').value = ''; renderFilterTree(); $('filterSearch').focus(); };
+    $('filterTree').onclick = function (e) {
+      var btn = e.target.closest && e.target.closest('[data-filter-exp]');
+      if (!btn) return;
+      var id = Number(btn.dataset.filterExp);
+      if (filterExpanded.has(id)) filterExpanded.delete(id); else filterExpanded.add(id);
+      renderFilterTree();
+    };
+    $('filterTree').onchange = function (e) {
+      var el = e.target;
+      if (!el || !el.dataset) return;
+      if (el.dataset.filterAll != null) {
+        var block = el.closest('.filter-block');
+        if (!block) return;
+        Array.prototype.forEach.call(block.querySelectorAll('.filter-sig input'), function (cb) {
+          if (el.checked) filterChecked.add(cb.dataset.filterSig); else filterChecked.delete(cb.dataset.filterSig);
+          cb.checked = el.checked;
+        });
+        return;
+      }
+      if (el.dataset.filterSig != null) {
+        if (el.checked) filterChecked.add(el.dataset.filterSig); else filterChecked.delete(el.dataset.filterSig);
+        var block2 = el.closest('.filter-block'), all = block2 && block2.querySelector('[data-filter-all]');
+        if (all && block2) {
+          var cbs = block2.querySelectorAll('.filter-sig input');
+          all.checked = cbs.length > 0 && Array.prototype.every.call(cbs, function (c) { return c.checked; });
+        }
+      }
+    };
+    $('filterSchemesBtn').onclick = function (e) {
+      e.stopPropagation();
+      var pop = $('filterSchemesPop'), willOpen = pop.classList.contains('hidden');
+      pop.classList.toggle('hidden', !willOpen);
+      $('filterSchemesBtn').setAttribute('aria-expanded', String(willOpen));
+    };
+    if (document.addEventListener) document.addEventListener('keydown', function (e) {
+      if (e.key !== 'Escape') return;
+      if ($('filterDialog').open && !$('filterSchemesPop').classList.contains('hidden')) {
+        closeFilterSchemesMenu();
+        e.stopPropagation();
+      }
+    });
+    if (document.addEventListener) document.addEventListener('mousedown', function (e) {
+      if (!e.target.closest || !e.target.closest('#ddFilterSchemes')) closeFilterSchemesMenu();
+    });
+    $('filterSchemesClose').onclick = function () { closeFilterSchemesMenu(); $('filterSchemesBtn').focus(); };
+    $('filterSchemes').onclick = function (e) {
+      var item = e.target.closest && e.target.closest('.filter-scheme-item');
+      if (!item) return;
+      var name = item.dataset.filterName;
+      if (e.target.closest('.filter-scheme-del')) {
+        rxFilter.schemes = rxFilter.schemes.filter(function (s) { return s.name !== name; });
+        if (rxFilter.selected === name) rxFilter.selected = '';
+        var wasActive = rxFilter.active === name;
+        if (wasActive) rxFilter.active = '';
+        saveRxFilterStore();
+        renderFilterSchemes();
+        if (wasActive) { syncFilterUI(); renderReceive(true); }
+        toast('已删除方案「' + name + '」');
+        return;
+      }
+      var sch = rxFilterScheme(name);
+      if (!sch) return;
+      rxFilter.active = name;
+      rxFilter.selected = name;
+      filterChecked = new Set(sch.keys);
+      $('filterName').value = name;
+      saveRxFilterStore();
+      syncFilterUI();
+      renderFilterTree();
+      renderFilterSchemes();
+      renderReceive(true);
+      closeFilterSchemesMenu();
+      toast('已切换到 Filter「' + name + '」');
+    };
+    $('filterNew').onclick = function () {
+      filterChecked = new Set();
+      rxFilter.selected = '';
+      $('filterName').value = nextFilterName();
+      renderFilterTree();
+      renderFilterSchemes();
+    };
+    $('filterOverwrite').onclick = function () {
+      var target = rxFilter.selected && rxFilterScheme(rxFilter.selected);
+      if (!target) return toast('请先在下拉里选中要覆盖的方案', true);
+      var name = $('filterName').value.trim() || target.name;
+      if (name !== target.name && rxFilterScheme(name)) return toast('已有同名方案「' + name + '」', true);
+      var prev = target.name;
+      target.name = name;
+      target.keys = Array.from(filterChecked);
+      if (rxFilter.active === prev) rxFilter.active = name;
+      rxFilter.selected = name;
+      saveRxFilterStore();
+      renderFilterSchemes();
+      if (rxFilter.active) { syncFilterUI(); renderReceive(true); }
+      toast('已覆盖保存「' + name + '」');
+    };
+    $('filterApply').onclick = function () {
+      if (!filterChecked.size) return toast('请先勾选至少一个信号', true);
+      var name = $('filterName').value.trim() || nextFilterName();
+      var keys = Array.from(filterChecked);
+      var sch = rxFilterScheme(name);
+      if (sch) sch.keys = keys;
+      else { sch = { name: name, keys: keys }; rxFilter.schemes.push(sch); }
+      rxFilter.active = name;
+      rxFilter.selected = name;
+      saveRxFilterStore();
+      renderFilterSchemes();
+      syncFilterUI();
+      $('filterDialog').close();
+      renderReceive(true);
+      toast('已启动 Filter「' + name + '」：Receive 只显示所选信号的值');
+    };
+    // 拖动标题栏移动 Filter 弹窗（与右下角 resize 共存）
+    (function () {
+      var dlg = $('filterDialog'), bar = $('filterDrag');
+      var dragging = false, ox = 0, oy = 0;
+      bar.addEventListener('mousedown', function (e) {
+        if (e.target.closest('button')) return;
+        var r = dlg.getBoundingClientRect();
+        dlg.style.margin = '0';
+        dlg.style.left = r.left + 'px';
+        dlg.style.top = r.top + 'px';
+        ox = e.clientX - r.left;
+        oy = e.clientY - r.top;
+        dragging = true;
+        e.preventDefault();
+      });
+      if (document.addEventListener) {
+        document.addEventListener('mousemove', function (e) {
+          if (!dragging) return;
+          dlg.style.left = Math.max(0, Math.min(window.innerWidth - 80, e.clientX - ox)) + 'px';
+          dlg.style.top = Math.max(0, Math.min(window.innerHeight - 40, e.clientY - oy)) + 'px';
+        });
+        document.addEventListener('mouseup', function () { dragging = false; });
+      }
+      $('filterDialogClose').onclick = function () { dlg.close(); };
+    })();
+    loadRxFilterStore();
   function clampNum(v, lo, hi) { return Math.max(lo, Math.min(hi, v)); }
   function rightCell(id) {
     return id === 'image' ? $('viewImage') : id === 'receive' ? $('viewReceive') : $('viewTransmit');
@@ -3549,7 +3923,7 @@
     view.scheduleRender();
   }
   function locateWave(f) {
-    if (state.live.on || rxOverwrite) return;
+    if (state.live.on || (rxOverwrite && !rxFilter.active)) return;
     var match = traceMatch(f);
     if (match.error) return toast(match.error, true);
     showTracePin(f, match);
@@ -3573,7 +3947,7 @@
   }
   function locateRow(f) {
     if (state.live.on) return;
-    if (rxOverwrite) return toast('请先在 Receive 取消「按 ID 覆盖」', true);
+    if (rxOverwrite && !rxFilter.active) return toast('请先在 Receive 取消「按 ID 覆盖」', true);
     if (!f) return toast('游标 A 之前没有该通道的帧', true);
     var rid = rxIds.get(f);
     var row = rid && $('rxList').querySelector('[data-rid="' + rid + '"]');
@@ -3626,10 +4000,11 @@
     var list = $('rxList');
     if (!list) return;
     // 逐帧模式下鼠标在列表里时暂停自动重建，否则刚点的 + 会被新帧顶掉；
-    // 覆盖模式是原地更新，不影响点击，所以照常刷新。
-    if (!force && !rxOverwrite && list.matches(':hover')) return;
+    // 覆盖模式与 Filter 模式是原地/增量更新，不影响点击，所以照常刷新。
+    if (!force && !rxOverwrite && !rxFilter.active && list.matches(':hover')) return;
     var all = state.frames || [], end = rxFrameEnd();
-    if (rxOverwrite) {
+    if (rxFilter.active) renderReceiveFilter(list, all, end, force);
+    else if (rxOverwrite) {
       rxFrameById.clear(); rxExpanded.clear();
       renderReceiveOverwrite(list, all, end);
     } else renderReceiveFrames(list, all, end);
@@ -3641,13 +4016,94 @@
         rx += ch.rxWindow; tx += ch.txWindow;
         totalRx += ch.rxSeen; totalTx += ch.txSeen;
       });
-      var prefix = rxOverwrite ? rxOrder.length + ' IDs' : list.querySelectorAll('.rx-row').length + ' 行';
-      if (selected) prefix = selected.label + (rxPageCache ? ' · ' + rxPageCache.total + ' IDs' : '');
+      var prefix = rxFilter.active ? list.querySelectorAll('.rx-row').length + ' 个信号值' :
+        rxOverwrite ? rxOrder.length + ' IDs' : list.querySelectorAll('.rx-row').length + ' 行';
+      if (selected && !rxFilter.active) prefix = selected.label + (rxPageCache ? ' · ' + rxPageCache.total + ' IDs' : '');
       $('rxMeta').textContent = prefix + ' ｜ 缓冲 RX ' + rx + ' · TX ' + tx +
         ' ｜ 累计 RX ' + totalRx + ' · TX ' + totalTx;
       $('rxMeta').title = '按所选通道统计页面收到的记录。缓冲最多额外保留窗口前 5 秒，受 20 万帧上限约束。累计从连接开始计算。';
     } else $('rxMeta').title = '';
     applyRxChannelFilter();
+  }
+
+  function filterRowHtml(f, sigs, fi) {
+    var rid = frameRid(f), t = f.time.toFixed(3);
+    return sigs.map(function (sig) {
+      return '<div class="rx-row rx-row-filter" data-rid="' + rid + '" data-fi="' + fi +
+        '" data-dir="' + rxDir(f) + '" data-channel-key="' +
+        escapeHtml(f.channelKey || f.channelRaw || '') + '"><div class="rx-main">' +
+        (state.live.on ? '<span class="rx-time" title="' + t + '">' + t + '</span>' :
+          '<button class="rx-time trace-link" type="button" title="定位波形 · ' + f.time.toFixed(6) +
+          ' s" aria-label="定位波形 ' + escapeHtml(rxChannelLabel(f)) + ' ' + f.time.toFixed(6) + ' s">' + t + '</button>') +
+        '<span class="rx-channel" title="' + escapeHtml(rxChannelTitle(f)) + '">' +
+        escapeHtml(rxChannelLabel(f)) + '</span>' +
+        '<span class="rx-sig-cell" title="' + escapeHtml(signalLabel(sig)) + '">' +
+        '<span class="rx-sig-name">' + escapeHtml(signalLabel(sig)) + '</span>' +
+        '<span class="rx-sig-eq">=</span>' +
+        '<span class="rx-sig-val">' + escapeHtml(Parsers.formatValue(sig, Parsers.decodeSignal(sig, f.data))) +
+        '</span></span></div></div>';
+    }).join('');
+  }
+  function filterFrameRows(f, fi) {
+    var msg = state.msgById.get(Parsers.frameKey(f));
+    if (!msg) return '';
+    var wanted = filterSigs.get(msg.id);
+    if (!wanted || !wanted.length) return '';
+    var sigs = Parsers.activeSignals(msg, f.data, f.fd || f.bus === 'CAN FD');
+    if (!sigs || !sigs.length) return '';
+    var picked = wanted.map(function (ws) {
+      for (var i = 0; i < sigs.length; i++) if (sigs[i] === ws) return ws;
+      return null;
+    }).filter(Boolean);
+    return picked.length ? filterRowHtml(f, picked, fi) : '';
+  }
+  function renderReceiveFilter(list, all, end, force) {
+    if (filterSigsDb !== state.db) buildFilterSigs();
+    var start = Math.max(rxFloor, end - state.rxLimit);
+    var rebuild = force || list.dataset.mode !== 'filter' || all !== rxFilterRender.source ||
+      start > rxFilterRender.end || start < rxFilterRender.start ||
+      (start - rxFilterRender.end) > state.rxLimit;
+    if (rebuild) {
+      Array.prototype.forEach.call(list.querySelectorAll('.rx-row-filter'), function (row) {
+        rxFrameById.delete(Number(row.dataset.rid));
+      });
+      list.innerHTML = '';
+      list.dataset.mode = 'filter';
+      rxFilterRender = { source: all, start: start, end: end, rows: 0 };
+      var html = [];
+      for (var i = start; i < end; i++) {
+        var seg = filterFrameRows(all[i], i);
+        if (seg) html.push(seg);
+      }
+      list.innerHTML = html.join('');
+      rxFilterRender.rows = list.children.length;
+    } else if (end > rxFilterRender.end) {
+      var emptyHint = list.querySelector('.rx-empty');
+      if (emptyHint) list.removeChild(emptyHint);
+      var frag = document.createDocumentFragment(), tmp = document.createElement('div');
+      for (var k = rxFilterRender.end; k < end; k++) {
+        var seg2 = filterFrameRows(all[k], k);
+        if (seg2) { tmp.innerHTML = seg2; while (tmp.firstChild) frag.appendChild(tmp.firstChild); }
+      }
+      list.appendChild(frag);
+      rxFilterRender.end = end;
+      while (list.firstChild && Number(list.firstChild.dataset.fi) < start) {
+        var gone = list.firstChild;
+        rxFrameById.delete(Number(gone.dataset.rid));
+        list.removeChild(gone);
+      }
+      rxFilterRender.start = start;
+      rxFilterRender.rows = list.children.length;
+    }
+    var shown = list.querySelectorAll('.rx-row-filter').length;
+    $('rxMeta').textContent = shown + ' 个信号值 / ' + end + ' frames' +
+      (rxFilter.active ? ' · ' + rxFilter.active : '') +
+      (!state.live.on && shown ? ' · 点击时间定位波形' : '');
+    if (!shown) {
+      list.innerHTML = '<div class="rx-empty">当前 Filter 没有匹配的信号值<br>点 Filter 修改勾选，或停用 Filter 显示全部</div>';
+    } else if (!rxSort && $('rxFollow').checked) {
+      list.scrollTop = list.scrollHeight;
+    }
   }
 
   function renderReceiveFrames(list, all, end) {
@@ -5392,7 +5848,10 @@
     }
   });
   bind(); bindTooltips(); bindRightViews();
+  loadRxFilterStore();
+  syncFilterUI();
   window.addEventListener('resize', positionSigSplitter);
   renderMsgList(); renderSelected(); updatePlot(false);
+  if (rxFilter.active) renderReceive(true);
   window.__cl = { state: state, get view() { return view; } };
 })();

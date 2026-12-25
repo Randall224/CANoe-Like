@@ -261,7 +261,10 @@
               <span class="rx-channel-info" id="rxChannelInfo" title="当前接收帧来自哪条 CAN 通道">通道：--</span>
               <label class="inline hidden" id="rxChannelFilterWrap" title="按通道过滤接收列表（实时多通道或多通道日志）">通道 <select id="rxChannelFilter"></select></label>
               <span class="view-actions">
-                <label class="inline" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化。超过 256 行分页显示，实时切回覆盖时从当前缓冲区重建"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
+                <button class="play-btn rx-filter-btn" id="rxFilter" type="button" title="Filter：保存多套方案，只显示选中信号的值">Filter</button>
+                <button class="play-btn rx-filter-off hidden" id="rxFilterOff" type="button" title="停用 Filter，恢复显示全部">×</button>
+                <span class="view-action-sep"></span>
+                <label class="inline" id="rxOverwriteWrap" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化。超过 256 行分页显示，实时切回覆盖时从当前缓冲区重建"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
                 <span class="view-action-sep"></span>
                 <label class="inline" title="逐帧模式最多保留多少行报文（默认 2000；过大可能卡顿）">报文容量 <input type="number" id="rxLimit" value="2000" min="100" max="10000" step="100"></label>
                 <span class="view-action-sep"></span>
@@ -357,6 +360,38 @@
   </footer>
 </div>
 
+<dialog id="filterDialog" aria-labelledby="filterHeading">
+  <div class="filter-drag" id="filterDrag">
+    <h2 id="filterHeading">Receive Filter<span class="filter-drag-hint"> · 拖动标题栏移动窗口</span></h2>
+    <button class="modal-x" id="filterDialogClose" type="button" title="关闭">×</button>
+  </div>
+  <div class="filter-bar">
+    <div class="dd" id="ddFilterSchemes">
+      <button class="dd-btn" id="filterSchemesBtn" type="button" title="选择已保存的 Filter 方案">
+        <span id="filterSchemesLabel">Filter 方案</span>
+        <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
+      </button>
+      <div class="dd-pop dd-pop-menu hidden" id="filterSchemesPop">
+        <div class="menu-heading">已保存的 Filter 方案</div>
+        <div id="filterSchemes"></div>
+        <button class="dd-item" id="filterSchemesClose" type="button">关闭</button>
+      </div>
+    </div>
+    <button class="play-btn" id="filterNew" type="button" title="新建一套 Filter 方案">新建</button>
+    <button class="play-btn" id="filterOverwrite" type="button" title="用当前名称与勾选覆盖选中的方案">覆盖保存</button>
+    <span class="filter-bar-note" id="filterActiveNote"></span>
+  </div>
+  <label class="filter-search">搜索 DBC 报文 / 信号
+    <span class="filter-search-box"><input type="text" id="filterSearch" placeholder="输入 ID、报文名或信号名" autocomplete="off"><button class="filter-clear" id="filterClear" type="button" title="清空搜索">×</button></span>
+  </label>
+  <div class="filter-tree" id="filterTree"></div>
+  <div class="filter-foot">
+    <label class="filter-name">方案名称 <input type="text" id="filterName" maxlength="24" placeholder="Filter1" autocomplete="off"></label>
+    <button class="play-btn" id="filterStop" type="button" title="停用 Filter 并恢复显示全部">停用 Filter</button>
+    <button class="play-btn" id="filterCancel" type="button">取消</button>
+    <button class="play-btn active" id="filterApply" type="button">启动 Filter</button>
+  </div>
+</dialog>
 <dialog id="bookmarkDialog" aria-labelledby="bookmarkTitle">
   <header><strong id="bookmarkTitle">当前日志书签</strong><button class="play-btn" id="bookmarkClose">关闭</button></header>
   <p>每份日志最多 8 个，仅本页有效。点击标签定位波形。</p>
@@ -497,7 +532,7 @@
 <div class="modal hidden" id="helpDialog" role="dialog" aria-modal="true" aria-label="工具说明">
   <div class="modal-box help-box">
     <div class="modal-head">
-      <span>工具说明 · CANoe Like</span>
+      <span>工具说明 · CANoe Like<span class="help-drag-hint"> · 拖动标题栏移动窗口</span></span>
       <button class="modal-x" id="helpClose" title="关闭（Esc）">×</button>
     </div>
     <div class="help-search">
