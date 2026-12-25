@@ -359,6 +359,11 @@ body.drawer-signals #selectedPanel {
 }
 .eye-btn:hover { background: var(--accent-bg); }
 .eye-btn.off { color: #aaa; background: #f2f2f2; text-decoration: line-through; }
+.del-btn {
+  flex: 0 0 auto; width: 18px; height: 17px; padding: 0; line-height: 15px;
+  border: 1px solid #d9d9d9; border-radius: 2px; background: #fff; color: #999; font-size: 13px;
+}
+.del-btn:hover { background: #fdeaea; border-color: #e3b4b4; color: var(--red); }
 .sel-empty { padding: 18px 10px; color: #999; font-size: 11px; line-height: 1.8; text-align: center; }
 .sel-sig-card { border: 1px solid #d8d8d8; border-radius: 4px; margin-bottom: 6px; background: #fff; padding: 6px 8px; }
 .sel-sig-card.off { opacity: .5; }
@@ -1104,6 +1109,8 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 
 /* 手册目录固定，正文与搜索结果独立滚动 */
 .modal-box.help-box { width: 820px; height: min(560px, 88vh); }
+.help-box .modal-head { cursor: move; user-select: none; }
+.help-drag-hint { font-weight: 400; font-size: 11px; color: #98a8b8; }
 .help-content { flex: 1; min-height: 0; display: flex; border-block: 1px solid #dce6ef; }
 #helpNav { flex: 0 0 154px; padding: 10px 7px; overflow: auto; background: #f4f8fc; border-right: 1px solid #dce6ef; }
 #helpNav button { display: block; width: 100%; padding: 9px; text-align: left; white-space: pre; font-size: 13px; color: #334f67; border: none; border-radius: 4px; background: transparent; }
@@ -1115,3 +1122,66 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .help-body { font-size: 13px; line-height: 1.8; }
 .help-body ol { margin: 0; padding-left: 1.5em; }
 .help-body li + li { margin-top: 4px; }
+
+/* Receive Filter 管理对话框（界面预览） */
+.rx-filter-btn, .rx-filter-off { padding: 1px 7px; font-size: 11px; }
+.rx-filter-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
+.rx-filter-off { padding: 1px 5px; color: #8a4b4b; border-color: #e3c2c2; }
+.rx-filter-off:hover { background: #fdf0f0; border-color: #d99a9a; }
+#filterDialog {
+  width: 620px; height: 460px; min-width: 420px; min-height: 300px;
+  max-width: 94vw; max-height: 90vh; margin: auto; padding: 14px 16px;
+  border: 1px solid var(--border); border-radius: 9px; color: #193d5e;
+  display: flex; flex-direction: column; gap: 9px; resize: both; overflow: auto;
+}
+#filterDialog:not([open]) { display: none; }
+#filterDialog::backdrop { background: rgb(17 40 66 / 35%); }
+.filter-drag { display: flex; align-items: center; justify-content: space-between; gap: 8px; flex: 0 0 auto; cursor: move; user-select: none; }
+.filter-drag h2 { margin: 0; font-size: 15px; color: #163c5a; }
+.filter-drag-hint { font-size: 11px; font-weight: 400; color: #98a8b8; }
+.filter-drag .modal-x { cursor: pointer; }
+.filter-bar { display: flex; align-items: center; flex-wrap: wrap; gap: 6px; padding-bottom: 9px; border-bottom: 1px solid #e2eaf2; flex: 0 0 auto; }
+#ddFilterSchemes .dd-btn { height: 26px; font-size: 12px; }
+#filterSchemesPop { left: 0; right: auto; min-width: 240px; max-height: 240px; overflow: auto; }
+.filter-scheme-item { display: flex; align-items: center; gap: 7px; }
+.filter-scheme-item .fn { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
+.filter-scheme-item .on { color: var(--accent); font-size: 11px; font-weight: 600; }
+.filter-scheme-item .n { color: #8899a8; font-size: 10px; }
+.filter-scheme-del { flex: 0 0 auto; width: 18px; height: 18px; padding: 0; line-height: 16px; border: 0; border-radius: 3px; background: transparent; color: #999; font-size: 14px; cursor: pointer; }
+.filter-scheme-del:hover { background: #fdeaea; color: var(--red); }
+.filter-bar-note { flex: 1; font-size: 11px; color: #6b8299; }
+.filter-search { display: flex; align-items: center; gap: 8px; font-size: 12px; color: #52667b; flex: 0 0 auto; }
+.filter-search-box { position: relative; flex: 1; display: flex; align-items: center; }
+.filter-search input { width: 100%; height: 26px; padding: 0 22px 0 7px; border: 1px solid #c8d4df; border-radius: 3px; font-size: 12px; }
+.filter-tree { flex: 1 1 auto; min-height: 100px; overflow: auto; border: 1px solid #dfe7ef; border-radius: 4px; background: #fbfdff; padding: 4px 0; }
+.filter-block + .filter-block { border-top: 1px solid #edf2f7; }
+.filter-msg { display: flex; align-items: center; gap: 6px; padding: 4px 10px; font-size: 12px; }
+.filter-msg:hover { background: #f2f7fc; }
+.filter-msg .idc { color: var(--accent); font-family: ui-monospace, Consolas, monospace; min-width: 72px; }
+.filter-msg .nm { flex: 1; color: #193d5e; font-weight: 600; }
+.filter-msg .cnt { color: #8899a8; font-size: 10px; }
+.filter-sigs { padding: 1px 10px 6px 30px; display: flex; flex-direction: column; gap: 1px; }
+.filter-sigs-all { padding: 0 10px 3px 30px; font-size: 11px; color: #52667b; }
+.filter-sig-row { display: flex; align-items: center; min-height: 20px; padding: 1px 4px; border-radius: 3px; }
+.filter-sig-row:hover { background: #edf6ff; }
+.filter-sig { display: flex; align-items: center; gap: 6px; width: 100%; font-size: 12px; color: #334f67; cursor: pointer; }
+.filter-sig .nm { min-width: 165px; max-width: 45%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.filter-sig .sig-cmt { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: #9aa8b6; font-size: 11px; }
+.filter-sig input, .filter-sigs-all input { accent-color: var(--accent); margin: 0; cursor: pointer; flex: 0 0 auto; }
+.filter-tree mark { background: #fff2a8; color: inherit; padding: 0 1px; border-radius: 2px; }
+.filter-empty { padding: 20px; text-align: center; color: #8899a8; font-size: 12px; }
+.filter-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 9px; border-top: 1px solid #e2eaf2; flex: 0 0 auto; }
+.filter-name { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #52667b; flex: 1 1 200px; }
+.filter-name input { width: 150px; height: 26px; padding: 0 7px; border: 1px solid #c8d4df; border-radius: 3px; font-size: 12px; }
+/* Filter 启用后的 Receive 信号值列表：一行一个信号值 */
+.rx-head.rx-head-filter > span:nth-child(1) { width: var(--rx-time-w); flex: 0 0 var(--rx-time-w); }
+.rx-head.rx-head-filter > span:nth-child(2) { width: var(--rx-channel-w); flex: 0 0 var(--rx-channel-w); }
+.rx-head.rx-head-filter > span:nth-child(3) { flex: 1 1 auto; min-width: 60px; }
+.rx-row-filter .rx-sig-cell { flex: 1 1 auto; min-width: 0; display: flex; align-items: center; gap: 5px; overflow: hidden; }
+.rx-row-filter .rx-sig-name { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; color: #334f67; }
+.rx-row-filter .rx-sig-eq { flex: 0 0 auto; color: #9aa8b6; }
+.rx-row-filter .rx-sig-val { flex: 0 0 auto; color: #0a7a48; font-weight: 600; }
+.rx-row-filter .rx-dir { display: none; }
+@media (max-width: 1080px) {
+  #filterDialog { padding: 11px 12px; gap: 7px; }
+}
