@@ -27,7 +27,7 @@ def package_files(tag, extra=None, drop=()):
         "app/CANoe-Like.ico": b"\x00\x00\x01\x00" + tag.encode() * 16,
         "bridge/old_only.py": ("# old %s\n" % tag).encode() * 8,
         "docs/SESSION_ASC.md": ("# docs %s\n" % tag).encode() * 8,
-        "version.json": json.dumps({"version": tag}).encode(),
+        "bridge/version.json": json.dumps({"version": tag}).encode(),
     }
     for name in drop:
         files.pop(name, None)
@@ -219,7 +219,34 @@ class SelfUpdateTests(unittest.TestCase):
         site = FakeSite(make_zip(self.old), etag='"v1"')
         status, _ = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
-        self.assertEqual(len(site.urls), 1)  # 本地 version.json 一致，不下载
+        self.assertEqual(len(site.urls), 1)  # 本地 bridge/version.json 一致，不下载
+
+    def test_zip_entries_within_legacy_updater_whitelist(self):
+        # 旧版更新器（ETag 机制）白名单只有 bat + app/bridge/docs，
+        # 根目录 version.json 曾让它拒绝整包、自动更新链路断掉。
+        import re
+        legacy = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/"
+                            r"[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*)$")
+        for name in package_files("v2"):
+            self.assertRegex(name, legacy, name)
+        # 打包清单同样不许出现白名单外条目
+        spec2 = importlib.util.spec_from_file_location(
+            "package_bridge", ROOT / "tools/package_bridge.py")
+        pkg = importlib.util.module_from_spec(spec2)
+        spec2.loader.exec_module(pkg)
+        for _src, arc in pkg.FILES:
+            self.assertRegex(arc, legacy, arc)
+
+    def test_legacy_root_version_json_local_state_compatible(self):
+        # 已装中间版：根目录 version.json 记录版本，仍能识别已最新
+        (self.root / "bridge/version.json").unlink()
+        (self.root / ".update-state.json").unlink()
+        (self.root / "version.json").write_text(
+            json.dumps({"version": "v1"}), encoding="utf-8")
+        site = FakeSite(make_zip(package_files("v1")), etag='"v1"')
+        status, _ = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "current")
+        self.assertEqual(len(site.urls), 1)
 
     def test_source_checkout_skipped(self):
         (self.root / ".git").mkdir()

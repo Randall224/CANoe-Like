@@ -32,17 +32,17 @@ from urllib.parse import urlparse
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 ZIP_PATH = "/bridge.zip"
 VERSION_PATH = "/version.json"
-VERSION_NAME = "version.json"
+VERSION_NAME = "bridge/version.json"  # zip 内位置须在旧更新器白名单内（bridge/），根目录 version.json 会被旧版拒绝
 STATE_NAME = ".update-state.json"
 JOURNAL_NAME = ".update-journal.json"
 MAX_ZIP_BYTES = 8 * 1024 * 1024
 MAX_ENTRIES = 200
 MAX_ENTRY_BYTES = 10 * 1024 * 1024
 MAX_TOTAL_BYTES = 32 * 1024 * 1024
-REQUIRED = ("CANoe-Like.bat", "version.json", "app/index.html", "bridge/manager.py",
+REQUIRED = ("CANoe-Like.bat", "bridge/version.json", "app/index.html", "bridge/manager.py",
             "bridge/can_bridge.py", "bridge/self_update.py",
             "app/CANoe-Like.ico", "bridge/launcher_shortcut.py")
-_ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|version\.json|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
+_ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
                        r"(/[A-Za-z0-9_.\-]+)*)$")
 # 首次更新时上一版包的清单（之后以 .update-state.json 记录的清单为准），
 # 删除只发生在这个清单与新包的差集里，用户文件永远不在删除范围。
@@ -55,7 +55,8 @@ BASELINE_FILES = (
     "bridge/launcher_check.py", "bridge/launcher_shortcut.py",
     "bridge/manager.py", "bridge/page_sync.py",
     "bridge/periodic_tx.py", "bridge/record_console.py",
-    "bridge/requirements.txt", "bridge/self_update.py",
+    "bridge/requirements.txt", "bridge/self_update.py", "bridge/version.json",
+    "version.json",  # 已装中间版的根目录残留，更新时清掉
     "bridge/win_record_store.py",
     "docs/SESSION_ASC.md",
 )
@@ -267,10 +268,11 @@ def _is_package_layout(root):
 
 
 def _local_version(root, state):
-    data = _read_json(Path(root) / VERSION_NAME)
-    version = data.get("version")
-    if isinstance(version, str) and version:
-        return version
+    # 新版 bridge/version.json；中间版曾放根目录 version.json，一并兼容
+    for name in (VERSION_NAME, "version.json"):
+        version = _read_json(Path(root) / name).get("version")
+        if isinstance(version, str) and version:
+            return version
     version = state.get("version")
     return version if isinstance(version, str) and version else None
 

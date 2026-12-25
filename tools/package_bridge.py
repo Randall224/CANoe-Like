@@ -139,7 +139,7 @@ def version_entry():
 
 def verify(path):
     with zipfile.ZipFile(path) as archive:
-        expected = sorted([arc for _, arc in FILES] + ["version.json"])
+        expected = sorted([arc for _, arc in FILES] + ["bridge/version.json"])
         if sorted(archive.namelist()) != expected:
             raise ValueError("Unexpected or missing ZIP entries")
         faulty = archive.testzip()
@@ -148,8 +148,8 @@ def verify(path):
         for source, arc in FILES:
             if archive.read(arc) != payload(source):
                 raise ValueError(f"Outdated or incorrectly encoded ZIP entry: {arc}")
-        if archive.read("version.json") != version_entry():
-            raise ValueError("Outdated version.json entry")
+        if archive.read("bridge/version.json") != version_entry():
+            raise ValueError("Outdated bridge/version.json entry")
     # 站点根目录的 version.json 供启动检查：版本号 + zip 校验信息
     site_version = ROOT / "version.json"
     if site_version.is_file():
@@ -171,7 +171,8 @@ def build(path):
                 info.create_system = 0
                 info.external_attr = 0x20
                 archive.writestr(info, payload(source), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
-            info = zipfile.ZipInfo("version.json", date_time=(1980, 1, 1, 0, 0, 0))
+            # zip 内版本文件放 bridge/：旧更新器白名单只认 bat+app/bridge/docs
+            info = zipfile.ZipInfo("bridge/version.json", date_time=(1980, 1, 1, 0, 0, 0))
             info.create_system = 0
             info.external_attr = 0x20
             archive.writestr(info, version_entry(), compress_type=zipfile.ZIP_DEFLATED, compresslevel=9)
