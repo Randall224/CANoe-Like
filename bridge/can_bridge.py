@@ -33,7 +33,7 @@
         {"cmd":"ping"}
         {"cmd":"tx","id":256,"ext":false,"data":[1,2,3],"channel_key":"pcan|PCAN_USBBUS2"}
     服务端 → 客户端
-        {"type":"hello","version":"1.1","python_can":true}
+        {"type":"hello","version":"1.9","python_can":true}
         {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
         {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}  # dir Tx + src:"tx" = 本机已确认发送
         {"type":"stats","fps":123.4,"total":4567,"dropped":0,"errors":0,"load_pct":23.5,

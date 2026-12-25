@@ -4664,7 +4664,9 @@
     try {
       if (!state.tx.rows.length) { localStorage.removeItem(TX_SAVE_KEY); return; }
       localStorage.setItem(TX_SAVE_KEY, JSON.stringify(txConfigObject()));
-    } catch (e) { /* private mode / quota: silently keep working unsaved */ }
+    } catch (e) {
+      if (!txSaveNow.warned) { txSaveNow.warned = true; toast('发送配置自动保存失败（浏览器存储不可用或已满），刷新后可能丢失', true); }
+    }
   }
   function txSaveSoon() {
     clearTimeout(txSaveTimer);
@@ -4678,6 +4680,7 @@
   // bad import file is rejected before touching the current rows.
   function txRowsFromConfig(saved) {
     if (!saved || typeof saved !== 'object' || saved.v !== 1 || !Array.isArray(saved.rows)) return null;
+    if (saved.rows.length > 512) return null;   // reject, never silently truncate
     if (saved.rows.some(function (r) { return !r || typeof r !== 'object' || Array.isArray(r); })) return null;
     return saved.rows.slice(0, 512).map(function (r) {
       var dataByKey = null;
@@ -4714,8 +4717,11 @@
     return txRowsFromConfig(saved);
   }
   function txRestoreSaved() {
-    var rows = null;
-    try { rows = txRowsFromConfig(JSON.parse(localStorage.getItem(TX_SAVE_KEY) || 'null')); } catch (e) { return; }
+    var saved = null;
+    try { saved = JSON.parse(localStorage.getItem(TX_SAVE_KEY) || 'null'); } catch (e) { return; }
+    // A newer page's config must survive an older page: leave it untouched.
+    if (saved && typeof saved.v === 'number' && saved.v > 1) return;
+    var rows = txRowsFromConfig(saved);
     if (rows) txApplyConfigRows(rows);
   }
   txRestoreSaved();
@@ -4735,7 +4741,7 @@
   function txImportConfigFile(file) {
     readFile(file, function (text) {
       var rows = txParseConfigText(text);
-      if (!rows) { toast('导入失败：不是有效的发送配置 JSON，当前配置未改动', true); return; }
+      if (!rows) { toast('导入失败：不是有效的发送配置 JSON（或超过 512 行），当前配置未改动', true); return; }
       if (state.tx.rows.length && !window.confirm('导入将覆盖当前 ' + state.tx.rows.length + ' 条发送行，继续？')) return;
       txPauseForEdit();
       txApplyConfigRows(rows);

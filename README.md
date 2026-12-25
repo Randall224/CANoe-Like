@@ -51,7 +51,7 @@ python -m http.server 8080
 │ 回放/录制 ▾  播放控件或录制控件 · 当前任务状态 │
 ├──────────────┬──────────────┬──────────────────────────────────┤
 │ 所有报文数据  │ 选中的信号    │ 波形  □ —                        │
-│ (DBC 报文)   │ (信号卡片)    │ 单游标 双游标 SEL ALL X Y 全屏    │
+│ (DBC 报文)   │ (信号卡片)    │ 单游标 双游标 框选 全域 X Y 全屏    │
 │              │              │ ┌─ Canvas 曲线 ────────────────┐ │
 │              │              │ ├─ 上下分隔条（可拖拽） ──────┤ │
 │              │              │ │ 接收 │ 分隔 │ 发送          │ │
@@ -78,7 +78,7 @@ python -m http.server 8080
 
 | 视图 | 内容 |
 |---|---|
-| **波形（Image）** | 工具栏（单游标 / 双游标 / SEL / ALL / X / Y / 全屏）+ Canvas 曲线区 + 底部时间行 |
+| **波形（Image）** | 工具栏（单游标 / 双游标 / 框选 / 全域 / X / Y / 全屏）+ Canvas 曲线区 + 底部时间行 |
 | **接收（Receive）** | 时间、通道、方向、ID、DBC 报文名、Data 字节；ID 在 DBC 中有定义时，行首 `+` 可展开该帧解码出的全部信号与值（与左栏一致，如 `SON_FuelLevel_D = OFF (0)`），`−` 收回；**只有点击 `+/-` 才展开 / 收回，点行内其他位置无效**。DBC 中没有该 ID 时不显示 `+/-` |
 | **发送（Transmit）** | 报文发送列表：每行含使能、发送通道（CAN1/CAN2…）、ID（`0x123` / 十进制；低 ID 扩展帧写 `0x123x`）、DBC 名、Data 字节、周期 ms；可添加 / 删除、单次发送、周期发送。ID 在 DBC 中有定义时行首 `+` 展开**按信号名赋值**的编辑区（枚举信号用下拉选名称），改值自动写回 Data；Data 也可直接编辑并反向刷新信号 |
 
@@ -161,7 +161,7 @@ Receive 与 Transmit 标题栏各有 **A− / 自 / A+** 字号控件：「自�
 - **标题栏下方的常驻栏**——左端选「回放」：
   `播放（暂停、继续播放） / 停止 / 单步 / 动画`、速度（`0.25× ~ 10×`，以及 `全部数据`）、循环、Animate 的 `间隔`；
 - **Image 标题栏下面的图像工具栏**——只管图像，随 Image 开闭：
-  `单游标 / 双游标`、`SEL / ALL / X / Y`（区域放大、全域适应、X 轴适应、Y 轴适应，按钮只写缩写，中文在悬停提示里）、`全屏`。
+  `单游标 / 双游标`、`框选 / 全域 / X / Y`（区域放大、全域适应、X 轴适应、Y 轴适应，按钮只写缩写，中文在悬停提示里）、`全屏`。
 
 `纵轴含义` 等显示开关在标题栏的 **布局 ▾** 下拉里（见「控件分布」）；全屏时图像工具栏上也会出现一个，与标题栏那个同步。
 
@@ -173,7 +173,7 @@ Receive 与 Transmit 标题栏各有 **A− / 自 / A+** 字号控件：「自�
 | 双击图像 | 全域适应 |
 | 点「单游标」 | 出现一条游标线，可拖动读数；再点取消 |
 | 点「双游标」 | 两条游标同时出现，各自可拖动，底部显示 Δt；再点取消 |
-| 区域放大（SEL） | 在图上框选**任意矩形**，横向缩放时间、纵向缩放幅值；**可连续框选**，再点按钮退出 |
+| 区域放大（框选） | 在图上框选**任意矩形**，横向缩放时间、纵向缩放幅值；**可连续框选**，再点按钮退出 |
 | 全屏 | 图像铺满整屏（常驻栏收起，图像工具栏留在图像顶部：游标 / 缩放 / Display / 退出全屏），两侧面板收进左边缘 `报文` `信号` 抽屉；`Esc` 退出 |
 
 底部一行：最左 `t = … s` 是**当前回放时间**（随播放变化，不是鼠标读数）；
@@ -193,7 +193,7 @@ Receive 与 Transmit 标题栏各有 **A− / 自 / A+** 字号控件：「自�
 | 标题栏 · 右侧 | **布局 / 帮助** | 工作区排列与显示选项，格式转换和工具说明 |
 | 标题栏 · 最右 | **离线 / 实时** | 连接状态 |
 | Receive 标题栏 · 通道之后 | **Filter / ×** | 打开 Filter 管理窗口；启用后高亮并显示方案名，点 `×` 停用 |
-| Image 工具栏 · 双游标之后 | **SEL / ALL / X / Y** | 区域放大、全域适应、X 轴适应、Y 轴适应 |
+| Image 工具栏 · 双游标之后 | **框选 / 全域 / X / Y** | 区域放大、全域适应、X 轴适应、Y 轴适应 |
 | Image 工具栏 · 右端 | **全屏** | Image 铺满整屏（常驻栏收起、工具栏留在图像顶部），`Esc` 退出（若下拉菜单开着，第一次 `Esc` 只收菜单） |
 
 所有按钮均有鼠标悬停说明。游标的清除用「单游标 / 双游标」按钮再点一次即可。
@@ -492,7 +492,7 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 - 普通 SYM 报文启用 “Valid for all Data Lengths”（未指定固定长度）时，Receive 和回放按实收字节解码；不完整的信号显示 `--`，不补零，也不生成曲线采样点。不影响固定长度报文、发送长度或复用分支的现有规则。
 - 多通道日志用播放栏的「日志通道」逐路查看，曲线、信号卡片和 Receive 不再混合不同通道的同 ID。
 - 整数信号支持最多 64 位。曲线和缩放后物理值仍使用 JavaScript Number；这类值超出安全整数精度时，精确比对请用原始 Data。浮点暂不支持 NaN/Inf 的发送。未缩放、零偏移的宽整数可在发送区按十进制原样填写；无法安全换算时请直接编辑十六进制 Data。
-- 离线回归：`node --test tests/*.test.cjs`（覆盖 `tx-codec` / `formats` / `clp`，Node.js 18+，无依赖、不连接 CAN 硬件；CI 当前运行 `tx-codec.test.cjs`）。
+- 离线回归：`node --test tests/*.test.cjs`（覆盖 `tx-codec` / `formats` / `clp`，Node.js 18+，无依赖、不连接 CAN 硬件；CI 运行全部 `tests/*.test.cjs`）。
 
 桥接、周期调度与会话回归：`python -m unittest discover -s tests -p "test_bridge*.py"`。安装 `websockets>=12` 后才运行 demo 会话集成测试；无需物理 CAN 设备。
 
@@ -540,11 +540,11 @@ python tools/demo_soak.py --seconds 28800 --rate 200 --sample 60 > soak8h.jsonl
 
 ### Windows 本机回环打开 CLP
 
-如果浏览器限制直接打开本地页面，可在解压目录（含 `index.html`）打开 PowerShell。已安装 Python 3 时执行以下命令，仅复制页面资源到新的临时目录，不要把日志、数据库或录制文件放到该目录。
+如果浏览器限制直接打开本地页面，可在解压目录（含 `app/index.html`）打开 PowerShell。已安装 Python 3 时执行以下命令，仅复制页面资源到新的临时目录，不要把日志、数据库或录制文件放到该目录。
 
 ```powershell
 $web = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
-Copy-Item -LiteralPath 'index.html','app.js','clp.js','parsers.js','graphics.js','live.js','style.css' -Destination $web.FullName -ErrorAction Stop
+Copy-Item -LiteralPath 'app/index.html','app/app.js','app/clp.js','app/parsers.js','app/graphics.js','app/live.js','app/style.css' -Destination $web.FullName -ErrorAction Stop
 py -3 -I -B -m http.server 8765 --bind 127.0.0.1 --directory "$($web.FullName)"
 ```
 

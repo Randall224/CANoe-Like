@@ -47,7 +47,7 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
-VERSION = "1.3"
+VERSION = "1.9"  # 与 bridge BRIDGE_VERSION 对齐
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 
 # 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）

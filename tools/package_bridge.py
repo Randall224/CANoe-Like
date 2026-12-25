@@ -152,7 +152,9 @@ def verify(path):
             raise ValueError("Outdated bridge/version.json entry")
     # 站点根目录的 version.json 供启动检查：版本号 + zip 校验信息
     site_version = ROOT / "version.json"
-    if site_version.is_file():
+    if Path(path).resolve() == (ROOT / "bridge.zip").resolve() and not site_version.is_file():
+        raise ValueError("Missing site version.json; rebuild the package")
+    if site_version.is_file() and Path(path).resolve() == (ROOT / "bridge.zip").resolve():
         info = json.loads(site_version.read_text(encoding="utf-8"))
         data = Path(path).read_bytes()
         if (info.get("version") != package_version()
@@ -181,9 +183,12 @@ def build(path):
         site_info = {"version": package_version(),
                      "zip_sha256": hashlib.sha256(data).hexdigest(),
                      "zip_size": len(data)}
-        (ROOT / "version.json").write_text(
-            json.dumps(site_info, ensure_ascii=False, indent=2) + "\n",
-            encoding="utf-8")
+        # Only the published package updates the repo version.json;
+        # test builds to a temp output must not rewrite it.
+        if path.resolve() == (ROOT / "bridge.zip").resolve():
+            (ROOT / "version.json").write_text(
+                json.dumps(site_info, ensure_ascii=False, indent=2) + "\n",
+                encoding="utf-8")
         verify(path)
     finally:
         if tmp.exists():
