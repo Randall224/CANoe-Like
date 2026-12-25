@@ -292,12 +292,14 @@ def collect(session, controls, report):
                         report('STOPPED', total, message='已取消，仍可导出')
                         continue
                     report('FINALIZING', total)
-                    if verified is None:
-                        verified = rec.export(rec.intervals[0]['start_rx'])
                     try:
+                        if verified is None:
+                            verified = rec.export(rec.intervals[0]['start_rx'])
                         save_copy(verified, target, session.record_closed)
-                    except (OSError, ValueError) as exc:
-                        report('STOPPED', total, message=str(exc))
+                    except (OSError, RuntimeError, ValueError) as exc:
+                        # Sealed data stays put and export can be retried;
+                        # tell the user where the sealed recording lives.
+                        report('STOPPED', total, message='导出失败可重试：%s（封存目录 %s）' % (exc, rec.root))
                         continue
                     report('VERIFIED', total, target)
                     return
@@ -340,11 +342,17 @@ async def record_local(session, controls):
             loop.call_soon_threadsafe(enqueue, dict(type='record', state='FAILED', message=str(exc)))
 
     loop.run_in_executor(None, worker)
-    while True:
-        result = await updates.get()
-        await session.ws.send(json.dumps(result))
-        if result['state'] in ('VERIFIED', 'FAILED'):
-            return
+    try:
+        while True:
+            result = await updates.get()
+            await session.ws.send(json.dumps(result))
+            if result['state'] in ('VERIFIED', 'FAILED'):
+                return
+    except asyncio.CancelledError:
+        # Disconnect must not hang on the export worker thread: the
+        # sealed recording stays on disk, the bridge process can exit.
+        controls.put_nowait('record_stop') if not controls.full() else None
+        raise
 
 
 if __name__ == '__main__' and sys.argv[1:] == ['--save-as']:

@@ -475,16 +475,30 @@ class Session:
                     return
                 time.sleep(0.05)
                 continue
-            consecutive_errors = 0
             if msg is None:
+                consecutive_errors = 0
                 continue
             if getattr(msg, "is_error_frame", False):
                 ch.errors += 1
+                consecutive_errors = 0
                 continue
-            self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
-                       list(msg.data), ch.index, bool(msg.is_rx),
-                       bool(msg.is_fd), bool(msg.bitrate_switch),
-                       count=bool(msg.is_rx), channel=ch, remote=getattr(msg, "is_remote_frame", False))
+            try:
+                self._emit(msg.arbitration_id, bool(msg.is_extended_id), msg.dlc,
+                           list(msg.data), ch.index, bool(msg.is_rx),
+                           bool(msg.is_fd), bool(msg.bitrate_switch),
+                           count=bool(msg.is_rx), channel=ch, remote=getattr(msg, "is_remote_frame", False))
+                consecutive_errors = 0
+            except Exception as exc:
+                # Never die silently: count, retry, then report channel death.
+                consecutive_errors += 1
+                ch.recv_errors += 1
+                if consecutive_errors >= MAX_RECV_ERRORS:
+                    ch.stop_flag.set()
+                    ch.state = "error"
+                    ch.error = "接收处理失败：%s" % exc
+                    self.loop.call_soon_threadsafe(self._channel_failed, ch)
+                    return
+                time.sleep(0.05)
 
     def _emit(self, can_id, ext, dlc, data, ch=0, is_rx=True, fd=False, brs=False,
               count=True, src=None, channel=None, remote=False):
@@ -832,6 +846,18 @@ async def handler(ws, *args):
                         except Exception:
                             print("[ASC] OFF · console unavailable", file=sys.stderr)
                     tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
+                    def _task_died(task, _sess=sess):
+                        if task.cancelled() or _sess.state != "open":
+                            return
+                        exc = task.exception()
+                        if exc is not None:
+                            _sess.state = "error"
+                            _sess._enqueue({"type": "status", "state": "error",
+                                            "message": "桥接内部任务停止：%s" % exc,
+                                            "final": _sess.cycle.stats()})
+                            _sess.cycle.clear()
+                    for _t in tasks:
+                        _t.add_done_callback(_task_died)
                     await ws.send(json.dumps({
                         "type": "status", "state": "open", "drain_on_stop": True, "local_record": local_record,
                         "interface": sess.cfg["interface"],

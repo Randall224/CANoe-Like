@@ -258,3 +258,23 @@ class SelfUpdateTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LockAndIntegrityTests(unittest.TestCase):
+    def setUp(self):
+        SelfUpdateTests.setUp(self)
+    def tearDown(self):
+        self.temp.cleanup()
+    def test_second_launch_skips_while_update_lock_held(self):
+        (self.root / ".update-lock").write_text("123", encoding="utf-8")
+        site = FakeSite(make_zip(package_files("v2")), etag='"v2"')
+        status, _msg = self_update.update_package(self.root, fetcher=site)
+        self.assertEqual(status, "skipped")
+        self.assertEqual(site.urls, [])
+
+    def test_equal_version_missing_file_repairs(self):
+        (self.root / "app/app.js").unlink()
+        site = FakeSite(make_zip(package_files("v1")), etag='"v1"')
+        status, msg = self_update.update_package(self.root, fetcher=site)
+        self.assertTrue((self.root / "app/app.js").is_file())
+        self.assertIn("缺失", msg)

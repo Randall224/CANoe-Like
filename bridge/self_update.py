@@ -34,6 +34,7 @@ ZIP_PATH = "/bridge.zip"
 VERSION_PATH = "/version.json"
 VERSION_NAME = "bridge/version.json"  # zip 内位置须在旧更新器白名单内（bridge/），根目录 version.json 会被旧版拒绝
 STATE_NAME = ".update-state.json"
+LOCK_NAME = ".update-lock"
 JOURNAL_NAME = ".update-journal.json"
 MAX_ZIP_BYTES = 8 * 1024 * 1024
 MAX_ENTRIES = 200
@@ -287,6 +288,37 @@ def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origi
     (status, headers小写, body, final_url)。
     """
     root = Path(root)
+    # Single-instance lock: a second double-click must not interleave
+    # replacements with the first. Stale locks (>120s) are broken.
+    lock_path = root / LOCK_NAME
+    try:
+        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
+        os.write(fd, str(os.getpid()).encode())
+        os.close(fd)
+    except FileExistsError:
+        try:
+            stale = time.time() - lock_path.stat().st_mtime > 120
+        except OSError:
+            stale = False
+        if not stale:
+            return "skipped", "另一个启动正在更新，本次直接使用现有版本"
+        try:
+            lock_path.unlink()
+        except OSError:
+            return "skipped", "更新锁残留，本次直接使用现有版本"
+        return update_package(root, timeout, download_timeout, fetcher, origin)
+    except OSError:
+        pass
+    try:
+        return _update_package_locked(root, timeout, download_timeout, fetcher, origin)
+    finally:
+        try:
+            lock_path.unlink()
+        except OSError:
+            pass
+
+
+def _update_package_locked(root, timeout, download_timeout, fetcher, origin):
     recovered = _recover(root)
     prefix = "上次更新中断已回退；" if recovered else ""
     if not _is_package_layout(root):
@@ -331,7 +363,13 @@ def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origi
         return "offline", prefix + "版本 %s，检查更新失败（%s），使用现有版本" % (shown, exc)
 
     if local == remote:
-        return "current", prefix + "版本 %s，已是最新" % remote
+        # Integrity self-check: equal version but missing package files
+        # (mixed/interrupted install) must repair, not stay broken.
+        manifest = state.get("files") or list(REQUIRED)
+        missing = [f for f in manifest if f != VERSION_NAME and not (root / f).is_file()]
+        if not missing:
+            return "current", prefix + "版本 %s，已是最新" % remote
+        prefix += "检测到包文件缺失（%s），自动修复；" % "、".join(missing[:3])
 
     try:
         deadline = time.monotonic() + download_timeout

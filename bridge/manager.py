@@ -372,17 +372,20 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                     names.setdefault(str(ch), str(cfg.get("device_name") or ""))
             return key, channels, "", names
 
-        with ThreadPoolExecutor(max_workers=len(INTERFACES)) as pool:
-            futures = [pool.submit(one, key) for key, _ in INTERFACES]
-            try:
-                for future in as_completed(futures, timeout=timeout + 2):
-                    try:
-                        key, channels, err, names = future.result()
-                    except Exception:
-                        continue
-                    found[key] = (channels, err, names)
-            except TimeoutError:
-                pass  # 个别驱动探测卡住时，用已拿到的结果继续
+        pool = ThreadPoolExecutor(max_workers=len(INTERFACES))
+        futures = [pool.submit(one, key) for key, _ in INTERFACES]
+        try:
+            for future in as_completed(futures, timeout=timeout + 2):
+                try:
+                    key, channels, err, names = future.result()
+                except Exception:
+                    continue
+                found[key] = (channels, err, names)
+        except TimeoutError:
+            pass  # 个别驱动探测卡住时，用已拿到的结果继续
+        finally:
+            # True timeout: do not wait for a hung driver thread.
+            pool.shutdown(wait=False, cancel_futures=True)
 
     no_serial = importlib.util.find_spec("serial") is None
     devices = []
@@ -545,6 +548,11 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 return
             with mgr.lock:
                 active = mgr.status()
+                # Probe and bridge start are mutually exclusive (same lock):
+                # probing opens devices, starting must not race it.
+                if not self.server.demo_only:
+                    self._send(200, detect_devices(bitrate=bitrate, active_bridge=active))
+                    return
             if self.server.demo_only:
                 self._send(200, {"ok": True, "devices": [{"id": "demo", "label": "Demo",
                     "available": True, "state": "ok", "channels": ["demo1", "demo2"]}]})
