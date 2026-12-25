@@ -31,7 +31,7 @@
   var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
   var mgrBase = null;        // 本地桥接管理器地址
   var mgrOk = false;                 // 管理器是否可用
-  var mgrLegacy = false, mgrCustomBitrate = false, mgrMultiChannel = false, liveManager = null, liveConnecting = false;
+  var mgrLegacy = false, mgrCustomBitrate = false, mgrMultiChannel = false, liveManager = null, liveConnecting = false, liveConnectGen = 0;
   var liveChannelSelection = new Map();  // key -> {checked, bitrate, custom} across device re-probes
   var liveLastBitrate = 250000;  // last rate picked anywhere; seeds newly detected channels
   var liveDeviceProbe = null, liveProbeTail = Promise.resolve();
@@ -384,8 +384,9 @@
     return added;
   }
   function rebuildSeries() {
-    var signals = state.db ? state.db.signals : [];
-    if (state.live.on) signals = Array.from(state.selectedSigs.values(), function (item) { return item.sig; });
+    // Only selected signals ever get a series, live or offline: building
+    // every DBC signal over a long trace froze the page for seconds.
+    var signals = Array.from(state.selectedSigs.values(), function (item) { return item.sig; });
     var channel = analysisChannel();
     if (state.live.on) {
       state.allSeries = liveWaveforms(state.frames, signals, channel);
@@ -1291,12 +1292,17 @@
     }
   }
 
-  function openLiveLink(url, cfg, hint) {
+  function openLiveLink(url, cfg, hint, gen) {
     if (!state.live.link) {
       state.live.link = new LiveLink({
         onNotice: function (m) { toast(m, true); },
         onRecord: recordUpdate,
         onStatus: function (st) {
+          if (gen != null && gen !== liveConnectGen && st.state === 'open') {
+            // Cancelled while connecting: ignore the late open.
+            if (state.live.link) state.live.link.close();
+            return;
+          }
           txHandleCycleStats(st.final, true);
           if (st.state === 'open') {
             var importNotice = connectionCancelledImport ? '；已取消日志导入' : '';
@@ -1456,6 +1462,8 @@
       return;
     }
     setLiveConnecting(true);
+    var gen = ++liveConnectGen;
+    var stale = function () { return gen !== liveConnectGen; };
     var cfg = Object.assign({
       interface: $('liveIface').value,
       channel: $('liveChannel').value.trim()
@@ -1514,7 +1522,7 @@
         });
       }
       chain = chain.then(function (proceed) {
-        if (proceed === false) return false;
+        if (proceed === false || stale()) return false;
         hint.textContent = '正在启动桥接程序…';
         return api('/api/bridge/start', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1523,6 +1531,13 @@
           if (!res.ok || !res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
           if (!res.data.bridge || !res.data.bridge.ticket) throw new Error('请更新桥接程序后重试');
           cfg.ticket = res.data.bridge.ticket;
+          if (stale()) {
+            // Cancelled while starting: stop the bridge we just started.
+            api('/api/bridge/stop', { method: 'POST',
+              headers: { 'Content-Type': 'application/json' },
+              body: JSON.stringify({ ticket: cfg.ticket }) }, 5000, base).catch(function () {});
+            return false;
+          }
           liveManager = { base: base, ticket: cfg.ticket };
           url = res.data.bridge.url || url;
           return true;
@@ -1530,9 +1545,11 @@
       });
     }
     chain.then(function (proceed) {
+      if (stale()) return;
       if (proceed === false) { setLiveConnecting(false); return; }
-      openLiveLink(url, cfg, hint);
+      openLiveLink(url, cfg, hint, gen);
     }).catch(function (e) {
+      if (stale()) return;
       disconnectLive();
       hint.className = 'modal-hint err';
       hint.textContent = '启动/连接失败：' + (e.message || e);
@@ -1719,6 +1736,12 @@
   var liveStopPromise = null;
   var disconnectTimer = null;
   function requestDisconnect() {
+    if (liveConnecting && !state.live.on) {
+      liveConnectGen++;   // invalidate the in-flight connection chain
+      disconnectLive();
+      $('liveStatus').textContent = '已取消连接';
+      return;
+    }
     if (disconnectTimer != null) return;
     var link = state.live.link;
     var pending = state.tx.cycle || txPendingAcks.length ||
@@ -2494,11 +2517,19 @@
   }
   function readTraceFile(file, cb) {
     if (!file) return;
+    if (state.live.on || liveConnecting) {
+      toast('实时连接中不能导入日志，请先断开总线', true);
+      return;
+    }
     cancelTraceRead();
     if (clpActive) clpViewer.interrupt();
     if (/\.clp$/i.test(file.name)) return readClp(file);
     var reader = pendingTraceRead = readFile(file, function (text, name) {
-      if (!state.live.on && !liveConnecting && /\.asc$/i.test(name) && text.length >= 256 * 1024)
+      if (state.live.on || liveConnecting) {
+        toast('已取消日志导入：实时连接优先', true);
+        return;
+      }
+      if (/\.asc$/i.test(name) && text.length >= 256 * 1024)
         parseLargeAsc(text, name, cb);
       else cb(Parsers.parseTrace(text, name), name);
     });

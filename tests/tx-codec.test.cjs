@@ -195,7 +195,7 @@ function appHarness(savedTx, savedFilter) {
     '  window.filterApi = { renderReceive, syncFilterUI, loadRxFilterStore, buildFilterSigs, toggleRxSort,' +
     '    get filter() { return rxFilter; }, get render() { return rxFilterRender; }, get sort() { return rxSort; },' +
     '    setFloor: (v, src) => { rxFloor = v; rxFloorSource = src; }, setOverwrite: v => { rxOverwrite = v; } };' +
-    '  window.testApi = { updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, filter: context.window.filterApi, notices, storage, session, elements, step(time) {
     now = time;
@@ -2134,4 +2134,39 @@ test('corrupt Filter storage is sanitised instead of killing startup', () => {
   assert.equal(broken.filter.filter.active, '');
   const wrongActive = appHarness(null, JSON.stringify({ schemes: [{ name: 'A', keys: [] }], active: 42 }));
   assert.equal(wrongActive.filter.filter.active, '');
+});
+
+test('offline waveform builds series only for selected signals', () => {
+  const { api } = appHarness(), s = api.state;
+  const sigA = { ...signal(8), messageId: 291, messageDlc: 1, name: 'A' };
+  const sigB = { ...signal(8), messageId: 292, messageDlc: 1, name: 'B' };
+  s.db = { signals: [sigA, sigB], messages: [] };
+  s.frames = [{ time: 0, id: 291, data: [1], channel: 1 }, { time: 1, id: 292, data: [2], channel: 1 }];
+  s.selectedSigs.set('a', { sig: sigA });
+  api.rebuildSeries();
+  assert.equal(s.allSeries.length, 1);
+  assert.equal(s.allSeries[0].sig, sigA);
+});
+
+test('import during live/connecting is refused with a notice, not parsed over live data', () => {
+  const { api, notices } = appHarness();
+  let called = false;
+  api.state.live.on = true;
+  api.readTraceFile({ name: 'big.asc' }, () => { called = true; });
+  assert.equal(called, false);
+  assert.match(notices.at(-1), /先断开/);
+  api.state.live.on = false;
+  api.setLiveConnecting(true);
+  api.readTraceFile({ name: 'big.asc' }, () => { called = true; });
+  assert.equal(called, false);
+  assert.match(notices.at(-1), /先断开/);
+});
+
+test('disconnect during connecting cancels the chain via generation bump', () => {
+  const { api, elements } = appHarness();
+  api.setLiveConnecting(true);
+  const gen = api.getConnectGen();
+  api.requestDisconnect();
+  assert.ok(api.getConnectGen() > gen);
+  assert.match(elements.get('liveStatus').textContent, /已取消连接/);
 });
