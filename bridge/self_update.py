@@ -40,7 +40,8 @@ MAX_ENTRIES = 200
 MAX_ENTRY_BYTES = 10 * 1024 * 1024
 MAX_TOTAL_BYTES = 32 * 1024 * 1024
 REQUIRED = ("CANoe-Like.bat", "version.json", "app/index.html", "bridge/manager.py",
-            "bridge/can_bridge.py", "bridge/self_update.py")
+            "bridge/can_bridge.py", "bridge/self_update.py",
+            "app/CANoe-Like.ico", "bridge/launcher_shortcut.py")
 _ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|version\.json|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
                        r"(/[A-Za-z0-9_.\-]+)*)$")
 # 首次更新时上一版包的清单（之后以 .update-state.json 记录的清单为准），
@@ -48,10 +49,11 @@ _ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|version\.json|(app|bridge|docs)/[A-Za
 BASELINE_FILES = (
     "CANoe-Like.bat",
     "app/app.js", "app/clp.js", "app/graphics.js", "app/index.html",
-    "app/live.js", "app/parsers.js", "app/style.css",
+    "app/live.js", "app/parsers.js", "app/style.css", "app/CANoe-Like.ico",
     "bridge/PCANBasic.dll", "bridge/asc_record.py", "bridge/bitrate.py",
     "bridge/can_bridge.py", "bridge/driver_errors.py",
-    "bridge/launcher_check.py", "bridge/manager.py", "bridge/page_sync.py",
+    "bridge/launcher_check.py", "bridge/launcher_shortcut.py",
+    "bridge/manager.py", "bridge/page_sync.py",
     "bridge/periodic_tx.py", "bridge/record_console.py",
     "bridge/requirements.txt", "bridge/self_update.py",
     "bridge/win_record_store.py",

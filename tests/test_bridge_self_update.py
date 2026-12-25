@@ -23,6 +23,8 @@ def package_files(tag, extra=None, drop=()):
         "bridge/manager.py": ("# manager %s\n" % tag).encode() * 8,
         "bridge/can_bridge.py": ("# bridge %s\n" % tag).encode() * 8,
         "bridge/self_update.py": ("# updater %s\n" % tag).encode() * 8,
+        "bridge/launcher_shortcut.py": ("# shortcut %s\n" % tag).encode() * 8,
+        "app/CANoe-Like.ico": b"\x00\x00\x01\x00" + tag.encode() * 16,
         "bridge/old_only.py": ("# old %s\n" % tag).encode() * 8,
         "docs/SESSION_ASC.md": ("# docs %s\n" % tag).encode() * 8,
         "version.json": json.dumps({"version": tag}).encode(),

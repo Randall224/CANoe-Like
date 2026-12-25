@@ -137,6 +137,8 @@ if defined CHECK_ONLY (
     set "EXIT_CODE=0"
     goto :finish
 )
+rem First launch creates the icon shortcut beside this script; silent on failure.
+"%PY_EXE%" -X utf8 -B "bridge\launcher_shortcut.py" --root "%CD%" >nul 2>nul
 echo.
 echo   [RUN] Starting the bridge manager on 127.0.0.1:8766.
 echo         Close this window or press Ctrl+C to stop.

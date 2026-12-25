@@ -21,6 +21,7 @@ def load_module(path, name):
 
 check = load_module("bridge/launcher_check.py", "launcher_check")
 package = load_module("tools/package_bridge.py", "package_bridge")
+shortcut = load_module("bridge/launcher_shortcut.py", "launcher_shortcut")
 
 
 class LauncherTests(unittest.TestCase):
@@ -64,10 +65,58 @@ class LauncherTests(unittest.TestCase):
                 self.assertTrue(launch.endswith(b"\r\n"))
                 self.assertNotIn(b"\n", launch.replace(b"\r\n", b""))
                 self.assertIn("bridge/launcher_check.py", archive.namelist())
+                self.assertIn("bridge/launcher_shortcut.py", archive.namelist())
+                self.assertIn("app/CANoe-Like.ico", archive.namelist())
+                icon = archive.read("app/CANoe-Like.ico")
+                self.assertTrue(icon.startswith(b"\x00\x00\x01\x00"))
             with zipfile.ZipFile(a, "a") as archive:
                 archive.writestr("unexpected.py", b"")
             with self.assertRaisesRegex(ValueError, "Unexpected"):
                 package.verify(a)
+
+
+
+class ShortcutTests(unittest.TestCase):
+    def make_root(self, temp):
+        root = Path(temp)
+        (root / "CANoe-Like.bat").write_text("@echo off\n", encoding="utf-8")
+        (root / "app").mkdir()
+        (root / "app" / "CANoe-Like.ico").write_bytes(b"\x00\x00\x01\x00")
+        return root
+
+    def test_creates_once_and_respects_deletion(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            calls = []
+            def creator(lnk, target, icon, workdir):
+                calls.append((lnk, target, icon, workdir))
+                Path(lnk).write_bytes(b"lnk")
+                return True
+            self.assertTrue(shortcut.ensure_shortcut(root, "win32", creator))
+            self.assertEqual(len(calls), 1)
+            self.assertEqual(calls[0][1], root.resolve() / "CANoe-Like.bat")
+            self.assertEqual(calls[0][2], root.resolve() / "app" / "CANoe-Like.ico")
+            # second launch: no recreation; user deletes it: still no recreation
+            self.assertTrue(shortcut.ensure_shortcut(root, "win32", creator))
+            (root / shortcut.SHORTCUT_NAME).unlink()
+            self.assertFalse(shortcut.ensure_shortcut(root, "win32", creator))
+            self.assertEqual(len(calls), 1)
+
+    def test_moved_folder_recreates_and_failures_never_raise(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = self.make_root(temp)
+            (root / shortcut.STATE_NAME).write_text(
+                '{"root": "C:/old/place"}', encoding="utf-8")
+            def creator(lnk, target, icon, workdir):
+                Path(lnk).write_bytes(b"lnk")
+                return True
+            self.assertTrue(shortcut.ensure_shortcut(root, "win32", creator))
+            (root / shortcut.STATE_NAME).write_text(
+                '{"root": "C:/old/place"}', encoding="utf-8")
+            def boom(*args):
+                raise OSError("no powershell")
+            self.assertFalse(shortcut.ensure_shortcut(root, "win32", boom))
+            self.assertFalse(shortcut.ensure_shortcut(root, "linux", creator))
 
 
 if __name__ == "__main__":
