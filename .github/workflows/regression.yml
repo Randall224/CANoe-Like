@@ -3,9 +3,9 @@ name: CANoe-Like regression
 on:
   push:
     branches: [main]
-    paths: ['*.js', 'index.html', 'bridge/**', 'tools/**', 'tests/**', '.github/workflows/regression.yml']
+    paths: ['*.js', 'index.html', 'bridge/**', 'tools/**', 'tests/**', '.github/workflows/regression.yml', 'style.css', 'CANoe-Like.bat', 'bridge.zip', 'version.json']
   pull_request:
-    paths: ['*.js', 'index.html', 'bridge/**', 'tools/**', 'tests/**', '.github/workflows/regression.yml']
+    paths: ['*.js', 'index.html', 'bridge/**', 'tools/**', 'tests/**', '.github/workflows/regression.yml', 'style.css', 'CANoe-Like.bat', 'bridge.zip', 'version.json']
 
 permissions:
   contents: read
@@ -20,12 +20,12 @@ jobs:
           node-version: '22'
       - name: JavaScript syntax and CAN regressions
         run: |
-          for f in app.js parsers.js graphics.js live.js; do node --check "$f"; done
-          node --test tests/tx-codec.test.cjs
+          for f in app.js parsers.js graphics.js live.js clp.js; do node --check "$f"; done
+          node --test tests/*.test.cjs
       - uses: actions/setup-python@v5
         with:
           python-version: '3.12'
       - name: Install WebSocket dependency for demo session regression
         run: python3 -m pip install "websockets>=12"
       - name: Bridge and package unit tests (no hardware)
-        run: python3 -B -m unittest discover -s tests -p 'test_bridge*.py'
+        run: python3 -B -m unittest discover -s tests -p 'test_*.py'
