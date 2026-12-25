@@ -4078,6 +4078,8 @@
       list.innerHTML = html.join('');
       rxFilterRender.rows = list.children.length;
     } else if (end > rxFilterRender.end) {
+      var emptyHint = list.querySelector('.rx-empty');
+      if (emptyHint) list.removeChild(emptyHint);
       var frag = document.createDocumentFragment(), tmp = document.createElement('div');
       for (var k = rxFilterRender.end; k < end; k++) {
         var seg2 = filterFrameRows(all[k], k);
@@ -4093,7 +4095,7 @@
       rxFilterRender.start = start;
       rxFilterRender.rows = list.children.length;
     }
-    var shown = list.children.length;
+    var shown = list.querySelectorAll('.rx-row-filter').length;
     $('rxMeta').textContent = shown + ' 个信号值 / ' + end + ' frames' +
       (rxFilter.active ? ' · ' + rxFilter.active : '') +
       (!state.live.on && shown ? ' · 点击时间定位波形' : '');
