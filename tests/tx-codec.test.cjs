@@ -59,9 +59,100 @@ test('invalid or unsafe signal edits fail before changing the payload', () => {
   assert.ok(Number.isNaN(P.decodeSignal(signal(10), [1])));
 });
 
-function appHarness(savedTx) {
-  const timers = new Map(), elements = new Map(), notices = [], storage = new Map();
+// Minimal DOM stand-in: enough for Receive list rendering (rows parsed from
+// innerHTML, classList, append/remove, scroll container) without a browser.
+function fakeEl(tag = 'div') {
+  const classes = new Set();
+  const el = {
+    tagName: tag.toUpperCase(), dataset: {}, options: [], children: [], childNodes: null,
+    style: { removeProperty() {}, setProperty() {} }, parentNode: null,
+    scrollTop: 0, scrollHeight: 1000, textContent: '', title: '', value: '', checked: false,
+    addEventListener(type, fn) { this[type] = fn; },
+    setAttribute(name, value) { (this._attrs ||= {})[name] = String(value); },
+    getAttribute(name) { return this._attrs && name in this._attrs ? this._attrs[name] : null; },
+    removeAttribute(name) { if (this._attrs) delete this._attrs[name]; },
+    focus() {}, matches() { return false; },
+    appendChild(node) {
+      if (node && node._isFragment) { [...node.children].forEach(child => this.appendChild(child)); node.children.length = 0; return node; }
+      if (node.parentNode) node.parentNode.removeChild(node);
+      node.parentNode = this; this.children.push(node); this.options.push(node); return node;
+    },
+    removeChild(node) {
+      const i = this.children.indexOf(node);
+      if (i >= 0) this.children.splice(i, 1);
+      const j = this.options.indexOf(node);
+      if (j >= 0) this.options.splice(j, 1);
+      node.parentNode = null; return node;
+    },
+    remove() { if (this.parentNode) this.parentNode.removeChild(this); },
+    replaceChildren(...nodes) { this.children.length = 0; this.options.length = 0; nodes.forEach(n => this.appendChild(n)); },
+    closest(sel) {
+      if (sel === '.rx-body' && this._body) return this._body;
+      let node = this;
+      while (node) { if (node.classList && node.classList.contains(sel.slice(1))) return node; node = node.parentNode; }
+      return null;
+    },
+    querySelectorAll(sel) {
+      const dir = /data-dir="(\w+)"/.exec(sel);
+      const cls = sel.replace(/\[.*\]$/, '').slice(1);
+      return this.children.filter(child => child.classList.contains(cls) && (!dir || child.dataset.dir === dir[1]));
+    },
+    querySelector(sel) {
+      if (sel === '.rx-head' && this._head) return this._head;
+      return this.querySelectorAll(sel)[0] || null;
+    },
+    get firstChild() { return this.children[0] || null; },
+  };
+  el.childNodes = el.children;
+  el.classList = {
+    add: (...names) => names.forEach(n => classes.add(n)),
+    remove: (...names) => names.forEach(n => classes.delete(n)),
+    contains: name => classes.has(name),
+    toggle: (name, force) => { const on = force == null ? !classes.has(name) : !!force; on ? classes.add(name) : classes.delete(name); return on; },
+  };
+  Object.defineProperty(el, 'className', {
+    get: () => [...classes].join(' '),
+    set: value => { classes.clear(); String(value).split(/\s+/).filter(Boolean).forEach(n => classes.add(n)); },
+  });
+  let html = '';
+  Object.defineProperty(el, 'innerHTML', {
+    get: () => html,
+    set: value => {
+      html = String(value);
+      el.children.length = 0; el.options.length = 0;
+      if (!html) return;
+      const chunks = html.includes('class="rx-row')
+        ? html.split(/(?=<div class="rx-row)/).filter(Boolean)
+        : html.includes('rx-empty') ? [html]
+        : html.includes('rx-main') ? [html]
+        : html.split(/(?=<span)/).filter(chunk => chunk.startsWith('<span'));
+      for (const chunk of chunks) {
+        const child = fakeEl('div');
+        const cls = /class="([^"]*)"/.exec(chunk);
+        if (cls) child.className = cls[1];
+        for (const m of chunk.matchAll(/data-([\w-]+)="([^"]*)"/g)) {
+          const key = m[1].replace(/-(\w)/g, (_, c) => c.toUpperCase());
+          if (!(key in child.dataset)) child.dataset[key] = m[2];
+        }
+        if (child.classList.contains('rx-main') || chunk.includes('class="rx-main"')) {
+          const main = child.classList.contains('rx-main') ? child : fakeEl('div');
+          main.className = 'rx-main';
+          const spans = (chunk.match(/<span/g) || []).length;
+          for (let i = 0; i < spans; i++) main.appendChild(fakeEl('span'));
+          if (main !== child) child.appendChild(main);
+        }
+        child._html = chunk;
+        el.appendChild(child);
+      }
+    },
+  });
+  return el;
+}
+
+function appHarness(savedTx, savedFilter) {
+  const timers = new Map(), elements = new Map(), notices = [], storage = new Map(), session = new Map();
   if (savedTx != null) storage.set('canoe-like.tx.v1', savedTx);
+  if (savedFilter != null) session.set('canoeLike.rxFilters', savedFilter);
   let now = 0, nextID = 0;
   const context = {
     window: { addEventListener() {} }, Parsers: P, performance: { now: () => now },
@@ -70,12 +161,17 @@ function appHarness(savedTx) {
       setItem: (k, v) => storage.set(k, String(v)),
       removeItem: k => storage.delete(k),
     },
-    document: { createElement: () => ({}), addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
+    sessionStorage: {
+      getItem: k => (session.has(k) ? session.get(k) : null),
+      setItem: (k, v) => session.set(k, String(v)),
+      removeItem: k => session.delete(k),
+    },
+    document: { createElement: tag => fakeEl(tag), createDocumentFragment: () => { const f = fakeEl('div'); f._isFragment = true; return f; },
+      addEventListener() {}, querySelectorAll: () => [], getElementById: id => {
       if (id === "rxList") return elements.get(id) || null; // These tests exercise state, not DOM rendering.
       if (!elements.has(id)) {
-        const el = { addEventListener(type, fn) { this[type] = fn; }, dataset:{}, options:[], appendChild(opt){ this.options.push(opt); },
-          replaceChildren(){ this.options=[]; }, classList: { add() {}, toggle() {} }, querySelectorAll: () => [], style: {} };
-        if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text) });
+        const el = fakeEl('div');
+        if (id === 'toast') Object.defineProperty(el, 'textContent', { set: text => notices.push(text), get: () => notices.at(-1) || '' });
         elements.set(id, el);
       }
       return elements.get(id);
@@ -96,9 +192,12 @@ function appHarness(savedTx) {
   vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
     source.slice(receive, limit) +
     '  window.rxCache = {rxLayoutOrder, rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
+    '  window.filterApi = { renderReceive, syncFilterUI, loadRxFilterStore, buildFilterSigs, toggleRxSort,' +
+    '    get filter() { return rxFilter; }, get render() { return rxFilterRender; }, get sort() { return rxSort; },' +
+    '    setFloor: (v, src) => { rxFloor = v; rxFloorSource = src; }, setOverwrite: v => { rxOverwrite = v; } };' +
     '  window.testApi = { updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
-  return { api: context.window.testApi, cache:context.window.rxCache, notices, storage, elements, step(time) {
+  return { api: context.window.testApi, cache:context.window.rxCache, filter: context.window.filterApi, notices, storage, session, elements, step(time) {
     now = time;
     const due = [...timers].filter(([, value]) => value.due <= now);
     for (const [id, value] of due) if (timers.delete(id)) value.fn();
@@ -1875,4 +1974,164 @@ test('Graphics follows selected cards across messages and keeps hidden card pale
   api.updatePlot(false);
   assert.deepEqual(Array.from(view.series,x=>[x.points[0].v,x.color]),[[3,colors[0]],[2,colors[2]]]);
   assert.deepEqual(s.allSeries.map(x=>x.sig.messageId),[1,2,3]);
+});
+
+/* ---------- Receive Filter regression batch ---------- */
+function rxFilterSetup(harness, { activate = true, preserveFilter = false, beforeSync } = {}) {
+  const { api, elements, filter } = harness;
+  const sig = { ...signal(8), name: 'Speed', key: 'Speed' };
+  const msg = { id: 291, name: 'Msg', dlc: 1, signals: [sig] };
+  api.state.db = { messages: [msg], signals: [sig] };
+  api.state.msgById.set(291, msg);
+  const list = fakeEl(), body = fakeEl(), head = fakeEl(), meta = fakeEl(), follow = fakeEl();
+  body._head = head; list._body = body; follow.checked = true;
+  elements.set('rxList', list); elements.set('rxBody', body);
+  elements.set('rxMeta', meta); elements.set('rxFollow', follow);
+  if (!preserveFilter) {
+    filter.filter.schemes = [{ name: 'F1', keys: ['291|Speed'] }];
+    filter.filter.active = activate ? 'F1' : '';
+    filter.filter.selected = 'F1';
+  }
+  if (beforeSync) beforeSync({ head, list, body, elements, filter, api });
+  filter.syncFilterUI();
+  const frames = n => Array.from({ length: n }, (_, i) => ({ id: 291, time: i, data: [i % 256], channel: 1 }));
+  return { list, body, head, meta, follow, frames, sig, msg };
+}
+
+test('live trim shifts Filter render indices so new frames keep appearing', () => {
+  const harness = appHarness(), { api, filter } = harness;
+  const { list, frames } = rxFilterSetup(harness);
+  const live = frames(10);
+  api.state.live.on = true;
+  api.state.live.channels = api.normalizeLiveChannels([{}]);
+  api.state.live.frames = live;
+  api.state.frames = live;
+  filter.renderReceive(true);
+  assert.equal(list.querySelectorAll('.rx-row-filter').length, 10);
+  assert.equal(filter.render.end, 10);
+  api.trimLiveWindow(4);
+  assert.equal(live.length, 6);
+  assert.equal(filter.render.end, 6);
+  assert.deepEqual(list.querySelectorAll('.rx-row-filter').map(r => Number(r.dataset.fi)), [0, 1, 2, 3, 4, 5]);
+  live.push({ id: 291, time: 10, data: [99], channel: 1 });
+  filter.renderReceive();
+  const rows = list.querySelectorAll('.rx-row-filter');
+  assert.equal(rows.length, 7);
+  assert.equal(Number(rows.at(-1).dataset.fi), 6);
+  assert.match(rows.at(-1)._html, /99/);
+});
+
+test('Clear floor from another source does not blank Filter on an imported log', () => {
+  const harness = appHarness(), { api, filter } = harness;
+  const { list, meta, frames } = rxFilterSetup(harness);
+  filter.setFloor(50, frames(50));   // Cleared while live, then a log is imported.
+  const log = frames(5);
+  api.state.frames = log;
+  filter.renderReceive(true);
+  assert.equal(list.querySelectorAll('.rx-row-filter').length, 5);
+  assert.match(meta.textContent, /^5 个信号值 \/ 5 frames/);
+  filter.setFloor(3, log);           // Same source: the floor still applies.
+  filter.renderReceive(true);
+  assert.deepEqual(list.querySelectorAll('.rx-row-filter').map(r => Number(r.dataset.fi)), [3, 4]);
+});
+
+test('playback seek backwards drops Filter rows past the new end', () => {
+  const harness = appHarness(), { api, filter } = harness;
+  const { list, meta, frames } = rxFilterSetup(harness);
+  api.state.frames = frames(10);
+  api.state.stepIndex = 9;
+  filter.renderReceive(true);
+  assert.equal(list.querySelectorAll('.rx-row-filter').length, 10);
+  api.state.stepIndex = 3;
+  filter.renderReceive();
+  assert.equal(list.querySelectorAll('.rx-row-filter').length, 4);
+  assert.match(meta.textContent, /^4 个信号值 \/ 4 frames/);
+  api.state.stepIndex = 6;
+  filter.renderReceive();
+  assert.equal(list.querySelectorAll('.rx-row-filter').length, 7);
+});
+
+test('follow scrolling writes the rxBody scroll container in every Receive mode', () => {
+  { // Filter mode
+    const harness = appHarness(), { api, filter } = harness;
+    const { list, body, frames } = rxFilterSetup(harness);
+    api.state.frames = frames(5);
+    filter.renderReceive(true);
+    assert.equal(body.scrollTop, body.scrollHeight);
+    assert.equal(list.scrollTop, 0);
+  }
+  { // Per-frame mode
+    const harness = appHarness(), { api, filter } = harness;
+    const { list, body, frames } = rxFilterSetup(harness, { activate: false });
+    filter.setOverwrite(false);
+    api.state.frames = frames(5);
+    filter.renderReceive(true);
+    assert.equal(list.querySelectorAll('.rx-row').length, 5);
+    assert.equal(body.scrollTop, body.scrollHeight);
+    assert.equal(list.scrollTop, 0);
+  }
+  { // Overwrite-by-ID mode
+    const harness = appHarness(), { api, filter } = harness;
+    const { list, body, frames } = rxFilterSetup(harness, { activate: false });
+    api.state.frames = frames(5);
+    filter.renderReceive(true);
+    assert.equal(list.querySelectorAll('.rx-row').length, 1);
+    assert.equal(body.scrollTop, body.scrollHeight);
+    assert.equal(list.scrollTop, 0);
+  }
+});
+
+test('toggling Filter preserves the ID/Name sort buttons and their handlers', () => {
+  const harness = appHarness(), { filter } = harness;
+  let idBtn, nameBtn, idSpan, nameSpan;
+  const { head } = rxFilterSetup(harness, {
+    activate: false,
+    beforeSync({ head, elements }) {
+      idBtn = fakeEl('button'); nameBtn = fakeEl('button');
+      idBtn.onclick = () => filter.toggleRxSort('id');
+      nameBtn.onclick = () => filter.toggleRxSort('name');
+      idSpan = fakeEl('span'); nameSpan = fakeEl('span');
+      idSpan.appendChild(idBtn); nameSpan.appendChild(nameBtn);
+      head.appendChild(idSpan); head.appendChild(nameSpan);
+      elements.set('rxSortId', idBtn); elements.set('rxSortName', nameBtn);
+    },
+  });
+  filter.filter.active = 'F1';
+  filter.syncFilterUI();
+  assert.ok(head.classList.contains('rx-head-filter'));
+  assert.ok(!head.children.includes(idSpan));
+  filter.filter.active = '';
+  filter.syncFilterUI();
+  assert.deepEqual(head.children, [idSpan, nameSpan]);   // same nodes, not reparsed HTML
+  idBtn.onclick();
+  assert.equal(filter.sort, 'id-asc');
+  assert.match(idBtn.textContent, /ID ▲/);
+  nameBtn.onclick();
+  assert.equal(filter.sort, 'name-asc');
+});
+
+test('corrupt Filter storage is sanitised instead of killing startup', () => {
+  const corrupt = JSON.stringify({
+    schemes: [
+      { name: 'Bad', keys: [123, null, {}, '291|Speed', 'x|Y', '291|', '|Speed', '291|Speed'] },
+      { name: '', keys: [] }, { name: 'Bad', keys: ['1|A'] }, null, 'junk',
+      { name: 'Ok', keys: ['291|Speed'] },
+    ],
+    active: 'Bad',
+  });
+  const harness = appHarness(null, corrupt), { api, filter } = harness;
+  assert.deepEqual(
+    Array.from(filter.filter.schemes, s => [s.name, Array.from(s.keys)]),
+    [['Bad', ['291|Speed']], ['Ok', ['291|Speed']]]);
+  assert.equal(filter.filter.active, 'Bad');
+  const { list, frames } = rxFilterSetup(harness, { preserveFilter: true });
+  api.state.frames = frames(3);
+  filter.renderReceive(true);   // syncFilterUI/buildFilterSigs must not throw
+  assert.equal(list.querySelectorAll('.rx-row-filter').length, 3);
+
+  const broken = appHarness(null, '{oops');
+  assert.deepEqual(Array.from(broken.filter.filter.schemes), []);
+  assert.equal(broken.filter.filter.active, '');
+  const wrongActive = appHarness(null, JSON.stringify({ schemes: [{ name: 'A', keys: [] }], active: 42 }));
+  assert.equal(wrongActive.filter.filter.active, '');
 });

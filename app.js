@@ -1945,6 +1945,23 @@
     rxScanIndex = Math.max(0, rxScanIndex - drop);
     rxChronEnd = Math.max(0, rxChronEnd - drop);
     rxFloor = Math.max(0, rxFloor - drop);
+    // Filter 增量渲染记的是同一数组的下标，裁剪后必须一起平移，
+    // 否则新帧下标追不上旧 end，增量分支永远不追加、新帧不显示。
+    if (rxFilterRender.source === L.frames) {
+      rxFilterRender.start = Math.max(0, rxFilterRender.start - drop);
+      rxFilterRender.end = Math.max(0, rxFilterRender.end - drop);
+      var list = $('rxList');
+      if (list && list.querySelectorAll) {
+        Array.prototype.forEach.call(list.querySelectorAll('.rx-row-filter'), function (row) {
+          var fi = Number(row.dataset.fi) - drop;
+          if (fi < 0) {   // 该帧已被裁出缓冲，行一并去掉
+            rxFrameById.delete(Number(row.dataset.rid));
+            if (row.remove) row.remove();
+            else if (row.parentNode) row.parentNode.removeChild(row);
+          } else row.dataset.fi = fi;
+        });
+      }
+    }
   }
   function liveOnFrames(items) {
     if (!state.live.on || !items || !items.length) return;
@@ -3148,12 +3165,32 @@
         if (!raw) return;
         var data = JSON.parse(raw);
         if (!data || !Array.isArray(data.schemes)) return;
-        rxFilter.schemes = data.schemes.filter(function (s) {
-          return s && typeof s.name === 'string' && Array.isArray(s.keys);
+        // 存储可能被旧版本/手工改坏：逐项清洗，只留形状正确的方案。
+        // 非字符串 key 若漏过去，buildFilterSigs 里 key.indexOf 会抛错，
+        // 而 syncFilterUI 在启动路径上，一抛整页后面的初始化全停。
+        var seen = new Set(), schemes = [];
+        data.schemes.forEach(function (s) {
+          if (!s || typeof s.name !== 'string' || !s.name.trim() || !Array.isArray(s.keys)) return;
+          if (seen.has(s.name)) return;
+          var keys = [], keySeen = new Set();
+          s.keys.forEach(function (key) {
+            if (typeof key !== 'string' || keySeen.has(key)) return;
+            var bar = key.indexOf('|');
+            if (bar <= 0 || bar === key.length - 1) return;
+            var id = Number(key.slice(0, bar));
+            if (!Number.isSafeInteger(id) || id < 0) return;
+            keySeen.add(key); keys.push(key);
+          });
+          seen.add(s.name);
+          schemes.push({ name: s.name, keys: keys });
         });
-        rxFilter.active = rxFilter.schemes.some(function (s) { return s.name === data.active; }) ? data.active : '';
+        rxFilter.schemes = schemes;
+        rxFilter.active = typeof data.active === 'string' &&
+          schemes.some(function (s) { return s.name === data.active; }) ? data.active : '';
         rxFilter.selected = rxFilter.active;
-      } catch (_) {}
+      } catch (_) {
+        rxFilter.schemes = []; rxFilter.active = ''; rxFilter.selected = '';
+      }
     }
     function rxFilterScheme(name) {
       for (var i = 0; i < rxFilter.schemes.length; i++) if (rxFilter.schemes[i].name === name) return rxFilter.schemes[i];
@@ -3170,6 +3207,7 @@
       filterSigsDb = db;
       if (!db) return;
       filterActiveKeys.forEach(function (key) {
+        if (typeof key !== 'string') return;   // 损坏的 key 跳过，不拖垮启动
         var bar = key.indexOf('|'), id = Number(key.slice(0, bar)), token = key.slice(bar + 1);
         if (!Number.isFinite(id)) return;
         var msg = null;
@@ -3195,17 +3233,21 @@
       var head = $('rxList').closest('.rx-body').querySelector('.rx-head');
       if (head) {
         if (on) {
-          if (!rxFilterHeadOriginal) rxFilterHeadOriginal = head.innerHTML;
           if (!head.classList.contains('rx-head-filter')) {
+            // 保留原表头节点本身而不是 innerHTML 字符串：ID/Name 排序按钮的
+            // onclick 和列宽拖拽监听都是绑在节点上的，字符串往返会全部丢掉，
+            // 停用 Filter 后按钮看得见却点不动。
+            if (!rxFilterHeadOriginal) rxFilterHeadOriginal = Array.prototype.slice.call(head.childNodes);
             head.classList.add('rx-head-filter');
             head.innerHTML =
               '<span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span>' +
-              '<span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整 通道 列宽（双击恢复默认）"></i></span>' +
+              '<span data-col="channel">通道<i class="col-resize-col="rx:channel" title="拖动调整 通道 列宽（双击恢复默认）"></i></span>' +
               '<span>信号 = 值</span>';
           }
         } else if (rxFilterHeadOriginal && head.classList.contains('rx-head-filter')) {
           head.classList.remove('rx-head-filter');
-          head.innerHTML = rxFilterHeadOriginal;
+          head.innerHTML = '';
+          rxFilterHeadOriginal.forEach(function (node) { head.appendChild(node); });
         }
       }
       var sch = on ? rxFilterScheme(rxFilter.active) : null;
@@ -4059,8 +4101,14 @@
   }
   function renderReceiveFilter(list, all, end, force) {
     if (filterSigsDb !== state.db) buildFilterSigs();
-    var start = Math.max(rxFloor, end - state.rxLimit);
+    // Clear 分界只对它记下的那个数据源有效；换了数据源（实时 Clear 后导入
+    // 日志）还套旧下标，start 会越过新日志末尾，Filter 整表空白。
+    var floor = all === rxFloorSource ? rxFloor : 0;
+    var start = Math.max(floor, end - state.rxLimit);
+    // end 变小是播放回退/跳回：旧行必须整表重建去掉，否则列表还留着
+    // 回退点之后的信号值，meta 的 shown 与 frames 数互相矛盾。
     var rebuild = force || list.dataset.mode !== 'filter' || all !== rxFilterRender.source ||
+      end < rxFilterRender.end ||
       start > rxFilterRender.end || start < rxFilterRender.start ||
       (start - rxFilterRender.end) > state.rxLimit;
     if (rebuild) {
@@ -4102,7 +4150,7 @@
     if (!shown) {
       list.innerHTML = '<div class="rx-empty">当前 Filter 没有匹配的信号值<br>点 Filter 修改勾选，或停用 Filter 显示全部</div>';
     } else if (!rxSort && $('rxFollow').checked) {
-      list.scrollTop = list.scrollHeight;
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
     }
   }
 
@@ -4147,7 +4195,7 @@
     if (!shown) {
       list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
     } else if (!rxSort && $('rxFollow').checked) {
-      list.scrollTop = list.scrollHeight;
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
     }
   }
 
@@ -4325,7 +4373,7 @@
       $('rxBody').scrollTop = $('rxBody').scrollHeight;
       rxPageCache.scrollEnd = false;
     } else if (!rxPageCache && !rxSort && $('rxFollow').checked && rxOrder.length !== rxLastOrderLen) {
-      list.scrollTop = list.scrollHeight;
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
     }
     rxLastOrderLen = rxOrder.length;
   }
