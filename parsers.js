@@ -818,18 +818,19 @@
       min: NaN,
       max: NaN,
       unit: '',
-      enum: null
+      enum: null,
+      invalid: []
     };
     var re = /\/([a-zA-Z]+):(?:"([^"]*)"|(\S+))/g, m;
     while ((m = re.exec(optStr)) !== null) {
       var k = m[1].toLowerCase();
       var v = m[2] !== undefined ? m[2] : m[3];
       if (k === 'u') out.unit = v;
-      else if (k === 'f') { var fv = parseFloat(v); if (isFinite(fv)) out.factor = fv; }
-      else if (k === 'o') { var ov = parseFloat(v); if (isFinite(ov)) out.offset = ov; }
-      else if (k === 'min') { var mn = parseFloat(v); if (isFinite(mn)) out.min = mn; }
-      else if (k === 'max') { var mx = parseFloat(v); if (isFinite(mx)) out.max = mx; }
-      else if (k === 'e') { out.enum = enums.get(v) || null; }
+      else if (k === 'f') { var fv = Number(v); if (isFinite(fv) && fv !== 0) out.factor = fv; else out.invalid.push('/f:' + v); }
+      else if (k === 'o') { var ov = Number(v); if (isFinite(ov)) out.offset = ov; else out.invalid.push('/o:' + v); }
+      else if (k === 'min') { var mn = Number(v); if (isFinite(mn)) out.min = mn; else out.invalid.push('/min:' + v); }
+      else if (k === 'max') { var mx = Number(v); if (isFinite(mx)) out.max = mx; else out.invalid.push('/max:' + v); }
+      else if (k === 'e') { out.enum = enums.get(v) || null; if (!out.enum) out.invalid.push('/e:' + v); }
     }
     return out;
   }
@@ -956,7 +957,8 @@
             max: gOpts.max,
             unit: gOpts.unit,
             comment: comment || '',
-            enum: gOpts.enum
+            enum: gOpts.enum,
+            invalid: gOpts.invalid.length ? gOpts.invalid.join(' ') : null
           });
         }
         continue;
@@ -971,6 +973,7 @@
           current.id = parsedId;
           if (/^[0-9a-f]{8}h$/i.test(idMatch[1])) current.idExtended = true;
         }
+        if (parsedId === null) current.blocked = 'SYM 报文 ID 无效：' + idMatch[1];
         if (/^[^\s]+-[^\s]+$/.test(idMatch[1]) || /^ID\s*=\s*\S+\s+-\s*\S+/i.test(line)) current.idRange = true;
         if (comment && !current.comment) current.comment = comment;
         continue;
@@ -1007,6 +1010,7 @@
         var rawStart = parseInt(vm[4], 10);
         var vLen = vm[5] ? parseInt(vm[5], 10) : 1;
         var opts = parseSymFlags(vm[6] || '', enums);
+        if (opts.invalid.length) current.blocked = 'SYM 信号 ' + vName + ' 参数无效：' + opts.invalid.join(' ');
         // PCAN Motorola (-m) numbers bits MSB=0..LSB=7 within each byte; convert to DBC MSB bit index
         var startBit = opts.byteOrder === 'big' ? (rawStart ^ 7) : rawStart;
         current.signals.push(finalizeSymBounds({
@@ -1028,6 +1032,7 @@
         var sName = sm[1] || sm[2];
         var tmpl = sharedSignals.get(sName);
         if (tmpl) {
+          if (tmpl.invalid) current.blocked = 'SYM 信号 ' + sName + ' 参数无效：' + tmpl.invalid;
           var sRawStart = parseInt(sm[3], 10);
           var sStart = tmpl.byteOrder === 'big' ? (sRawStart ^ 7) : sRawStart;
           current.signals.push(finalizeSymBounds({
@@ -1082,6 +1087,10 @@
       msg.fd = !!msg.fd;
       if (msg.hasMux && (msg.idRange || msg.dynamicLen || msg.unresolved)) {
         msg.blocked = 'SYM 复用报文含 ID 范围、动态长度或未识别信号';
+      } else if (!msg.hasMux && msg.idRange) {
+        msg.blocked = 'SYM 报文含 ID 范围，无法安全解析为单个 ID';
+      } else if (!msg.hasMux && msg.unresolved) {
+        msg.blocked = 'SYM 报文含未识别或缺失的信号定义';
       }
       if (!seen.has(msg.id)) seen.set(msg.id, []);
       seen.get(msg.id).push(msg);
@@ -1282,7 +1291,8 @@
     return t == null ? null : String(t).trim();
   }
   function formatValue(sig, value, raw) {
-    if (!isFinite(value)) return '--';
+    if (typeof value === 'bigint') { if (raw == null) raw = value; value = Number(value); }
+    if (!isFinite(value) && raw == null) return '--';
     var et = enumText(sig, value, raw);
     if (et) return et + ' (' + (raw == null ? enumKey(sig, value) : String(raw)) + ')';
     return String(Number(value.toPrecision(12))) + (sig.unit ? ' ' + sig.unit : '');

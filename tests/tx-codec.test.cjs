@@ -2170,3 +2170,30 @@ test('disconnect during connecting cancels the chain via generation bump', () =>
   assert.ok(api.getConnectGen() > gen);
   assert.match(elements.get('liveStatus').textContent, /已取消连接/);
 });
+
+test('SYM corruption is blocked with an issue, never silently swallowed', () => {
+  const base = body => ['FormatVersion=6.0','{SENDRECEIVE}','[M]','ID=123h','Len=8',body].join('\n');
+  for (const [body, pattern] of [
+    ['Var=A unsigned 0,8 /f:abc', /参数无效/],
+    ['Var=A unsigned 0,8 /o:xyz', /参数无效/],
+    ['Var=A unsigned 0,8 /e:Missing', /参数无效/],
+    ['Sig=Missing 0', /未识别或缺失/],
+    ['Var=A unsigned 0,8\nID=123h-124h', /ID 范围/],
+  ]) {
+    const db = P.parseDatabase(base(body), 'bad.sym');
+    assert.ok(db.issues.some(i => pattern.test(i)), body + ' -> ' + db.issues);
+    assert.equal(db.signals.length, 0, body);
+  }
+  const good = P.parseDatabase(base('Var=A unsigned 0,8 /f:0.5 /o:1'), 'good.sym');
+  assert.equal(good.issues.length, 0);
+  assert.equal(good.signals[0].factor, 0.5);
+});
+
+test('wide enum above 2^53 formats the exact label from raw', () => {
+  const def = P.parseDatabase(['FormatVersion=6.0','{ENUMS}',
+    'enum States(9007199254740992="A",0x20000000000001="B")',
+    '{SENDRECEIVE}','[Test]','ID=123h','Len=8','Var=Code unsigned 0,64 /e:States'].join('\n'),'wide.sym');
+  const sig = def.signals[0];
+  const data = P.encodeSignal(sig, '9007199254740993', Array(8).fill(0), true);
+  assert.equal(P.formatValue(sig, P.decodeSignal(sig, data), P.decodeRawSignal(sig, data)), 'B (9007199254740993)');
+});

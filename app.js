@@ -317,7 +317,7 @@
         '<button class="eye-btn" data-eye="' + escapeHtml(item.key) + '">' + (item.visible ? '显示' : '隐藏') + '</button>' +
         '<button class="del-btn" data-del="' + escapeHtml(item.key) + '" title="删除该信号（等同于在左栏取消勾选）" aria-label="删除信号 ' + escapeHtml(signalLabel(item.sig)) + '">×</button></div>' +
         '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + escapeHtml(item.msg.name) + '</div>' +
-        '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(f ? Parsers.formatValue(item.sig, v) : '--') + '</b></span>' +
+        '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(f ? Parsers.formatValue(item.sig, v, Parsers.decodeRawSignal(item.sig, f.data)) : '--') + '</b></span>' +
         '<span>Min <b>' + escapeHtml(stats.min) + '</b></span><span>Max <b>' + escapeHtml(stats.max) + '</b></span></div></div>');
     });
     box.innerHTML = html.join('');
@@ -344,7 +344,7 @@
       var item = state.selectedSigs.get(el.dataset.key);
       if (!item) return;
       var f = frameForMsg(item.msg.id, t);
-      el.querySelector('.sel-sig-val').textContent = f ? Parsers.formatValue(item.sig, frameValue(item.sig, f)) : '--';
+      el.querySelector('.sel-sig-val').textContent = f ? Parsers.formatValue(item.sig, frameValue(item.sig, f), Parsers.decodeRawSignal(item.sig, f.data)) : '--';
     });
     updateFoot();
   }
@@ -3798,7 +3798,7 @@
       var v = Parsers.decodeSignal(sig, frame.data);
       return '<div class="rx-sig"><span class="rx-sig-name">' + escapeHtml(sig.name) +
         '</span><span class="sig-equals">=</span><span class="rx-sig-val">' +
-        escapeHtml(Parsers.formatValue(sig, v)) + '</span></div>';
+        escapeHtml(Parsers.formatValue(sig, v, Parsers.decodeRawSignal(sig, frame.data))) + '</span></div>';
     }).join('');
   }
   function rxFrameName(msg, f) {
@@ -4129,7 +4129,7 @@
         '<span class="rx-sig-cell" title="' + escapeHtml(signalLabel(sig)) + '">' +
         '<span class="rx-sig-name">' + escapeHtml(signalLabel(sig)) + '</span>' +
         '<span class="rx-sig-eq">=</span>' +
-        '<span class="rx-sig-val">' + escapeHtml(Parsers.formatValue(sig, Parsers.decodeSignal(sig, f.data))) +
+        '<span class="rx-sig-val">' + escapeHtml(Parsers.formatValue(sig, Parsers.decodeSignal(sig, f.data), Parsers.decodeRawSignal(sig, f.data))) +
         '</span></span></div></div>';
     }).join('');
   }
@@ -4410,7 +4410,7 @@
       if (panel) {
         var vals = panel.querySelectorAll('.rx-sig-val');
         for (var k = 0; k < sigs.length; k++) {
-          vals[k].textContent = Parsers.formatValue(sigs[k], Parsers.decodeSignal(sigs[k], f.data));
+          vals[k].textContent = Parsers.formatValue(sigs[k], Parsers.decodeSignal(sigs[k], f.data), Parsers.decodeRawSignal(sigs[k], f.data));
         }
       }
     });
