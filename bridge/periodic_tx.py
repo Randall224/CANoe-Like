@@ -70,6 +70,7 @@ class PeriodicTx:
         self._on_late = on_late
         self._busy = {}
         self.failed_stats = []
+        self.last_rejected = []
 
     @staticmethod
     def _key(value):
@@ -130,11 +131,22 @@ class PeriodicTx:
             rows = payload.get("rows")
             if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
                 raise ValueError("周期配置必须有 1 至 256 条报文")
+            # Per-row grading: valid rows start, invalid rows are rejected
+            # individually instead of vetoing the whole batch.
             now = self._clock()
-            prepared = dict(self._prepare(row, now) for row in rows)
-            if len(prepared) != len(rows):
-                raise ValueError("周期配置中的报文编号重复")
+            prepared, rejected = {}, []
+            for row in rows:
+                key = row.get("key") if isinstance(row, dict) else None
+                try:
+                    k, entry = self._prepare(row, now)
+                    if k in prepared:
+                        raise ValueError("周期配置中的报文编号重复")
+                    prepared[k] = entry
+                except (ValueError, RuntimeError) as exc:
+                    rejected.append({"key": key if type(key) is int else None,
+                                     "message": str(exc)})
             self._rows = prepared
+            self.last_rejected = rejected
         elif command == "tx_cycle_upsert":
             row = payload.get("row")
             key = row.get("key") if isinstance(row, dict) else None
@@ -165,10 +177,11 @@ class PeriodicTx:
                 result = await self._transmit(entry.frame, current=current)
             except Exception as exc:
                 if same_run():
-                    # A real failure of an active run still stops every schedule.
-                    self.failed_stats = self.stats()
-                    self.clear()
-                    await self._on_error(str(exc))
+                    # Stop only the failing row; other rows keep cycling.
+                    self.failed_stats = [r for r in self.stats() if r["key"] == key]
+                    self._rows.pop(key, None)
+                    self._changed.set()
+                    await self._on_error(str(exc), key)
                 elif self._on_late:
                     await self._on_late(key, entry, str(exc))
                 return

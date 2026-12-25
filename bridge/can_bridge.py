@@ -387,9 +387,9 @@ class Session:
                                        "generation": entry.generation, "channel_key": entry.channel,
                                        "ok": error is None, "message": error}))
 
-    async def _cycle_error(self, detail):
+    async def _cycle_error(self, detail, key=None):
         await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail,
-                                       "final": self.cycle.failed_stats}))
+                                       "key": key, "final": self.cycle.failed_stats}))
 
     def _channel_for(self, ref=None, required_open=False):
         """Resolve a channel by stable key, index, or default (first)."""
@@ -878,21 +878,19 @@ async def handler(ws, *args):
                         reply["final"] = [r for r in sess.cycle.stats()
                                           if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
                     reply.update(ok=True, active=sess.cycle.command(cmd, msg))
-                except RuntimeError as exc:
-                    # An unavailable target must not stop other buses. Never
-                    # leave the rejected row transmitting its old payload.
-                    if cmd == "tx_cycle_upsert" and sess.state == "open":
-                        key = msg["row"]["key"]
+                    if cmd == "tx_cycle_replace" and sess.cycle.last_rejected:
+                        reply["rejected"] = sess.cycle.last_rejected
+                except (RuntimeError, ValueError) as exc:
+                    # Per-row grading: a rejected row never stops other rows,
+                    # and never keeps transmitting its old payload.
+                    row = msg.get("row") if isinstance(msg.get("row"), dict) else {}
+                    key = row.get("key") if cmd == "tx_cycle_upsert" else None
+                    if type(key) is int and sess.state == "open":
                         reply["final"] = [r for r in sess.cycle.stats() if r["key"] == key]
                         sess.cycle.command("tx_cycle_remove", {"key": key})
                         reply.update(ok=False, key=key, message=str(exc))
                     else:
-                        sess.cycle.clear()
                         reply.update(ok=False, message=str(exc))
-                except ValueError as exc:
-                    reply["final"] = sess.cycle.stats()
-                    sess.cycle.clear()
-                    reply.update(ok=False, message=str(exc))
                 await ws.send(json.dumps(reply))
             elif cmd == "tx":
                 try:

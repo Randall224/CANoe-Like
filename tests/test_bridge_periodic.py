@@ -35,13 +35,15 @@ class PeriodicConfigTests(unittest.TestCase):
         self.assertEqual(cycle._rows[1].due_ns,due1)
         self.assertEqual(cycle._rows[2].due_ns,due2)
         self.assertEqual(cycle._rows[1].frame["data"],[32])
-        with self.assertRaises(ValueError):
-            cycle.command("tx_cycle_replace", {"rows":[row(1),row(2,period=0)]})
-        with self.assertRaises(ValueError):
-            cycle.command("tx_cycle_replace", {"rows":[row(1),row(1)]})
-        self.assertEqual(len(cycle._rows),2)
+        # Per-row grading: bad rows rejected individually, good rows start.
+        cycle.command("tx_cycle_replace", {"rows":[row(1),row(2,period=0)]})
+        self.assertEqual(sorted(cycle._rows),[1])
+        self.assertEqual([r["key"] for r in cycle.last_rejected],[2])
+        cycle.command("tx_cycle_replace", {"rows":[row(1),row(1),row(3,0x234)]})
+        self.assertEqual(sorted(cycle._rows),[1,3])
+        self.assertEqual([r["key"] for r in cycle.last_rejected],[1])
         cycle.command("tx_cycle_remove", {"key":1})
-        self.assertEqual(cycle._rows[2].due_ns,due2)
+        self.assertEqual(sorted(cycle._rows),[3])
         cycle.command("tx_cycle_stop", {})
         self.assertFalse(cycle._rows)
 
@@ -58,7 +60,7 @@ class PeriodicLoopTests(unittest.IsolatedAsyncioTestCase):
                     raise RuntimeError("driver stopped")
                 self.sent.put_nowait(frame)
 
-        async def on_error(detail):
+        async def on_error(detail, key=None):
             self.errors.put_nowait(detail)
 
         self.cycle = PeriodicTx(transmit,on_error)
@@ -109,7 +111,7 @@ class PeriodicLoopTests(unittest.IsolatedAsyncioTestCase):
     async def test_cancelled_frames_are_not_counted(self):
         async def cancelled(frame, current):
             return "cancelled"
-        async def on_error(detail):
+        async def on_error(detail, key=None):
             pass
         cycle = PeriodicTx(cancelled, on_error)
         worker = asyncio.create_task(cycle.run())
@@ -123,12 +125,19 @@ class PeriodicLoopTests(unittest.IsolatedAsyncioTestCase):
             with contextlib.suppress(asyncio.CancelledError):
                 await worker
 
-    async def test_driver_failure_clears_other_pending_rows_without_retry(self):
-        self.fail_next = True
+    async def test_driver_failure_stops_only_failing_row_others_continue(self):
+        # Fail only row 1's frame; row 2 must keep cycling.
+        orig = self.cycle._transmit
+        async def transmit(frame, current):
+            if frame["id"] == 0x123:
+                raise RuntimeError("driver stopped")
+            await orig(frame, current)
+        self.cycle._transmit = transmit
         self.cycle.command("tx_cycle_replace", {"rows":[row(1),row(2,0x234)]})
         self.assertEqual(await asyncio.wait_for(self.errors.get(),1),"driver stopped")
-        self.assertFalse(self.cycle._rows)
-        self.assertTrue(self.sent.empty())
+        self.assertEqual(sorted(self.cycle._rows),[2])
+        self.assertEqual((await self.receive_id(0x234))["data"],[1])
+        self.assertEqual((await self.receive_id(0x234))["data"],[1])
 
 
 class IsolationTests(unittest.IsolatedAsyncioTestCase):
@@ -142,7 +151,7 @@ class IsolationTests(unittest.IsolatedAsyncioTestCase):
             if fail:
                 raise RuntimeError("late failure")
             return "bus"
-        async def on_error(detail):
+        async def on_error(detail, key=None):
             errors.append(detail)
         cycle = PeriodicTx(transmit, on_error)
         task = asyncio.create_task(cycle.run())

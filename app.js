@@ -1349,6 +1349,14 @@
             txCycleConnectionLost('桥接拒绝周期配置：' + (ack.message || '未知错误'));
             return;
           }
+          if (Array.isArray(ack.rejected) && ack.rejected.length) {
+            ack.rejected.forEach(function (rej) {
+              txRetireRow(txRowByRid(rej.key), rej.message || '周期配置无效');
+            });
+            txRefreshTxHint();
+            renderTx();
+            toast(ack.rejected.length + ' 行周期配置被拒绝，其余行继续发送', true);
+          }
           if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) {
             state.tx.cycle.forEach(function (entry, row) { txStat(row).error = ''; txRefreshRowStatus(row); });
             toast('桥接已启动周期发送（' + (state.live.channels || []).map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + '）');
@@ -1357,6 +1365,14 @@
         },
         onCycleError: function (event) {
           txHandleCycleStats(event.final, true);
+          if (event.key != null && txRowByRid(event.key)) {
+            // Only the failing row stops; other rows keep cycling.
+            txRetireRow(txRowByRid(event.key), event.message || '发送失败');
+            txRefreshTxHint();
+            renderTx();
+            toast('周期行发送失败已停止该行，其余行继续：' + (event.message || '发送失败'), true);
+            return;
+          }
           txMarkCycleRowsError(event.message || '发送失败');
           txCancelCycle(false);
           renderTx();
