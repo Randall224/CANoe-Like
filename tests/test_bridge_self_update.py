@@ -20,6 +20,7 @@ def package_files(tag, extra=None, drop=()):
         "app/index.html": ("<html><title>CANoe Like %s</title>"
                            "<script src=app.js></script></html>" % tag).encode() * 4,
         "app/app.js": ("// app %s " % tag).encode() * 16,
+        **{"app/" + f: b"/* fixture */" for f in ("parsers.js","live.js","graphics.js","clp.js","style.css")},
         "bridge/manager.py": ("# manager %s\n" % tag).encode() * 8,
         "bridge/can_bridge.py": ("# bridge %s\n" % tag).encode() * 8,
         "bridge/self_update.py": ("# updater %s\n" % tag).encode() * 8,
@@ -112,8 +113,8 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertEqual(state["version"], "v2")
         self.assertEqual(state["files"], sorted(new))
         self.assertFalse((self.root / ".update-journal.json").exists())
-        self.assertEqual(list(self.root.glob(".update-*")), [
-            self.root / ".update-state.json"])
+        self.assertCountEqual(self.root.glob(".update-*"), [
+            self.root / ".update-state.json", self.root / ".update-lock"])
 
     def test_same_version_only_fetches_version_file(self):
         body = make_zip(package_files("v1"))
@@ -265,11 +266,11 @@ class LockAndIntegrityTests(unittest.TestCase):
         SelfUpdateTests.setUp(self)
     def tearDown(self):
         self.temp.cleanup()
-    def test_second_launch_skips_while_update_lock_held(self):
+    def test_second_launch_blocks_while_legacy_update_lock_held(self):
         (self.root / ".update-lock").write_text("123", encoding="utf-8")
         site = FakeSite(make_zip(package_files("v2")), etag='"v2"')
         status, _msg = self_update.update_package(self.root, fetcher=site)
-        self.assertEqual(status, "skipped")
+        self.assertEqual(status, "busy")
         self.assertEqual(site.urls, [])
 
     def test_equal_version_missing_file_repairs(self):
@@ -278,3 +279,61 @@ class LockAndIntegrityTests(unittest.TestCase):
         status, msg = self_update.update_package(self.root, fetcher=site)
         self.assertTrue((self.root / "app/app.js").is_file())
         self.assertIn("缺失", msg)
+
+    def test_first_install_missing_scripts_and_incomplete_download(self):
+        (self.root / self_update.STATE_NAME).unlink()
+        (self.root / "app/app.js").unlink()
+        site = FakeSite(make_zip(self.old), etag='"v1"')
+        self.assertEqual(self_update.update_package(self.root, fetcher=site)[0], "updated")
+        self.assertEqual((self.root / "app/app.js").read_bytes(), self.old["app/app.js"])
+        broken = FakeSite(make_zip(package_files("v2", drop=("app/app.js",))))
+        self.assertEqual(self_update.update_package(self.root, fetcher=broken)[0], "offline")
+        self.assertEqual((self.root / "app/app.js").read_bytes(), self.old["app/app.js"])
+
+    def test_partial_backup_does_not_restore_fragment(self):
+        from unittest.mock import patch
+        copy = self_update.shutil.copyfile
+        def fault(src, dest):
+            if src == self.root / "app/app.js" and ".update-backup-" in str(dest):
+                dest.write_bytes(b"fragment")
+                raise OSError(5, "backup EIO")
+            return copy(src, dest)
+        with patch.object(self_update.shutil, "copyfile", fault):
+            status, msg = self_update.update_package(self.root, fetcher=FakeSite(make_zip(package_files("v2"))))
+        self.assertEqual(status, "offline")
+        self.assertNotIn("已回退", msg)
+        self.assertFalse((self.root / self_update.JOURNAL_NAME).exists())
+        for name, data in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+
+    def test_rollback_failure_blocks_launch_then_recovers(self):
+        from unittest.mock import patch
+        replace = self_update.os.replace
+        def fault(src, dest):
+            if dest == self.root / "bridge/manager.py":
+                raise PermissionError("locked")
+            return replace(src, dest)
+        with patch.object(self_update.os, "replace", fault):
+            status, msg = self_update.update_package(self.root, fetcher=FakeSite(make_zip(package_files("v2"))))
+            self.assertEqual(status, "blocked")
+            self.assertIn("回退失败", msg)
+            self.assertTrue((self.root / self_update.JOURNAL_NAME).exists())
+            self.assertEqual(self_update.main(["--root", str(self.root)]), 11)
+        _, msg = self_update.update_package(self.root, fetcher=FakeSite(b"",fail=True))
+        self.assertIn("已回退", msg)
+        for name, data in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+
+    def test_second_launch_cannot_start_half_updated_manager(self):
+        from unittest.mock import patch
+        replace = self_update.os.replace
+        probe = []
+        def overlap(src, dest):
+            replace(src, dest)
+            if dest == self.root / "app/app.js" and not probe:
+                probe.append(self_update.main(["--root", str(self.root)]))
+        with patch.object(self_update.os, "replace", overlap):
+            result = self_update.update_package(self.root, fetcher=FakeSite(make_zip(package_files("v2"))))
+        self.assertEqual(result[0], "updated")
+        self.assertEqual(probe, [11])
+        self.assertIn('if "%UPDATE_CODE%"=="11" goto :fail', (ROOT/"CANoe-Like.bat").read_text())

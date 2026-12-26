@@ -127,6 +127,7 @@ if not exist "%UPDATE_TMP%" goto :update_done
 "%UPDATE_PY%" -X utf8 -B "%UPDATE_TMP%" --root "%CD%"
 set "UPDATE_CODE=%ERRORLEVEL%"
 del "%UPDATE_TMP%" >nul 2>nul
+if "%UPDATE_CODE%"=="11" goto :fail
 if "%UPDATE_CODE%"=="10" goto :reexec_updated
 :update_done
 if not defined PY_EXE goto :deps_missing

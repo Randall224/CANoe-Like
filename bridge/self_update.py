@@ -2,15 +2,15 @@
 # -*- coding: utf-8 -*-
 """启动时把整个工具包（含 bridge 本身）自动同步到官方最新版。
 
-启动只拉官方站点的小版本文件 version.json 比对版本号：一致不下载
-直接启动；不一致才下载 bridge.zip，校验哈希/条目白名单/关键文件后同步增删改。
+启动只拉官方站点的小版本文件 version.json 比对版本号：一致且关键文件齐全时
+直接启动；不一致或缺关键文件时下载 bridge.zip，校验哈希/条目白名单/关键文件后同步增删改。
 只管理包内已知路径，用户自己的文件（DBC、日志、配置等）保留不动；
 只删除上一版包清单里有、新版没有的文件。替换前备份并写日志，
-任一步失败自动回退旧版；离线或校验不过直接用现有版本，不影响启动。
+备份完成后替换失败则回退旧版；离线或校验不过直接用现有版本，不影响启动。
 
 由 CANoe-Like.bat 在 bridge 正式启动前调用（更新器与 bat 都从临时副本
 运行，替换自身文件不会被 Windows 文件锁挡住）。退出码 10 表示已更新，
-bat 随即用新版脚本重新启动；其余情况退出码 0，继续用现有版本启动。
+bat 随即用新版脚本重新启动；退出码 11 要求暂停启动，避免使用混合版本。
 """
 
 import argparse
@@ -42,7 +42,9 @@ MAX_ENTRY_BYTES = 10 * 1024 * 1024
 MAX_TOTAL_BYTES = 32 * 1024 * 1024
 REQUIRED = ("CANoe-Like.bat", "bridge/version.json", "app/index.html", "bridge/manager.py",
             "bridge/can_bridge.py", "bridge/self_update.py",
-            "app/CANoe-Like.ico", "bridge/launcher_shortcut.py")
+            "app/CANoe-Like.ico", "bridge/launcher_shortcut.py",
+            "app/app.js", "app/clp.js", "app/graphics.js", "app/live.js",
+            "app/parsers.js", "app/style.css")
 _ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
                        r"(/[A-Za-z0-9_.\-]+)*)$")
 # 首次更新时上一版包的清单（之后以 .update-state.json 记录的清单为准），
@@ -180,48 +182,38 @@ def _validate_and_extract(body, stage):
 def _rollback(root, journal):
     """按日志回退：删掉新增文件，把备份的旧文件放回去。"""
     root = Path(root)
-    backup = root / journal.get("backup", "")
-    for name in journal.get("added", []):
-        try:
-            (root / name).unlink()
-        except OSError:
-            pass
-    if backup.is_dir():
-        for path in sorted(backup.rglob("*")):
-            if path.is_file():
-                rel = path.relative_to(backup)
-                target = root / rel
-                target.parent.mkdir(parents=True, exist_ok=True)
-                tmp = target.with_name(target.name + ".rollback-tmp")
-                shutil.copyfile(path, tmp)
-                os.replace(tmp, target)
-        shutil.rmtree(backup, ignore_errors=True)
-    try:
-        (root / JOURNAL_NAME).unlink()
-    except OSError:
-        pass
+    backup = root / journal["backup"]
+    restore = journal["replaced"] + journal["deleted"]
+    if (not re.fullmatch(r"\.update-backup-[a-zA-Z0-9_-]+", journal["backup"])
+            or any((".." in n.split("/") or not _ENTRY_RE.fullmatch(n)) and n != "version.json"
+                   for n in restore + journal["added"])):
+        raise UpdateError("更新日志路径无效")
+    if not backup.is_dir() or not all((backup / name).is_file() for name in restore):
+        raise UpdateError("备份不完整")
+    for name in journal["added"]:
+        (root / name).unlink(missing_ok=True)
+    for name in restore:
+        target = root / name
+        target.parent.mkdir(parents=True, exist_ok=True)
+        tmp = target.with_name(target.name + ".rollback-tmp")
+        shutil.copyfile(backup / name, tmp)
+        os.replace(tmp, target)
+    (root / JOURNAL_NAME).unlink()
+    shutil.rmtree(backup, ignore_errors=True)
 
 
 def _recover(root):
-    """上次更新中途被打断时，先回退到更新前状态。返回是否回退过。"""
     journal_path = Path(root) / JOURNAL_NAME
     if not journal_path.is_file():
         return False
-    journal = _read_json(journal_path)
-    if journal.get("backup"):
-        _rollback(root, journal)
-        return True
-    try:
-        journal_path.unlink()
-    except OSError:
-        pass
-    return False
+    _rollback(root, _read_json(journal_path))
+    return True
 
 
 def _apply(root, stage, new_files, old_files):
     """把 stage 同步到 root：增、改、删（仅旧清单差集），失败自动回退。"""
     root = Path(root)
-    new_set, old_set = set(new_files), set(old_files)
+    new_set = set(new_files)
     deletions = [n for n in old_files if n not in new_set and (root / n).is_file()]
     additions = [n for n in new_files if not (root / n).is_file()]
     changed = [n for n in new_files
@@ -237,7 +229,14 @@ def _apply(root, stage, new_files, old_files):
             saved = backup / name
             saved.parent.mkdir(parents=True, exist_ok=True)
             shutil.copyfile(root / name, saved)
+            if saved.read_bytes() != (root / name).read_bytes():
+                raise UpdateError("备份校验失败：%s" % name)
         _write_json_atomic(root / JOURNAL_NAME, journal)
+    except Exception:
+        # No installed file has been modified. Never restore a partial backup.
+        shutil.rmtree(backup, ignore_errors=True)
+        raise
+    try:
         for name in deletions:
             (root / name).unlink()
         for name in additions + changed:
@@ -249,14 +248,15 @@ def _apply(root, stage, new_files, old_files):
         for name in new_files:
             if (root / name).read_bytes() != (stage / name).read_bytes():
                 raise UpdateError("同步后校验不一致：%s" % name)
-    except Exception:
-        _rollback(root, journal)
-        raise
-    shutil.rmtree(backup, ignore_errors=True)
-    try:
+        # Removing the journal commits the update. Keep the backup until then.
         (root / JOURNAL_NAME).unlink()
-    except OSError:
-        pass
+    except Exception as exc:
+        try:
+            _rollback(root, journal)
+        except Exception as rollback:
+            raise UpdateError("替换失败（%s），回退失败（%s）" % (exc, rollback)) from rollback
+        raise UpdateError("替换失败（%s），已回退现有版本" % exc) from exc
+    shutil.rmtree(backup, ignore_errors=True)
     return True
 
 
@@ -281,45 +281,44 @@ def _local_version(root, state):
 def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN):
     """按版本号检查并同步整个工具包。返回 (status, message)。
 
-    启动只拉小版本文件比对：一致直接启动（不查 zip、不下载）；
-    不一致才下载 zip，校验 sha256/大小后同步。status: "updated" /
-    "current" / "offline" 失败用现有版 / "skipped" 非解压包布局。
+    启动只拉小版本文件比对：版本一致且关键文件齐全时不下载；
+    否则下载 zip，校验 sha256/大小后同步。status: "updated" /
+    "current" / "offline" 失败用现有版 / "skipped" 非解压包布局 / "busy" 或 "blocked" 暂停启动。
     fetcher 可注入：fetcher(method, url, headers, timeout) ->
     (status, headers小写, body, final_url)。
     """
     root = Path(root)
-    # Single-instance lock: a second double-click must not interleave
-    # replacements with the first. Stale locks (>120s) are broken.
-    lock_path = root / LOCK_NAME
+    if (root / ".git").exists():
+        return "skipped", "非解压包目录，跳过自动更新"
+    # Keep the inode stable. OS locks are released on process exit, even
+    # after a crash, and cannot be stolen by a timeout during a slow copy.
     try:
-        fd = os.open(lock_path, os.O_CREAT | os.O_EXCL | os.O_WRONLY)
-        os.write(fd, str(os.getpid()).encode())
-        os.close(fd)
-    except FileExistsError:
+        lock = (root / LOCK_NAME).open("a+b")
+    except OSError as exc:
+        return "blocked", "无法取得更新锁（%s），请检查目录权限" % exc
+    with lock:
         try:
-            stale = time.time() - lock_path.stat().st_mtime > 120
-        except OSError:
-            stale = False
-        if not stale:
-            return "skipped", "另一个启动正在更新，本次直接使用现有版本"
-        try:
-            lock_path.unlink()
-        except OSError:
-            return "skipped", "更新锁残留，本次直接使用现有版本"
-        return update_package(root, timeout, download_timeout, fetcher, origin)
-    except OSError:
-        pass
-    try:
+            lock.seek(0)
+            if os.name == "nt":
+                import msvcrt
+                msvcrt.locking(lock.fileno(), msvcrt.LK_NBLCK, 1)
+            else:
+                import fcntl
+                fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            # Previous updaters wrote their PID instead of holding a lock.
+            info = os.fstat(lock.fileno())
+            if info.st_size and time.time() - info.st_mtime <= 120:
+                return "busy", "旧版更新锁占用，请稍后再启动"
+        except OSError as exc:
+            return "busy", "更新锁不可用（%s），请稍后再启动" % exc
         return _update_package_locked(root, timeout, download_timeout, fetcher, origin)
-    finally:
-        try:
-            lock_path.unlink()
-        except OSError:
-            pass
 
 
 def _update_package_locked(root, timeout, download_timeout, fetcher, origin):
-    recovered = _recover(root)
+    try:
+        recovered = _recover(root)
+    except Exception as exc:
+        return "blocked", "上次更新回退失败（%s），请关闭程序后重试，保留备份和更新日志" % exc
     prefix = "上次更新中断已回退；" if recovered else ""
     if not _is_package_layout(root):
         return "skipped", prefix + "非解压包目录，跳过自动更新"
@@ -365,7 +364,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin):
     if local == remote:
         # Integrity self-check: equal version but missing package files
         # (mixed/interrupted install) must repair, not stay broken.
-        manifest = state.get("files") or list(REQUIRED)
+        manifest = sorted(set(REQUIRED).union(state.get("files") or []))
         missing = [f for f in manifest if f != VERSION_NAME and not (root / f).is_file()]
         if not missing:
             return "current", prefix + "版本 %s，已是最新" % remote
@@ -396,7 +395,9 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin):
         applied = _apply(root, stage, new_files, old_files)
     except Exception as exc:
         shown = local or "未知"
-        return "offline", prefix + "版本 %s，更新失败（%s），已回退现有版本" % (shown, exc)
+        if (root / JOURNAL_NAME).exists():
+            return "blocked", prefix + "%s，请关闭程序后重试，保留备份和更新日志" % exc
+        return "offline", prefix + "版本 %s，更新失败（%s）" % (shown, exc)
     finally:
         if stage is not None:
             shutil.rmtree(stage, ignore_errors=True)
@@ -422,10 +423,12 @@ def main(argv=None):
         return 0
     try:
         status, message = update_package(args.root, timeout=args.timeout)
-    except Exception as exc:  # 更新器自身异常绝不挡启动
-        print("  自动更新: 失败（%s），使用现有版本" % exc)
-        return 0
+    except Exception as exc:
+        print("  自动更新: 异常（%s），请检查后重试" % exc)
+        return 11
     print("  自动更新: %s" % message)
+    if status in ("busy", "blocked"):
+        return 11
     return 10 if status == "updated" else 0
 
 
