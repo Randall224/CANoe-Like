@@ -277,11 +277,17 @@
   function togglePick(key) {
     if (tipHide) tipHide();     // 勾选状态一变，先把还挂着的提示收掉
     state.tipOff.delete(key);   // 重新勾选后，提示可以再弹
-    if (state.selectedSigs.has(key)) state.selectedSigs.delete(key);
-    else {
+    var removed = state.selectedSigs.get(key);
+    if (removed) {
+      state.selectedSigs.delete(key);
+      if (!state.live.on) state.allSeries = state.allSeries.filter(function (sr) { return sr.sig !== removed.sig; });
+    } else {
       var parts = key.split('|'), id = parseInt(parts[0], 10), name = parts.slice(1).join('|');
       var msg = state.msgById.get(id), sig = msg && msg.signals.find(function (s) { return signalToken(s) === name; });
-      if (sig) state.selectedSigs.set(key, { key: key, sig: sig, msg: msg, visible: true });
+      if (!sig) return;
+      state.selectedSigs.set(key, { key: key, sig: sig, msg: msg, visible: true });
+      // The offline frame index already follows the analysis channel.
+      if (!state.live.on) state.allSeries.push(Parsers.buildSeries(state.framesById.get(id) || [], [sig])[0]);
     }
     if (state.live.on) rebuildSeries();
     updatePlot(true); renderMsgList(); renderSelected(); autoFitWidths();
@@ -2322,7 +2328,7 @@
     { cat: '回放与分析', title: '控制播放进度', keys: '暂停 倍速 replay 控制栏 模式 动画', body:
       '控制栏左端可切换「录制」和「回放」。连接时默认显示录制，导入或断开后显示回放。手动切换只换控件，点旁边的状态可回到运行中的任务。<br>选择「速度」，点「播放」。同一按钮变为「暂停」，再点「继续播放」从原处接着看。「停止」回到起点。「动画」按设定间隔推进。用「单步」逐帧细查；速度选「全部数据」可一次呈现整段（普通回放没有进度滑块）。选择「日志通道」时留意曲线使用哪一路，同一 ID 在不同通道可能含义不同。' },
     { cat: '回放与分析', title: '看波形与游标', keys: 'graphics 缩放 曲线 光标', body:
-      '展开报文并选择信号。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
+      '普通日志导入前后都可勾选信号，波形按已选列表排列。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
     { cat: '回放与分析', title: '从接收列表定位原始帧', keys: 'trace receive 跳转 书签', body:
       '即使没有启动录制，正常断开后也可回放当前会话最近最多 30 万帧的临时缓存，刷新页面即丢失。<br>检查单次变化时用逐帧列表，查看各 ID 最新值时用按 ID 覆盖。「布局 → 列表跟随播放」控制滚动。普通离线日志或断开后的冻结记录可从逐帧行定位波形，用书签回到具体记录。「A → 逐帧」定位信号通道上不晚于游标 A 的最后一帧。切换数据源后书签不沿用。' },
     { cat: '回放与分析', title: '用 Filter 只看指定信号的值', keys: 'filter 过滤 筛选 方案 信号值 receive', body:

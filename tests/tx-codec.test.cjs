@@ -202,7 +202,7 @@ function appHarness(savedTx, savedFilter) {
     '  window.filterApi = { renderReceive, syncFilterUI, loadRxFilterStore, buildFilterSigs, toggleRxSort,' +
     '    get filter() { return rxFilter; }, get render() { return rxFilterRender; }, get sort() { return rxSort; },' +
     '    setFloor: (v, src) => { rxFloor = v; rxFloorSource = src; }, setOverwrite: v => { rxOverwrite = v; } };' +
-    '  window.testApi = { openLiveLink, txStopCycle, updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { openLiveLink, txStopCycle, togglePick, updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, filter: context.window.filterApi, notices, storage, session, elements, step(time) {
     now = time;
@@ -2248,4 +2248,22 @@ test('a cancelled link cannot close the next attempt on the same page', () => {
   old.h.onStatus({state:'open'});
   assert.equal(api.state.live.link,current);
   assert.equal(api.state.live.on,false);
+});
+
+test('picking after offline import builds just that signal on the current channel', () => {
+  const {api} = appHarness(), s=api.state;
+  const sig={...signal(8),messageId:291,messageDlc:1,name:'Speed'};
+  s.msgById.set(291,{id:291,signals:[sig],name:'Test'});
+  s.traceAll=true;
+  s.frames=[1,2].map(channel=>({time:1,id:291,data:[channel*5],channel}));
+  api.setView({setData(){}});
+  for (const channel of [2,1]) {
+    s.traceChannel=channel;
+    api.buildFrameIndex();
+    api.rebuildSeries();
+    api.togglePick('291|Speed');
+    assert.deepEqual(Array.from(s.activeSeries, x=>x.points[0].v),[channel*5]);
+    api.togglePick('291|Speed');
+    assert.equal(s.allSeries.length,0);
+  }
 });
