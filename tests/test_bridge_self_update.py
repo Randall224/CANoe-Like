@@ -2,6 +2,7 @@ import hashlib
 import importlib.util
 import io
 import json
+import sys
 from pathlib import Path
 import tempfile
 import unittest
@@ -451,6 +452,17 @@ class LockAndIntegrityTests(unittest.TestCase):
                     self.assertEqual(path.read_bytes(), data)
                     self.assertEqual(app.read_bytes(), content)
                     SelfUpdateTests.assert_user_files_kept(self)
+
+    def test_main_chinese_output_survives_cp1252_stdout(self):
+        # Windows CI/终端 stdout 可能是 cp1252，中文状态行不能崩掉退出码。
+        (self.root / "app/app.js").write_bytes(b"mixed")
+        buffer = io.BytesIO()
+        stdout = io.TextIOWrapper(buffer, encoding="cp1252")
+        with patch.dict(self_update.os.environ, {"CANOE_NO_UPDATE": "1"}), \
+                patch.object(sys, "stdout", stdout):
+            self.assertEqual(self_update.main(["--root", str(self.root)]), 11)
+        stdout.flush()
+        self.assertIn("自动更新", buffer.getvalue().decode("utf-8"))
 
     def test_mixed_without_journal_does_not_pass_version_or_offline_checks(self):
         path = self.root / "app/app.js"

@@ -22,6 +22,7 @@ import re
 import shutil
 import sys
 import tempfile
+import threading
 import time
 import urllib.error
 import urllib.request
@@ -60,6 +61,19 @@ LEGACY_FILES = (
 BASELINE_FILES = LEGACY_FILES + (VERSION_NAME, "bridge/page_sync.py", "version.json")
 RESCUE = ("请保留原目录、用户数据、更新日志和备份。从在线页「帮助 → 桥接程序」"
           "重新下载，完整解压到新目录，运行新目录的 CANoe-Like.bat，勿覆盖旧目录。")
+
+
+_ACTIVE_ROOTS = set()
+_ACTIVE_LOCK = threading.Lock()
+
+
+def _configure_stdio():
+    """Windows 终端/重定向可能是 cp1252/GBK，中文 print 不能让启动崩掉。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
 
 
 class UpdateError(Exception):
@@ -345,6 +359,22 @@ def _local_version(root, state):
 
 def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN,
                    local_only=False):
+    # Windows 字节锁对同一进程的第二次打开不冲突，半更新中重入会闯进
+    # 现场回滚。进程内先按目录守卫，跨进程仍靠下面的 OS 文件锁。
+    key = os.path.normcase(str(Path(root).resolve()))
+    with _ACTIVE_LOCK:
+        if key in _ACTIVE_ROOTS:
+            return "busy", "更新正在进行，请稍后再启动"
+        _ACTIVE_ROOTS.add(key)
+    try:
+        return _update_package_once(root, timeout, download_timeout, fetcher, origin, local_only)
+    finally:
+        with _ACTIVE_LOCK:
+            _ACTIVE_ROOTS.discard(key)
+
+
+def _update_package_once(root, timeout=2.5, download_timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN,
+                         local_only=False):
     """按版本号检查并同步整个工具包。返回 (status, message)。
 
     启动只拉小版本文件比对：版本一致且关键文件齐全时不下载；
@@ -531,6 +561,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
     return "current", prefix + "版本 %s，已是最新" % remote
 
 def main(argv=None):
+    _configure_stdio()
     ap = argparse.ArgumentParser(description="CANoe Like 全自动更新")
     ap.add_argument("--root", default=str(Path(__file__).resolve().parent.parent),
                     help="解压包根目录")

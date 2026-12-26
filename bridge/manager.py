@@ -672,7 +672,18 @@ class ManagerHandler(BaseHTTPRequestHandler):
         self._send(200, target.read_bytes(), ctype)
 
 
+
+def _configure_stdio():
+    """Windows 终端/重定向可能是 cp1252/GBK，中文 print 不能让启动崩掉。"""
+    for stream in (sys.stdout, sys.stderr):
+        try:
+            stream.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
+
+
 def main():
+    _configure_stdio()
     ap = argparse.ArgumentParser(description="CANoe Like 本地桥接管理器")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8766, help="网页/API 的 HTTP 端口")
