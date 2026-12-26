@@ -90,9 +90,11 @@
     root.append(document.getElementById('clpTemplate').content.cloneNode(true));
     const $=id=>root.getElementById(id);
     let dbName, current, previous, pending, playing=false, raf, anchor, origin;
-    function status(text,error=false) {
+    let statusLabel;
+    function status(label,error=false) {
+      statusLabel = label;
       $('status').classList.toggle('error',error);
-      $('status').textContent=text;
+      $('status').textContent=label();
     }
     function coverage() {
       const s=current;
@@ -107,7 +109,7 @@
     }
     async function locate(set,seq,job) {
       for (let i=0;i<set.n;i+=PAGE) {
-        if (!(i%(PAGE*32))) status((L10n.t('find_original') + " ")+i+' / '+set.n);
+        if (!(i%(PAGE*32))) status(() => (L10n.t('find_original') + " ")+i+' / '+set.n);
         const p=await page(set,i,job);
         check(job);
         const k=p.rows.findIndex(f=>f.seq===seq);
@@ -137,7 +139,7 @@
             if (!r.cancelled && run === r && !pending && r.set.file) {
               pause();
               restore();
-              status((L10n.t('prefetch_failed') + " ")+error.message+(current.failed?L10n.t('stopped_only_read_pages_retained'):L10n.t('current_playback_retained')),true);
+              status(() => (L10n.t('prefetch_failed') + " ")+error.message+(current.failed?L10n.t('stopped_only_read_pages_retained'):L10n.t('current_playback_retained')),true);
               return;
             }
             slot.error = error;
@@ -153,7 +155,7 @@
     }
     function pause() {
       if (run) {
-        if (!pending && current.index < current.n - 1) status(current.source + (" " + L10n.t('paused')));
+        if (!pending && current.index < current.n - 1) status(() => current.source + (" " + L10n.t('paused')));
         run.cancelled = true;
         run.pages.length = 0;
         if (run.wake) run.wake();
@@ -190,8 +192,8 @@
       const waiting = auto && !auto.pages[0]?.ready;
       $('controls').disabled = true;
       $('cancel').hidden = !!auto && !waiting;
-      if (!auto) status(L10n.t('loading_page'));
-      if (waiting) status(L10n.t('buffering_clock_paused_for_page_verification'));
+      if (!auto) status(() => L10n.t('loading_page'));
+      if (waiting) status(() => L10n.t('buffering_clock_paused_for_page_verification'));
       try {
         const set = current;
         const hit=typeof index==='object' && index.point;
@@ -229,14 +231,14 @@
           fill(auto);
           raf = requestAnimationFrame(tick);
         } else {
-          status(set.source + (" " + L10n.t('index_verified') + " ") + set.n + (" " + L10n.t('frames')));
+          status(() => set.source + (" " + L10n.t('index_verified') + " ") + set.n + (" " + L10n.t('frames')));
           if (resume && !document.hidden) start();
         }
       } catch (e) {
         if (job!==pending) return;
         if (auto) pause();
         if (!job.cancelled) restore();
-        status((job.cancelled && document.hidden ? L10n.t('page_hidden_playback_paused_resume_manually') : job.cancelled ? L10n.t('canceled') : (L10n.t('load_failed') + " ") + e.message) + (current?.failed ? L10n.t('stopped_only_read_pages_retained') : current ? L10n.t('current_playback_retained') : ''), true);
+        status(() => (job.cancelled && document.hidden ? L10n.t('page_hidden_playback_paused_resume_manually') : job.cancelled ? L10n.t('canceled') : (L10n.t('load_failed') + " ") + e.message) + (current?.failed ? L10n.t('stopped_only_read_pages_retained') : current ? L10n.t('current_playback_retained') : ''), true);
         $('seek').value = current?.index || 0;
       } finally {
         if (job!==pending) return;
@@ -246,10 +248,14 @@
         if (restoreSeek) $('seek').focus({preventScroll:true});
       }
     }
-    function drawRows() {
+    function pageLabel() {
       const {start, end, rows} = current.page;
       $('page').textContent = (L10n.t('time_rank') + " ") + (start + 1) + '–' + end + ' / ' + current.n +
         (" " + L10n.t('sequence_breaks_ties_clock_pauses_for'));
+    }
+    function drawRows() {
+      const {start, rows} = current.page;
+      pageLabel();
       $('rows').innerHTML = rows.map((f,i) => {
         const seq = f.seq;
         const data = f.rtr ? 'RTR' : f.data.map(hex).join(' ').toUpperCase();
@@ -487,8 +493,9 @@
     function pace() {
       const elapsed = performance.now() - run.began;
       const actual = elapsed > 0 ? (atTime(current.index) - run.first) / (1000 * elapsed) : 0;
-      status(current.source + ' · ' + current.n + (" " + L10n.t('frames_average') + " ") + actual.toFixed(2) +
-        (L10n.t('buffering') + " ") + run.buffers + (" " + L10n.t('times')));
+      const buffers = run.buffers;
+      status(() => current.source + ' · ' + current.n + (" " + L10n.t('frames_average') + " ") + actual.toFixed(2) +
+        (L10n.t('buffering') + " ") + buffers + (" " + L10n.t('times')));
     }
     function start() {
       if (document.hidden || !current || current.failed) return;
@@ -498,7 +505,7 @@
       anchor = performance.now();
       origin = atTime(current.index);
       run = {set:current, pages:[], next:current.page.end, first:origin, began:anchor, buffers:0};
-      status(current.source + (" " + L10n.t('playing_target') + " ") + $('rate').value + '×');
+      status(() => current.source + (" " + L10n.t('playing_target') + " ") + $('rate').value + '×');
       fill(run);
       raf = requestAnimationFrame(tick);
     }
@@ -530,7 +537,7 @@
       if (document.hidden && playing) {
         if (pending?.auto) pending.cancelled = true;
         pause();
-        status(L10n.t('page_hidden_playback_paused_resume_manually'));
+        status(() => L10n.t('page_hidden_playback_paused_resume_manually'));
       }
     }
     $('play').onclick = () => {
@@ -545,7 +552,7 @@
     $('next').onclick = () => jump(current.index + 1);
     $('go').onclick = () => {
       const seq = $('seq').valueAsNumber;
-      if (!Number.isInteger(seq) || seq < 1 || seq > current.n) return status(L10n.t('sequence_out_of_range'),true);
+      if (!Number.isInteger(seq) || seq < 1 || seq > current.n) return status(() => L10n.t('sequence_out_of_range'),true);
       load({seq});
     };
     $('rows').onclick = e => { if (e.target.dataset.index) jump(+e.target.dataset.index); };
@@ -586,7 +593,7 @@
     };
     function interrupt() {
       dbJob++;
-      if (pending) { pending.cancelled=true; status(L10n.t('page_read_canceled')); }
+      if (pending) { pending.cancelled=true; status(() => L10n.t('page_read_canceled')); }
       pause();
       pending=null;
       $('cancel').hidden=true;
@@ -605,13 +612,13 @@
       $('list').scrollTop=0;
       drawRows();
       show(0);
-      status((L10n.t('index_verified_2') + " ")+set.n+(" " + L10n.t('frames')));
+      status(() => (L10n.t('index_verified_2') + " ")+set.n+(" " + L10n.t('frames')));
       $('play').focus();
     }
     function clear() {
       interrupt();
       forgetGraph();
-      current=previous=selected=null;
+      current=previous=selected=statusLabel=null;
       signals=[];
       $('signal').replaceChildren(new Option(L10n.t('choose_a_signal'),''));
       $('dbInfo').textContent=L10n.t('no_database');
@@ -624,7 +631,8 @@
         $('play').textContent = playing ? L10n.t('pause') : L10n.t('play');
         $('signal').options[0].text = L10n.t('choose_a_signal');
         if (signals.length && dbName) $('dbInfo').textContent = dbName + ' · ' + signals.length + ' ' + L10n.t('signals');
-        drawRows();
+        if (statusLabel) $('status').textContent=statusLabel();
+        pageLabel();
         show(current.index);
       });
     }

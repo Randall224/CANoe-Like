@@ -65,7 +65,7 @@ def version(tag):
 
 
 class FakeSite:
-    """站点替身：/version.json 小文件 + /bridge.zip。version 由 etag 去引号。"""
+    """Fake manifest and ZIP responses, with a version derived from the ETag."""
 
     def __init__(self, body, etag='"v2"', fail=False, bad_version=False):
         self.body, self.etag, self.fail = body, etag, fail
@@ -103,11 +103,11 @@ class SelfUpdateTests(unittest.TestCase):
             path = self.root / name
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_bytes(data)
-        # 上一版清单与本地一致（含之后会被删掉的 old_only.py）
+        # Simulate a prior installation including old_only.py.
         (self.root / ".update-state.json").write_text(json.dumps({
             "version": version("v1"), "sha256": "old", "size": 1,
             "files": sorted(self.old)}), encoding="utf-8")
-        # 用户自己的文件，任何情况下都不能动
+        # Never touch user files.
         (self.root / "my.dbc").write_bytes(b"user dbc")
         (self.root / "bridge/my_notes.txt").write_bytes(b"user notes")
         (self.root / ".page-cache").mkdir()
@@ -146,7 +146,7 @@ class SelfUpdateTests(unittest.TestCase):
         status, msg = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
         self.assertIn("Version %s is current" % version("v1"), msg)
-        # 只拉小版本文件，不查 zip、不下载
+        # Only the small manifest should be fetched.
         self.assertEqual(len(site.urls), 1)
         self.assertTrue(site.urls[0].endswith("/version.json"))
 
@@ -221,7 +221,7 @@ class SelfUpdateTests(unittest.TestCase):
         self.assert_user_files_kept()
 
     def test_interrupted_update_recovered_on_next_start(self):
-        # 模拟上次替换中途被杀：新文件已落盘、日志与备份还在
+        # Simulate interruption with a journal and backup still present.
         backup = self.root / ".update-backup-test"
         (backup / "bridge").mkdir(parents=True)
         (backup / "bridge/manager.py").write_bytes(self.old["bridge/manager.py"])
@@ -244,17 +244,17 @@ class SelfUpdateTests(unittest.TestCase):
         site = FakeSite(make_zip(self.old), etag='"v1"')
         status, _ = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
-        self.assertEqual(len(site.urls), 1)  # 本地 bridge/version.json 一致，不下载
+        self.assertEqual(len(site.urls), 1)  # Current manifest, no archive download.
 
     def test_zip_entries_within_legacy_updater_whitelist(self):
-        # 旧版更新器（ETag 机制）白名单只有 bat + app/bridge/docs，
-        # 根目录 version.json 曾让它拒绝整包、自动更新链路断掉。
+        # The old updater allowed only the BAT and app/bridge/docs entries.
+        # A root version.json used to break this upgrade path.
         import re
         legacy = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/"
                             r"[A-Za-z0-9_.\-]+(/[A-Za-z0-9_.\-]+)*)$")
         for name in package_files("v2"):
             self.assertRegex(name, legacy, name)
-        # 打包清单同样不许出现白名单外条目
+        # Keep package entries inside the allowlist.
         spec2 = importlib.util.spec_from_file_location(
             "package_bridge", ROOT / "tools/package_bridge.py")
         pkg = importlib.util.module_from_spec(spec2)
@@ -263,7 +263,7 @@ class SelfUpdateTests(unittest.TestCase):
             self.assertRegex(arc, legacy, arc)
 
     def test_legacy_root_version_json_local_state_compatible(self):
-        # 已装中间版：根目录 version.json 记录版本，仍能识别已最新
+        # Recognize the intermediate root version.json format.
         (self.root / "bridge/version.json").unlink()
         (self.root / ".update-state.json").unlink()
         (self.root / "version.json").write_text(
@@ -454,15 +454,19 @@ class LockAndIntegrityTests(unittest.TestCase):
                     SelfUpdateTests.assert_user_files_kept(self)
 
     def test_main_utf8_output_survives_cp1252_stdout(self):
-        # Windows CI/终端 stdout 可能是 cp1252，中文状态行不能崩掉退出码。
+        # Redirected cp1252 must not change the exit code.
         (self.root / "app/app.js").write_bytes(b"mixed")
         buffer = io.BytesIO()
         stdout = io.TextIOWrapper(buffer, encoding="cp1252")
         with patch.dict(self_update.os.environ, {"CANOE_NO_UPDATE": "1"}), \
                 patch.object(sys, "stdout", stdout):
             self.assertEqual(self_update.main(["--root", str(self.root)]), 11)
+        with patch.object(self_update, "update_package", side_effect=OSError("设备 / 数据 Δ")), \
+                patch.object(sys, "stdout", stdout):
+            self.assertEqual(self_update.main(["--root", str(self.root)]), 11)
         stdout.flush()
         self.assertIn("Automatic update", buffer.getvalue().decode("utf-8"))
+        self.assertIn("设备 / 数据 Δ", buffer.getvalue().decode("utf-8"))
 
     def test_mixed_without_journal_does_not_pass_version_or_offline_checks(self):
         path = self.root / "app/app.js"

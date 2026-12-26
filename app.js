@@ -14,29 +14,29 @@
     playing: false, mode: 'standard', stepIndex: null, time: 0, firstTime: 0, lastTime: 0,
     speed: 1, instant: false, loop: false, animateMs: 100, lastRaf: 0, animateAcc: 0,
     follow: true, lastValueUpdate: 0,
-    manualW: { frames: false, signals: false },   // 手动拖过宽度后，自适应不再覆盖
-    sigNameW: null,                                // 信号名列宽（拖拽后固定，null = 按内容自适应）
-    uiFont: { rx: null, tx: null },                // Receive / Transmit 字号（null = 随窗口自适应）
-    tipOff: new Set(),                             // 被 × 关掉的信号提示（重新勾选后恢复）
+    manualW: { frames: false, signals: false },   // Do not auto-fit manually sized columns.
+    sigNameW: null,                                // Null fits the signal name to its content.
+    uiFont: { rx: null, tx: null },                // Rx and Tx font sizes, null for automatic.
+    tipOff: new Set(),                             // Dismissed until the signal is selected again.
     live: { on: false, link: null, window: 10, frames: [], session: [], capped: false, timer: 0, rate: 0, dropped: 0, interface: '', channel: '', bitrate: 0, channels: [], channelStats: [], rxFilter: 'all', rejected: 0,
-      // 总线观测（桥接 stats + 前端本地计数）
+      // Bridge statistics plus local counters.
       totalRx: 0, loadPct: null, busErrors: 0, recvErrors: 0,
       queue: 0, queuePeak: 0, queueMax: 0,
       trimmedWindow: 0, trimmedSession: 0, lastRxWall: 0, latestTime: 0 },
     right: { selected: { image: true, receive: false, transmit: false }, minimized: { image: false, receive: false, transmit: false }, maximized: null, imageH: 0.55, recvW: 0.5 },
-    rxLimit: 2000,                        // 逐帧 Receive 最多保留行数
+    rxLimit: 2000,                        // Frame-by-frame Receive row limit.
     tx: { rows: [], cycle: null }
   };
   var view = null;
-  var tipHide = null;        // 由 bindTooltips 注入，用于立即收起提示
-  var mgrBase = null;        // 本地桥接管理器地址
-  var mgrOk = false;                 // 管理器是否可用
+  var tipHide = null;        // Installed by bindTooltips for immediate dismissal.
+  var mgrBase = null;        // Local bridge manager.
+  var mgrOk = false;                 // Manager availability.
   var mgrLegacy = false, mgrCustomBitrate = false, mgrMultiChannel = false, liveManager = null, liveConnecting = false, liveConnectGen = 0;
   var liveChannelSelection = new Map();  // key -> {checked, bitrate, custom} across device re-probes
   var liveLastBitrate = 250000;  // last rate picked anywhere; seeds newly detected channels
   var liveDeviceProbe = null, liveProbeTail = Promise.resolve();
-  var liveDevices = null;    // /api/devices 的硬件列表
-  var hwResolve = null;      // “未检测到硬件”询问框的回调
+  var liveDevices = null;    // Device list from /api/devices.
+  var hwResolve = null;      // Resolver for Demo confirmation.
 
   function signalToken(sig) { return sig.key || sig.name; }
   function signalLabel(sig) { return sig.label || sig.name; }
@@ -117,6 +117,7 @@
   }
   function bindTooltips() {
     applyTips();
+    L10n.onChange(hideTip);
     var tip = $('tooltip'), hideTimer = 0, currentEl = null;
 
     function hideTip() {
@@ -135,7 +136,7 @@
     }
     function showTip(el) {
       var key = el.dataset.tipkey || '';
-      if (key && state.tipOff.has(key)) return;      // 叉掉过就不再弹
+      if (key && state.tipOff.has(key)) return;      // Keep dismissed tips hidden.
       currentEl = el;
       tip.textContent = el.dataset.tip;
       tip.classList.toggle('closable', !!key);
@@ -166,7 +167,7 @@
       var el = e.target.closest && e.target.closest('[data-tip]');
       if (!el) return;
       if (e.relatedTarget && (el.contains(e.relatedTarget) || tip.contains(e.relatedTarget))) return;
-      if (el.dataset.tipkey) hideTimer = setTimeout(hideTip, 180);   // 只留一瞬间，够移过去点 ×
+      if (el.dataset.tipkey) hideTimer = setTimeout(hideTip, 180);   // Leave time to reach the dismiss button.
       else hideTip();
     });
     tip.addEventListener('mouseenter', function () { clearTimeout(hideTimer); });
@@ -204,7 +205,7 @@
           }
           var nw = ctx.measureText(signalLabel(sig)).width;
           if (nw > maxNameW) maxNameW = nw;
-          // 行内 = 信号名 + 注释；字长/起始位等只在悬停提示里
+          // Name and comment inline, field layout in tooltip.
           var label = signalLabel(sig);
           var tip = sig.name + '（' + sig.length + ' bit）\n' +
             (L10n.t('start_bit') + " ") + sig.startBit + ' · ' +
@@ -224,7 +225,7 @@
       }
     });
     body.innerHTML = html.join('');
-    // 信号名固定成一列，注释才能对齐（按最长名字算，且不超过行宽 62%）
+    // Align comments with the widest signal name, subject to the panel width.
     if (maxNameW) {
       var maxW = sigColMaxW();
       var w = state.sigNameW != null
@@ -236,7 +237,7 @@
   }
   function sigColMaxW() {
     var list = $('traceBody');
-    return Math.max(56, (list ? list.clientWidth : 300) - 60);   // 右边至少留出注释的位置
+    return Math.max(56, (list ? list.clientWidth : 300) - 60);   // Reserve space for comments.
   }
   function positionSigSplitter() {
     var el = $('sigColResizer'), list = $('traceBody');
@@ -244,9 +245,9 @@
     var nm = list.querySelector('.sig-pick-row .nm'), lr = list.getBoundingClientRect();
     if (!nm || lr.height < 10) { el.classList.add('hidden'); return; }
     var cr = el.parentElement.getBoundingClientRect();
-    var x = Math.min(nm.getBoundingClientRect().right - cr.left, cr.width - 8);   // 不越过面板右边界
+    var x = Math.min(nm.getBoundingClientRect().right - cr.left, cr.width - 8);   // Stay inside the panel.
 
-    // 每个展开块单独一段：从信号行上沿到该块最后一条信号行，不覆盖报文行
+    // One splitter per expanded message, spanning its signal rows.
     var segs = [], runTop = null, runBottom = null, kids = list.children;
     for (var i = 0; i < kids.length; i++) {
       var k = kids[i], r = k.getBoundingClientRect();
@@ -278,8 +279,8 @@
     }
   }
   function togglePick(key) {
-    if (tipHide) tipHide();     // 勾选状态一变，先把还挂着的提示收掉
-    state.tipOff.delete(key);   // 重新勾选后，提示可以再弹
+    if (tipHide) tipHide();     // Dismiss any open tooltip when selection changes.
+    state.tipOff.delete(key);   // Allow the tip again after reselection.
     var removed = state.selectedSigs.get(key);
     if (removed) {
       state.selectedSigs.delete(key);
@@ -447,7 +448,7 @@
     el.title = label + name + (detail ? '（' + detail + '）' : '');
   }
 
-  /* ---------- 已导入文件（多 DBC / 多日志，可切换与删除） ---------- */
+  /* Imported databases and logs */
   function refreshFileChips() {
     var db = state.dbs[state.dbIndex] || null;
     var tr = state.traces[state.traceIndex] || null;
@@ -459,7 +460,7 @@
   function addDb(name, db) {
     var entry = {
       name: name, db: db,
-      detail: db.messages.length + (" " + L10n.t('messages_2') + " ") + db.signals.length + (" " + L10n.t('signals'))
+      get detail() { return db.messages.length + (" " + L10n.t('messages_2') + " ") + db.signals.length + (" " + L10n.t('signals')); }
     };
     var i = state.dbs.findIndex(function (x) { return x.name === name; });
     if (i >= 0) { state.dbs[i] = entry; state.dbIndex = i; }
@@ -498,7 +499,7 @@
   function addTrace(name, frames, meta) {
     var entry = {
       name: name, frames: frames, meta: meta,
-      detail: frames.length + (" " + L10n.t('frames_2') + " ") + String(meta.format || '').toUpperCase()
+      get detail() { return frames.length + (" " + L10n.t('frames_2') + " ") + String(meta.format || '').toUpperCase(); }
     };
     var i = state.traces.findIndex(function (x) { return x.name === name; });
     if (i >= 0) { state.traces[i] = entry; state.traceIndex = i; }
@@ -514,7 +515,7 @@
     if (state.live.on) {
       if (!cur) { refreshFileChips(); return; }
       disconnectLive();
-      // 断开会把这段实时会话另存为一份数据（并成为当前项），这里要回到真正要应用的那份
+      // Disconnect selects a new frozen trace. Restore the requested log below.
       var back = state.traces.indexOf(cur);
       if (back >= 0) state.traceIndex = back;
     }
@@ -529,7 +530,7 @@
       $('divInfo').textContent = L10n.t('step_2'); $('statusFrames').textContent = L10n.t('frames_0');
       $('statusRange').textContent = L10n.t('range');
     }
-    // 导入/切换日志后必须重刷右侧列表：否则列表停留在上一份数据（或实时断开时被清空）的状态
+    // Refresh the right pane before playback starts.
     renderReceive(true);
     renderTx();
     refreshFileChips();
@@ -598,7 +599,9 @@
     other.title = !record && notice ? $('recordStatus').textContent : L10n.t('back_to_playback');
     other.classList.toggle('hidden', !notice);
   }
+  var showingAll = false;
   function setPlayingUI(on, pause) {
+    showingAll = false;
     paused = !!pause;
     state.playing = on;
     $('statusPlay').textContent = on ? (state.mode === 'animate' ? L10n.t('animating') : L10n.t('playing_3')) : (pause ? L10n.t('paused_2') : L10n.t('stopped'));
@@ -627,8 +630,8 @@
     if (!state.playing) return;
     var dt = Math.max(0, ts - state.lastRaf); state.lastRaf = ts;
     if (state.mode === 'animate') {
-      // Animate：每 animateMs 毫秒推进 animateMs × 速度 毫秒的数据（间隔 = 步长 = 刷新节拍）
-      if (dt > 250) dt = 250;   // 窗口被切走/卡顿后不要一次性补一大堆
+      // Animate advances one frame per interval.
+      if (dt > 250) dt = 250;   // Bound catch-up after a hidden or stalled tab.
       state.animateAcc += dt;
       var stepMs = state.animateMs * (state.speed || 1);
       var guard = 0;
@@ -663,12 +666,13 @@
     state.stepIndex = null;
     state.mode = mode || 'standard';
     if (state.instant) {
-      // 全部数据：不逐帧回放，直接呈现整段时间轴
+      // Show the full range immediately.
       state.time = state.lastTime;
       view.setCurrentTime(state.time);
       updateSelectedValues(true);
       renderReceive();
       setPlayingUI(false);
+      showingAll = true;
       $('statusPlay').textContent = L10n.t('all_data');
       toast(L10n.t('all_data_displayed') + state.frames.length + (" " + L10n.t('frames_no_stepping_needed')));
       return;
@@ -765,6 +769,7 @@
     rb.dataset.tip = label + (" " + L10n.t('open_bus_settings'));
   }
   function setLiveUI(on) {
+    showingAll = false;
     $('traceAtCursor').classList.toggle('hidden', on || view.cursorA == null);
     $('healthToggle').classList.toggle('hidden', !on);
     $('busHealth').hidden = true;
@@ -783,7 +788,7 @@
       showConnection(on ? state.live.channels : []);
     }
   }
-  // 在线页面（非 127.0.0.1/localhost）：访问本机桥接要先拿到浏览器的本地网络访问权限
+  // Hosted pages may require browser permission to reach loopback.
   function onCloudPage() {
     var h = location.hostname;
     return h !== '127.0.0.1' && h !== 'localhost' && h !== '';
@@ -792,7 +797,7 @@
     var el = $('grantHint');
     if (el) el.classList.toggle('hidden', !show);
   }
-  // 管理器没起来时给一个"看安装步骤"的入口（点开工具说明第一条：装桥接包 / Python / bat / pip）
+  // Link to setup instructions when the manager is absent.
   function setSetupHint(show) {
     var el = $('setupHint');
     if (el) el.classList.toggle('hidden', !show);
@@ -1020,7 +1025,7 @@
     var defaultRate = liveLastBitrate || 250000;
     var rows = [];
     // First probe with no remembered choice: default-check the first real
-    // channel so plain "连接" keeps the old single-bus behaviour. Once the
+    // channel so Connect keeps the previous behavior.
     // user has touched any checkbox the map is non-empty and their choice
     // (including unchecking everything for manual entry) is respected.
     var defaultFirstReal = liveChannelSelection.size === 0;
@@ -1110,7 +1115,7 @@
       }
     } else {
       hint.className = 'modal-hint err';
-      // state 由桥接管理器给出：virtual / busy / param / error / none（老版没有 state）
+      // Older managers may omit the device state.
       var head = (d.state && d.state !== 'none') ? (d.label + '：') : ((L10n.t('not_found') + " ") + d.label + '：');
       hint.textContent = head + (L10n.diagnostic(d.reason) || L10n.t('no_devices'));
     }
@@ -1257,7 +1262,7 @@
     $('historyList').innerHTML = exportsList.map(function (item, index) {
       return '<button class="dd-item" data-copy-export="' + index + '" title="' + escapeHtml(item.path) +
         '"><span><b>' + escapeHtml(item.path.split(/[\\/]/).pop()) + '</b><small>' +
-        escapeHtml(new Date(item.time).toLocaleString()) + ' · ' + item.count + (" " + L10n.t('frames') + "</small></span>" + L10n.t('copy_path') + "</button>");
+        escapeHtml(new Date(item.time).toLocaleString(L10n.locale)) + ' · ' + item.count + (" " + L10n.t('frames') + "</small></span>" + L10n.t('copy_path') + "</button>");
     }).join('') || ("<div class=\"menu-heading\">" + L10n.t('no_exports_in_this_browser') + "</div>");
   }
   var recordHint = L10n.t('run_canoe_like_bat_and_use');
@@ -1333,7 +1338,7 @@
                 (c.bitrate ? ' @ ' + c.bitrate + ' bit/s' : '');
             }).join('；');
             toast(L10n.t('live_bus_connected') + state.live.channels.map(function (c) { return c.label; }).join(' / ') + importNotice);
-            setTimeout(function () { if (gen === liveConnectGen && state.live.on) closeLiveDialog(); }, 350);   // 连上就收起对话框，方便去左栏选信号
+            setTimeout(function () { if (gen === liveConnectGen && state.live.on) closeLiveDialog(); }, 350);   // Return to signal selection after connecting.
           } else if (st.state === 'channel_error') {
             liveChannelFailed(st.channel_key, st.message);
           } else if (st.state === 'error') {
@@ -1426,8 +1431,8 @@
           L.dropped = s.dropped || 0;
           L.txDropped = s.tx_dropped || 0;
           L.totalRx = s.total || 0;
-          // 旧桥接没有这些字段：loadPct 保持 null，状态栏标明旧版，
-          // 不拿估算冒充实测。
+          // Older bridges omit load statistics. Keep missing values null
+          // rather than passing an estimate off as a measurement.
           L.loadPct = (typeof s.load_pct === 'number') ? s.load_pct : null;
           L.busErrors = s.errors || 0;
           L.recvErrors = s.recv_errors || 0;
@@ -1633,11 +1638,11 @@
     $('healthTrim').textContent = (L10n.t('session_trimmed') + " ") + L.trimmedSession + (" " + L10n.t('frames'));
   }
 
-  // 状态栏总线观测：负载率 / 帧率 / 累计 / 丢弃 / 错误帧 / 队列峰值 /
-  // 前端截断 / 缓冲占用 / 距上一帧。判断口径：
-  //   负载高 + 桥接丢弃涨 = 桥接或页面跟不上；负载不高但距上次 Rx 变长
-  //   = 总线本身没帧或驱动停摆；错误帧涨 = 物理层/波特率问题；
-  //   显示窗口和冻结会话分别裁剪，均不计入桥接丢弃。
+  // Show load, rate, errors and bridge drops separately from
+  // the display and session retention limits and time since last Rx.
+  // High load with rising drops suggests downstream backpressure.
+  // A quiet channel may be idle or stalled. Error frames are distinct.
+  // Neither window trimming nor history trimming counts as a bridge drop.
   function updateLiveStatsBar() {
     var L = state.live, el = $('statusFrames');
     if (!el || !L.on) return;
@@ -1736,7 +1741,7 @@
     state.live.channel = state.live.channels[0].channel;
     state.live.bitrate = state.live.channels[0].bitrate;
     state.live.frames = [];
-    state.live.session = [];   // 本次连接的完整副本，断开后作为一份数据保留
+    state.live.session = [];   // Session copy for offline playback after disconnect.
     state.live.capped = false;
     state.live.totalRx = 0; state.live.rate = 0; state.live.dropped = 0;
     state.live.loadPct = null; state.live.busErrors = 0; state.live.recvErrors = 0;
@@ -1822,8 +1827,8 @@
     p.then(function () { if (liveStopPromise === p) liveStopPromise = null; });
     return p;
   }
-  // 断开时把这段会话存成一份"实时会话"数据：Receive / Image 都还能看，
-  // 按 ID 覆盖时保留断开那一刻各 ID 的值，切到逐帧能看到整段报文
+  // Freeze the recent session for Graphics and Receive.
+  // Keep last values by ID and original frames for frame-by-frame mode.
   function freezeLiveSession() {
     var ses = state.live.session || [];
     var frames = ses.length ? ses.slice() : (state.live.frames || []).slice();
@@ -1838,17 +1843,17 @@
     var entry = { name: name, frames: frames,
       meta: { format: 'live', labels: state.live.channels.map(function (c) { return c.label; }),
         selected: selected ? selected.index + 1 : null, trimmed: trimmed },
-      detail: frames.length + (" " + L10n.t('frames_live')) + (trimmed ? (" " + L10n.t('session_trimmed_3') + " ") + trimmed : '') };
+      get detail() { return frames.length + (" " + L10n.t('frames_live')) + (trimmed ? (" " + L10n.t('session_trimmed_3') + " ") + trimmed : ''); } };
     state.traces.push(entry);
     state.traceIndex = state.traces.length - 1;
     state.live.session = [];
     setFrames(frames, entry.meta);
-    // 停在断开那一刻：覆盖模式即"断开瞬间的值"，逐帧模式即截至断开的最后一段报文
+    // Leave the cursor at the last frame on disconnect.
     state.time = state.lastTime;
     view.setCurrentTime(state.time);
     view.clampCursors();
     view.scheduleRender();
-    // 只保留最近 10 段实时会话，避免反复连接把内存堆满
+    // Bound retained live sessions across repeated connections.
     var liveIdx = [];
     state.traces.forEach(function (t, i) { if (t.meta && t.meta.format === 'live') liveIdx.push(i); });
     while (liveIdx.length > 10) {
@@ -1887,9 +1892,7 @@
 
   function bindAscExport() {
     var dialog = $('ascDialog'), save = $('ascSave'), note = $('ascNote'), job;
-    $('ascOpen').onclick = function () {
-      var tr = currentAscTrace();
-      if (!tr) return;
+    function describe(tr) {
       var s = tr.ascStatus, trimmed = tr.meta.trimmed;
       var partial = !!(trimmed || s.rx || s.tx || s.rejected || s.failed);
       var warnings = [];
@@ -1900,7 +1903,14 @@
       $('ascScope').textContent = tr.name + (" " + L10n.t('retained_across_channels') + " ") + tr.frames.length + (" " + L10n.t('frames_independent_of_filters_and_playback'));
       $('ascCounts').textContent = (L10n.t('session_trimmed') + " ") + trimmed + (" " + L10n.t('frames_reported_software_drops_rx') + " ") + (s.rx ?? L10n.t('unknown')) +
         (" " + L10n.t('tx_records') + " ") + (s.tx ?? L10n.t('unknown')) + (" " + L10n.t('adapter_drops_unknown'));
-      $('ascWarning').textContent = warnings.join('。');
+      $('ascWarning').textContent = warnings.join(' · ');
+      return partial;
+    }
+    L10n.onChange(function () { if (job && dialog.open) describe(job.trace); });
+    $('ascOpen').onclick = function () {
+      var tr = currentAscTrace();
+      if (!tr) return;
+      var partial = describe(tr);
       note.textContent = '';
       save.disabled = false;
       job = { trace: tr, partial: partial };
@@ -1942,13 +1952,14 @@
     };
   }
 
-  function sessionSummary(L, status) {
+  var lastSummary;
+  function sessionSummary(L, status, ended) {
     function count(n) { return Number.isFinite(n) ? n : L10n.t('unknown'); }
     var verified = (status || historyStatus(L)).verified;
     var history = L.drainOnStop ? (verified ? L10n.t('final_batch_verified') : L10n.t('final_batch_unconfirmed_session_may_be')) :
       L10n.t('last_bridge_stats_may_predate_disconnection');
     var lines = [
-      (L10n.t('session_ended') + " ") + new Date().toLocaleString(),
+      (L10n.t('session_ended') + " ") + (ended || new Date()).toLocaleString(L10n.locale),
       (L10n.t('page_totals_include_evictions_window_trimmed') + " ") + count(L.trimmedWindow) + (" " + L10n.t('frames_session_trimmed') + " ") + count(L.trimmedSession) + (" " + L10n.t('frames_3')),
       history + L10n.t('tx_confirmation_indicates_bridge_success_only')
     ];
@@ -1967,7 +1978,15 @@
     state.live.on = false;
     txFailPendingAcks(L10n.t('disconnected_transmission_unconfirmed'));
     var status = historyStatus(state.live);
-    $('summaryText').value = sessionSummary(state.live, status);
+    // Retain only scalar counters needed to switch languages after disconnect.
+    var live = state.live;
+    lastSummary = {
+      ended: new Date(), status: status,
+      channels: live.channels.map(c => ({label:c.label, interface:c.interface, key:c.key, rxSeen:c.rxSeen, txSeen:c.txSeen})),
+      channelStats: live.channelStats.slice(), trimmedWindow: live.trimmedWindow,
+      trimmedSession: live.trimmedSession, drainOnStop: live.drainOnStop
+    };
+    $('summaryText').value = sessionSummary(lastSummary, status, lastSummary.ended);
     $('summaryOpen').classList.remove('hidden');
     var kept = freezeLiveSession();
     if (kept) state.traces[state.traceIndex].ascStatus = status;
@@ -2019,8 +2038,8 @@
     rxScanIndex = Math.max(0, rxScanIndex - drop);
     rxChronEnd = Math.max(0, rxChronEnd - drop);
     rxFloor = Math.max(0, rxFloor - drop);
-    // Filter 增量渲染记的是同一数组的下标，裁剪后必须一起平移，
-    // 否则新帧下标追不上旧 end，增量分支永远不追加、新帧不显示。
+    // Filter rendering tracks array indices. After eviction, invalidate the
+    // old end index or newly arrived frames may never be appended.
     if (rxFilterRender.source === L.frames) {
       rxFilterRender.start = Math.max(0, rxFilterRender.start - drop);
       rxFilterRender.end = Math.max(0, rxFilterRender.end - drop);
@@ -2028,7 +2047,7 @@
       if (list && list.querySelectorAll) {
         Array.prototype.forEach.call(list.querySelectorAll('.rx-row-filter'), function (row) {
           var fi = Number(row.dataset.fi) - drop;
-          if (fi < 0) {   // 该帧已被裁出缓冲，行一并去掉
+          if (fi < 0) {   // Evicted frame, drop the corresponding row.
             rxFrameById.delete(Number(row.dataset.rid));
             if (row.remove) row.remove();
             else if (row.parentNode) row.parentNode.removeChild(row);
@@ -2076,11 +2095,11 @@
       // Readers timestamp before enqueueing. Keep arrival order but never rewind the display.
       if (Number.isFinite(f.t) && f.t > state.live.latestTime) state.live.latestTime = f.t;
       arr.push(fr);
-      ses.push(fr);            // 同一帧对象两处引用：窗口数组会滚动裁掉，会话数组保留全量
+      ses.push(fr);            // Share frame objects between rolling display and session history.
     }
     limitLiveWindow(state.live);
-    // 分块裁剪：满上限后若每批都 splice，等于每批搬移整个 30 万数组，
-    // 高帧率下自己把页面拖慢、反过来造成背压丢帧。攒够一块再裁。
+    // Trim in chunks to avoid shifting the entire buffer on every batch.
+    // This limits main-thread stalls and downstream backpressure.
     if (ses.length > 300000 + 8192) {
       var sesDrop = ses.length - 300000;
       ses.splice(0, sesDrop);
@@ -2093,7 +2112,7 @@
   }
   function liveTick() {
     if (!state.live.on) return;
-    updateLiveStatsBar();   // 距上次 Rx 时长靠这里刷新，停帧时也要看得见
+    updateLiveStatsBar();   // Update the Rx age even on silent channels.
     var arr = state.live.frames;
     if (!arr.length) return;
     var last = state.live.latestTime;
@@ -2158,13 +2177,13 @@
     return title;
   }
   // Receive header channel identity + multi-channel filter. The filter is
-  // the same single-channel selection as the top 日志通道 selector (analysis
+  // the same single-channel selection as the log channel selector (analysis
   // never mixes same-ID frames across channels); single-channel sources
   // still name their channel here and in every row.
   function updateRxChannelInfo(channels, frames) {
     var info = $('rxChannelInfo'), wrap = $('rxChannelFilterWrap'), sel = $('rxChannelFilter');
     if (!info) return;
-    if (state.live.on) {
+    if (state.live.on && state.live.channels.length) {
       var liveChans = state.live.channels || [];
       info.textContent = L10n.t('channel_3') + liveChans.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ');
       info.title = L10n.t('source_channel') +
@@ -2318,6 +2337,10 @@
       ("CM_ SG_ 291 SensorDistance \"" + L10n.t('sample_2') + "\";"), ''
     ].join('\n');
     var db = Parsers.parseDatabase(dbcText, 'demo.dbc'), frames = [];
+    // Only the built-in example uses translated comments. Imported data is opaque.
+    [db.messages[0], db.signals[1], db.signals[2]].forEach((entry, i) => {
+      Object.defineProperty(entry, 'comment', { get: () => L10n.t(['sample_0','sample_1','sample_2'][i]) });
+    });
     for (var t = 0; t <= 30.0001; t += 0.02) {
       var fuel = t < 5 ? 0 : t < 11 ? 1 : t < 18 ? 2 : t < 25 ? 3 : 2;
       var speed = Math.max(0, 20 + 26 * Math.sin(t / 3.1) + 9 * Math.sin(t / 0.7));
@@ -2339,8 +2362,8 @@
     toast(L10n.t('sample_loaded_1_dbc_message_1'));
   }
 
-  /* ---------- 工具说明（帮助 → 工具说明，可模糊搜索） ---------- */
-  // 目录顺序即阅读顺序。关键词只参与搜索，正文可按章节独立阅读。
+  /* Searchable guide */
+  // Chapter order follows the guide. Keywords are search-only.
   var HELP, chapters, helpChapter;
   function setupGuide() {
     var index = chapters ? chapters.indexOf(helpChapter) : 0;
@@ -2360,7 +2383,7 @@
       $('helpNav').appendChild(btn);
     });
   }
-  // 模糊匹配：查询串的字符按顺序出现在文本里即命中（不要求连续）
+  // Match a subsequence without requiring consecutive characters.
   function helpFuzzy(q, text) {
     var qi = 0;
     for (var i = 0; i < text.length && qi < q.length; i++) {
@@ -2389,7 +2412,7 @@
       if (!tokens.length && e.cat !== helpChapter) return;
       var ok = tokens.every(function (tk) { return e._t.indexOf(tk) >= 0 || helpFuzzy(tk, e._t); });
       if (!ok) return;
-      // 排序：标题整串命中 > 标题命中某词 > 正文命中，同分保持原顺序
+      // Rank full title matches ahead of title keywords and body matches.
       var score = 0, tl = e.title.toLowerCase();
       if (tokens.length && tokens.join(' ') && tl.indexOf(tokens.join(' ')) >= 0) score += 4;
       tokens.forEach(function (tk) { if (tl.indexOf(tk) >= 0) score += 2; else if (e._t.includes(tk)) score++; });
@@ -2428,7 +2451,7 @@
     var r = new FileReader();
     r.onload = function () {
       var buf = r.result, text = '';
-      // DBC 常见 GBK 编码：先按 UTF-8 严格解码，失败再用 GBK
+      // Try strict UTF-8 first, then GBK for older databases.
       try {
         text = new TextDecoder('utf-8', { fatal: true }).decode(buf);
       } catch (e) {
@@ -2559,7 +2582,7 @@
     };
   }
 
-  /* ---------- auto width（导入后自适应；手动拖过的栏不再覆盖） ---------- */
+  /* Auto-fit imported content unless explicitly resized. */
   function setPanelW(id, w) {
     var el = $(id); if (!el) return;
     el.style.width = w + 'px'; el.style.flexBasis = w + 'px';
@@ -2569,7 +2592,7 @@
     var ctx = document.createElement('canvas').getContext('2d');
     ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
 
-    // 左栏：按最长的报文名 / 信号名
+    // Use the longest message or signal name.
     if (!state.manualW.frames) {
       var maxName = '', maxSig = '';
       state.db.messages.forEach(function (m) {
@@ -2580,7 +2603,7 @@
       setPanelW('framePanel', Math.max(240, Math.min(460, 16 + 70 + nameW + 34 + 30 + 60)));
     }
 
-    // 中栏：按已选信号的名字与来源行
+    // Include selected signal names and source labels.
     if (!state.manualW.signals && state.selectedSigs.size) {
       var wSig = 0, wSrc = 0;
       state.selectedSigs.forEach(function (item) {
@@ -2597,7 +2620,7 @@
     var el = $(id);
     el.addEventListener('mousedown', function (e) {
       e.preventDefault();
-      if (key) state.manualW[key] = true;   // 手动优先，后面不再自适应这一栏
+      if (key) state.manualW[key] = true;   // Keep manual sizing on subsequent imports.
       var startX = e.clientX, startW = panel.getBoundingClientRect().width;
       el.classList.add('active'); document.body.style.cursor = 'col-resize';
       var move = function (ev) {
@@ -2711,10 +2734,10 @@
       if (v > 10000) v = 10000;
       state.animateMs = v;
     }
-    $('numAnimate').oninput = function () { readAnimateMs(this); };   // 边打边生效，不用等失焦
+    $('numAnimate').oninput = function () { readAnimateMs(this); };   // Update as the user types.
     $('numAnimate').onchange = function () { readAnimateMs(this); if (String(state.animateMs) !== this.value) this.value = state.animateMs; };
     function setFocusMode(on) {
-      // 全屏只显示图像：进来前先把 Image 恢复成“选中且未最小化”
+      // Restore Graphics before entering full screen.
       if (on) {
         var R = state.right;
         var dirty = !R.selected.image || R.minimized.image || R.maximized;
@@ -2729,7 +2752,7 @@
       btn.querySelector('.lbl').textContent = on ? L10n.t('exit_full_screen') : L10n.t('full_screen');
       requestAnimationFrame(function () { view.resize(); });
     }
-    // 全屏时左侧抽屉（报文 / 信号），可增删信号
+    // Full-screen drawers allow signal selection.
     function setDrawer(which) {
       document.body.classList.toggle('drawer-frames', which === 'frames');
       document.body.classList.toggle('drawer-signals', which === 'signals');
@@ -2745,7 +2768,7 @@
     }
     $('tabFrames').onclick = function () { setDrawer(document.body.classList.contains('drawer-frames') ? null : 'frames'); };
     $('tabSignals').onclick = function () { setDrawer(document.body.classList.contains('drawer-signals') ? null : 'signals'); };
-    // 折叠后共用的竖栏
+    // Shared collapsed rail.
     function updateRail() {
       var f = $('framePanel').classList.contains('collapsed');
       var s = $('selectedPanel').classList.contains('collapsed');
@@ -2781,12 +2804,12 @@
     compactPanels();
     $('railFrames').onclick = function () { setCollapsed('frames', false); };
     $('railSignals').onclick = function () { setCollapsed('signals', false); };
-    // 中栏折叠
+    // Collapse selected signals.
     $('btnCollapseSelected').onclick = function () {
       if (document.body.classList.contains('drawer-signals')) { setDrawer(null); return; }
       setCollapsed('signals', !$('selectedPanel').classList.contains('collapsed'));
     };
-    // 顶部文件 chip：打开已导入文件列表
+    // File chips open the imported file lists.
     $('chipDbc').onclick = function () { toggleFileMenu('db', this); };
     $('chipTrace').onclick = function () { toggleFileMenu('trace', this); };
     $('fileMenuList').addEventListener('click', function (e) {
@@ -2812,26 +2835,26 @@
       if (m.contains(e.target) || e.target.id === 'chipDbc' || e.target.id === 'chipTrace') return;
       closeFileMenu();
     });
-    // 图像区全屏：隐藏标题栏与两侧栏，只留图像；Esc 退出
+    // Graphics full screen hides the sidebars and title bar.
     $('btnFullscreen').onclick = function () { setFocusMode(!document.querySelector('.graphics-panel').classList.contains('focused')); };
     document.addEventListener('keydown', function (e) {
       if (e.key !== 'Escape') return;
       if (!$('helpDialog').classList.contains('hidden')) { closeHelp(); return; }
       if ($('filterDialog').open) return;
-      if (document.querySelector('.dd.open')) return;   // 先收起下拉菜单，不直接退出全屏
+      if (document.querySelector('.dd.open')) return;   // Close the menu before leaving full screen.
       if (document.querySelector('.graphics-panel').classList.contains('focused')) setFocusMode(false);
     });
 
     $('chipA').onclick = function () { view.toggleCursorMode('A'); };
     $('chipB').onclick = function () { view.toggleCursorMode('B'); };
-    $('btnFit').onclick = function () { view.zoomReset(); };   // 全域适应：时间轴 + 纵轴一起复位
+    $('btnFit').onclick = function () { view.zoomReset(); };   // Reset both axes.
     $('btnZoomSelect').onclick = function () {
       view.setToolMode(view.toolMode === 'select' ? null : 'select');
       if (view.toolMode === 'select') toast(L10n.t('drag_boxes_to_zoom_click_again'));
     };
     $('btnFitX').onclick = function () { view.fitX(); };
     $('btnFitY').onclick = function () { view.fitY(); };
-    // Display 下拉：所有展示选项集中在这里（标题栏 + 全屏工具栏两处共用状态）
+    // Keep title-bar and full-screen display options synchronized.
     function syncDisplayOpts() {
       var map = { grid: view.showGrid, follow: state.follow, enumAxis: view.showEnumAxis };
       Array.prototype.forEach.call(document.querySelectorAll('[data-opt]'), function (el) {
@@ -2852,7 +2875,7 @@
     document.addEventListener('change', function (e) {
       var el = e.target;
       if (!el || !el.dataset || !el.dataset.opt) return;
-      // 只改选项，不收起菜单：可以连续勾选/取消，鼠标离开菜单范围才关
+      // Keep the menu open for successive changes.
       setDisplayOpt(el.dataset.opt, el.checked);
     });
     function closeDisplayMenu(d) {
@@ -2864,10 +2887,10 @@
     function closeDisplayMenus() {
       Array.prototype.forEach.call(document.querySelectorAll('.dd.open'), closeDisplayMenu);
     }
-    // 鼠标移出菜单（按钮 + 弹出面板）才收起；按钮与面板间有 3px 间隙，
-    // 用短延时兜住"从按钮移到面板"的那一瞬间，面板里的 mousemove 会清掉这个延时
+    // Leave a short delay to cross the gap between button and menu.
+    // Keep the panel open while the pointer remains inside.
     Array.prototype.forEach.call(document.querySelectorAll('.dd'), function (d) {
-      if (d.id === 'ddFilterSchemes') return;   // 方案下拉靠点外部/关闭收起，避免点击项时误关
+      if (d.id === 'ddFilterSchemes') return;   // Filter presets use outside clicks and explicit close.
       var leaveTimer = null;
       d.addEventListener('mousemove', function () { clearTimeout(leaveTimer); });
       d.addEventListener('mouseleave', function () {
@@ -2878,7 +2901,7 @@
       });
     });
     Array.prototype.forEach.call(document.querySelectorAll('.dd-btn'), function (btn) {
-      if (btn.closest('.dd').id === 'ddFilterSchemes') return;   // 方案下拉独立控制
+      if (btn.closest('.dd').id === 'ddFilterSchemes') return;   // Filter presets have their own handler.
       btn.setAttribute('aria-expanded', 'false');
       btn.onkeydown = function (e) {
         if (e.key !== 'ArrowDown') return;
@@ -2924,7 +2947,7 @@
     $('btnHelp').onclick = function () { closeDisplayMenus(); openHelp(); };
     setupGuide();
     $('helpClose').onclick = closeHelp;
-    // 工具说明窗口：拖动标题栏移动（关闭再打开保持位置）
+    // Retain the guide position when reopened.
     (function () {
       var modal = $('helpDialog'), box = modal.querySelector('.help-box'), head = box.querySelector('.modal-head');
       var dragging = false, sx = 0, sy = 0, tx = 0, ty = 0;
@@ -3158,7 +3181,7 @@
         state.sigNameW = null;
         renderMsgList();
       });
-      list.addEventListener('scroll', positionSigSplitter);   // 滚动时跟着信号行重新定位
+      list.addEventListener('scroll', positionSigSplitter);   // Follow the signal rows when scrolling.
     })();
     setupResizer('resizer1', $('framePanel'), 200, 620, 'frames');
     setupResizer('resizer2', $('selectedPanel'), 190, 520, 'signals');
@@ -3201,18 +3224,18 @@
   var rxIds = new WeakMap(), rxFrameById = new Map(), rxNextId = 1, rxExpanded = new Set(), rxLastRender = 0;
   var rxOverwrite = true, rxIdExpanded = new Set(), rxSort = '', rxNameRanks = new Map();
   var rxSource = null, rxLatest = new Map(), rxOrder = [], rxScanIndex = 0;
-  var rxRowEls = new Map(), rxLastOrderLen = 0;   // 覆盖模式行元素缓存，避免每 tick 全表 querySelector
+  var rxRowEls = new Map(), rxLastOrderLen = 0;   // Cache rows by ID to avoid repeated table queries.
   var rxChronEnd = 0, rxChronSource = null, rxTxTotal = 0;
-  var rxFloor = 0, rxFloorSource = null;   // Clear 分界：只显示此下标之后的帧
-  // Receive Filter 状态（作用于 Receive 显示，不影响波形/中栏/导出）
+  var rxFloor = 0, rxFloorSource = null;   // Clear boundary for this source.
+  // Receive filter state.
   var RX_FILTER_STORE = 'canoeLike.rxFilters';
   var rxFilter = { schemes: [], active: '', selected: '' };
   var filterChecked = new Set(), filterActiveKeys = new Set(), filterSigs = new Map(), filterSigsDb = null;
   var filterExpanded = new Set(), filterHits = new Map();
   var rxFilterHeadOriginal = null, rxFilterRender = { source: null, start: 0, end: 0, rows: 0 };
 
-    // Receive Filter：多套方案、同一时刻启用一套，一行一个信号值（仅影响 Receive）
-    // 状态变量声明在外层 IIFE（见 rxFloor 附近），供 renderReceive 等共用。
+    // Only one filter preset can be active at once.
+    // State lives in the enclosing scope for the render and event handlers.
     function closeFilterSchemesMenu() {
       $('filterSchemesPop').classList.add('hidden');
       $('filterSchemesBtn').setAttribute('aria-expanded', 'false');
@@ -3230,9 +3253,9 @@
         if (!raw) return;
         var data = JSON.parse(raw);
         if (!data || !Array.isArray(data.schemes)) return;
-        // 存储可能被旧版本/手工改坏：逐项清洗，只留形状正确的方案。
-        // 非字符串 key 若漏过去，buildFilterSigs 里 key.indexOf 会抛错，
-        // 而 syncFilterUI 在启动路径上，一抛整页后面的初始化全停。
+        // Validate persisted filters one key at a time.
+        // Invalid keys would break signal lookup during startup
+        // because syncFilterUI runs before the initial render.
         var seen = new Set(), schemes = [];
         data.schemes.forEach(function (s) {
           if (!s || typeof s.name !== 'string' || !s.name.trim() || !Array.isArray(s.keys)) return;
@@ -3272,7 +3295,7 @@
       filterSigsDb = db;
       if (!db) return;
       filterActiveKeys.forEach(function (key) {
-        if (typeof key !== 'string') return;   // 损坏的 key 跳过，不拖垮启动
+        if (typeof key !== 'string') return;   // Skip malformed keys without blocking startup.
         var bar = key.indexOf('|'), id = Number(key.slice(0, bar)), token = key.slice(bar + 1);
         if (!Number.isFinite(id)) return;
         var msg = null;
@@ -3299,9 +3322,9 @@
       if (head) {
         if (on) {
           if (!head.classList.contains('rx-head-filter')) {
-            // 保留原表头节点本身而不是 innerHTML 字符串：ID/Name 排序按钮的
-            // onclick 和列宽拖拽监听都是绑在节点上的，字符串往返会全部丢掉，
-            // 停用 Filter 后按钮看得见却点不动。
+            // Restore the original header nodes. Sorting and column resizing
+            // depend on attached listeners, which a round trip through innerHTML
+            // would discard when switching the filter off.
             if (!rxFilterHeadOriginal) rxFilterHeadOriginal = Array.prototype.slice.call(head.childNodes);
             head.classList.add('rx-head-filter');
             head.innerHTML =
@@ -3541,7 +3564,7 @@
       renderReceive(true);
       toast(L10n.t('applied_filter') + name + L10n.t('showing_selected_values_only'));
     };
-    // 拖动标题栏移动 Filter 弹窗（与右下角 resize 共存）
+    // Drag the filter title independently of the resize handle.
     (function () {
       var dlg = $('filterDialog'), bar = $('filterDrag');
       var dragging = false, ox = 0, oy = 0;
@@ -3619,7 +3642,7 @@
       receive: rightVisible('receive'),
       transmit: rightVisible('transmit')
     };
-    // 三个视图都没选中：整条第三栏（含播放条）一起消失，中栏吃掉剩余宽度
+    // No right-side views selected.
     var anyView = tabs || R.selected.image || R.selected.receive || R.selected.transmit;
     $('rightPanel').classList.toggle('hidden', !anyView);
     document.querySelector('.workspace').classList.toggle('no-right', !anyView);
@@ -3676,7 +3699,7 @@
     $('rightRail').classList.toggle('hidden', !anyMinimized);
     if (view) requestAnimationFrame(function () { view.resize(); });
   }
-  // 三视图全部取消时不可能还停在全屏，顺手把全屏状态收掉
+  // Exit full screen if all views are deselected.
   function exitFocusForLayout() {
     var gp = $('rightPanel');
     if (!gp.classList.contains('focused')) return;
@@ -3706,7 +3729,7 @@
       R.selected[id] = true;
       R.minimized[id] = false;
     } else if (R.minimized[id]) {
-      // 最小化仍然算“选中”，再点一次 View 按钮就是取消选中，连边栏一起消失
+      // A minimized view is selected. Clicking its switch restores it.
       R.selected[id] = false;
       R.minimized[id] = false;
     } else {
@@ -3801,11 +3824,11 @@
     rxFrameById.set(rid, f);
     return rid;
   }
-  // 仅对展开的接收行排序。位置取自完整定义，不因当前短帧缺少尾部字节而改变。
+  // Order expanded Rx signals by physical layout even on short frames.
   function rxLayoutOrder(sigs) {
     return sigs.map(function (sig) {
       var bits = Parsers.signalBits(sig, Infinity) || [];
-      // 每个字节按布局图从 Bit7 到 Bit0，取信号覆盖的最早格子。
+      // Compare occupied bits in layout order, bit 7 to bit 0.
       var first = bits.reduce(function (pos, bit) { return Math.min(pos, bit ^ 7); }, Infinity);
       return { sig: sig, first: first };
     }).sort(function (a, b) { return a.first - b.first; })
@@ -4089,8 +4112,8 @@
     var all = state.frames || [];
     if (state.live.on) return all.length;
     if (state.stepIndex != null) return state.stepIndex + 1;
-    // 刚导入日志、还没开始播放（时间停在起点）时按整份日志呈现：
-    // 否则列表只剩第一帧，看起来像"导入后数据被清空了"。开始播放后回到跟随播放位置。
+    // Show the entire log on initial import instead of limiting the list
+    // to the first frame until playback starts.
     if (!state.playing && state.time <= state.firstTime + 1e-9) return all.length;
     var end = upperBoundTime(all, state.time);
     return end < 0 ? 0 : end;
@@ -4107,8 +4130,8 @@
   function renderReceive(force) {
     var list = $('rxList');
     if (!list) return;
-    // 逐帧模式下鼠标在列表里时暂停自动重建，否则刚点的 + 会被新帧顶掉；
-    // 覆盖模式与 Filter 模式是原地/增量更新，不影响点击，所以照常刷新。
+    // Keep frame rows stable under the pointer during playback.
+    // Overwrite and filtered views already update incrementally.
     if (!force && !rxOverwrite && !rxFilter.active && list.matches(':hover')) return;
     var all = state.frames || [], end = rxFrameEnd();
     if (rxFilter.active) renderReceiveFilter(list, all, end, force);
@@ -4167,12 +4190,12 @@
   }
   function renderReceiveFilter(list, all, end, force) {
     if (filterSigsDb !== state.db) buildFilterSigs();
-    // Clear 分界只对它记下的那个数据源有效；换了数据源（实时 Clear 后导入
-    // 日志）还套旧下标，start 会越过新日志末尾，Filter 整表空白。
+    // Apply the clear boundary only to its original source to avoid
+    // hiding a shorter log imported later.
     var floor = all === rxFloorSource ? rxFloor : 0;
     var start = Math.max(floor, end - state.rxLimit);
-    // end 变小是播放回退/跳回：旧行必须整表重建去掉，否则列表还留着
-    // 回退点之后的信号值，meta 的 shown 与 frames 数互相矛盾。
+    // Rebuild after seeking backwards to remove later samples and
+    // keep the visible count consistent with the time range.
     var rebuild = force || list.dataset.mode !== 'filter' || all !== rxFilterRender.source ||
       end < rxFilterRender.end ||
       start > rxFilterRender.end || start < rxFilterRender.start ||
@@ -4216,13 +4239,13 @@
     if (!shown) {
       list.innerHTML = ("<div class=\"rx-empty\">" + L10n.t('no_matching_signal_values') + "<br>" + L10n.t('edit_the_filter_or_disable_it') + "</div>");
     } else if (!rxSort && $('rxFollow').checked) {
-      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // rxBody owns scrolling.
     }
   }
 
   function renderReceiveFrames(list, all, end) {
-    // 时间一次性跳得很远（All data / 大跨度前进）时，增量追加会瞬间塞进十几万行，
-    // 所以只要跨度超过容量上限就走整表重建，避免撑爆渲染进程。
+    // Rebuild for large time jumps rather than appending every skipped row
+    // and exhausting renderer memory.
     var rebuild = list.dataset.mode !== 'frame' || all !== rxChronSource ||
       end < rxChronEnd || (end - rxChronEnd) > state.rxLimit || list.querySelector('.rx-empty');
     if (rebuild) {
@@ -4238,10 +4261,10 @@
       rxExpanded.forEach(function (rid) { if (!rxFrameById.has(rid)) rxExpanded.delete(rid); });
       rxChronEnd = end;
     } else if (end > rxChronEnd) {
-      // 增量追加新帧，不必每次重建整张列表
+      // Append only new frames.
       var frag = document.createDocumentFragment();
       var tmp = document.createElement('div');
-      // 增量分支同样不超过容量上限：只补最后 rxLimit 帧
+      // The incremental path obeys the same row limit.
       var from = Math.max(rxChronEnd, rxFloor, end - state.rxLimit);
       for (var k = from; k < end; k++) {
         tmp.innerHTML = rxRowHtml(all[k]);
@@ -4261,7 +4284,7 @@
     if (!shown) {
       list.innerHTML = ("<div class=\"rx-empty\">" + L10n.t('no_frames_received') + "<br>" + L10n.t('play_a_log_or_connect_to') + "</div>");
     } else if (!rxSort && $('rxFollow').checked) {
-      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // rxBody owns scrolling.
     }
   }
 
@@ -4347,11 +4370,11 @@
     if (all !== rxSource || end < rxScanIndex) {
       rxSource = all;
       releaseReceiveRows();
-      // Clear 过的列表不因切模式/重扫而复活：从分界下标之后开始扫
+      // Rescanning after a mode switch must respect the clear boundary.
       rxScanIndex = (all === rxFloorSource) ? rxFloor : 0;
       list.innerHTML = '';
     }
-    // 只增量扫描新到的帧，覆盖模式下每个 ID 始终只保留最新一帧
+    // Scan new frames only, retaining the latest row per ID.
     for (var i = rxScanIndex; i < end; i++) {
       var f = all[i];
       // Same ID on two channels, or RX vs own TX, is separate rows.
@@ -4433,13 +4456,13 @@
         }
       }
     });
-    // 只在新增 ID 行时滚到底：每 tick 写 scrollTop 会强制布局，
-    // 高帧率下白白吃掉主线程，反过来拖慢帧处理。
+    // Scroll only on new IDs. Setting scrollTop on every tick would
+    // force layout and slow high-rate processing.
     if (rxPageCache && rxPageCache.scrollEnd) {
       $('rxBody').scrollTop = $('rxBody').scrollHeight;
       rxPageCache.scrollEnd = false;
     } else if (!rxPageCache && !rxSort && $('rxFollow').checked && rxOrder.length !== rxLastOrderLen) {
-      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
+      $('rxBody').scrollTop = $('rxBody').scrollHeight;   // rxBody owns scrolling.
     }
     rxLastOrderLen = rxOrder.length;
   }
@@ -4545,14 +4568,14 @@
     var m = /^(.*?)\s*\(([+-]?\d+)\)$/.exec(text);
     if (m && sig.enum && Object.prototype.hasOwnProperty.call(sig.enum, m[2]) &&
         String(sig.enum[m[2]]).trim() === m[1].trim()) return m[2];
-    // Bitfield combination summary, e.g. "IGBT故障+高压欠压 (5)" / "3 项 (7)".
+    // Accept combined bit labels or an item count with raw value in parentheses.
     if (m && Parsers.bitfieldKeys(sig)) return m[2];
     if (sig.enum) {
       var keys = Object.keys(sig.enum);
       for (var i = 0; i < keys.length; i++) {
         if (String(sig.enum[keys[i]]).trim() === text) return keys[i];
       }
-      // Bitfield labels joined with '+', e.g. "IGBT故障+高压欠压".
+      // Bitfield labels joined with '+'.
       var bits = Parsers.bitfieldKeys(sig);
       if (bits && text.indexOf('+') !== -1) {
         var parts = text.split('+').map(function (t) { return t.trim(); });
@@ -5501,9 +5524,9 @@
     renderTx();
     if (accepted) toast(L10n.t('requested_cyclic_stop'));
   }
-  /* 视图字号：默认随面板宽度自适应，A− / A+ 手动覆盖，中间按钮恢复自适应 */
+  /* Automatic view font size with manual overrides and reset. */
   function autoViewFont(w) {
-    // 360px 宽 → 10px；之后每宽 200px 加 1px；上限 15px
+    // Start at 10 px for 360 px panels, grow by 1 per 200 px up to 15.
     return clampNum(Math.round(10 + (w - 360) / 200), 10, 15);
   }
   function applyViewFont(kind) {
@@ -5511,7 +5534,7 @@
     if (!body) return;
     var manual = state.uiFont[kind];
     var fs = manual || autoViewFont(body.clientWidth || 360);
-    // 尺寸没变就不重复写，避免 ResizeObserver 因滚动条变化来回抖
+    // Avoid redundant writes in ResizeObserver callbacks.
     var key = fs + (manual ? 'm' : 'a');
     if (body.dataset.fsKey !== key) {
       body.dataset.fsKey = key;
@@ -5556,7 +5579,7 @@
     applyViewFont('rx'); applyViewFont('tx');
   }
 
-  // 表头列的当前实际宽度（列宽变量是 calc()，取计算值不可靠，直接量表头格子）
+  // Use measured widths because CSS variables can contain calc().
   function headWidth(viewSel, col) {
     return function () {
       var el = document.querySelector(viewSel + ' .rx-head span[data-col="' + col + '"], ' +
@@ -5570,7 +5593,7 @@
     'rx:dir': { body: 'rxBody', css: '--rx-dir-w', def: 34, min: 28, max: 120, dir: 1, measure: headWidth('#viewReceive', 'dir') },
     'rx:id': { body: 'rxBody', css: '--rx-id-w', def: 84, min: 44, max: 240, dir: 1, measure: headWidth('#viewReceive', 'id') },
     'rx:name': { body: 'rxBody', css: '--rx-name-w', def: 110, min: 40, max: 380, dir: 1, measure: headWidth('#viewReceive', 'name') },
-    // Data 默认 flex:1 自适应，一旦拖过就锁定为固定宽度（attr 用于切换 CSS）
+    // Data flexes until explicitly resized.
     'rx:data': {
       body: 'rxBody', css: '--rx-data-w', def: 160, min: 60, max: 1200, dir: 1, attr: 'data-dataw',
       measure: headWidth('#viewReceive', 'data')
@@ -5620,7 +5643,7 @@
       var body = spec && $(spec.body);
       if (!spec || !body) return;
       e.preventDefault();
-      // 从当前实际宽度起算（列宽默认值随字号缩放，变量本身是 calc，不能直接 parse）
+      // Drag from actual widths, including font scaling.
       var cur = spec.measure ? spec.measure() : 0;
       if (!isFinite(cur) || !cur) cur = parseFloat(getComputedStyle(body).getPropertyValue(spec.css));
       if (!isFinite(cur) || !cur) cur = spec.def;
@@ -5706,7 +5729,7 @@
       var m = frame && state.msgById.get(Parsers.frameKey(frame));
       var sigs = frame && Parsers.activeSignals(m, frame.data, frame.fd || frame.bus === 'CAN FD');
       if (!sigs || !sigs.length) return;
-      // 逐帧模式下原地展开/收起，不整表重建：否则播放中当前行会被新帧顶掉
+      // Expand rows in place to avoid scroll jumps during playback.
       var panel = row.querySelector('.rx-sigs');
       var open;
       if (rxExpanded.has(rid)) { rxExpanded.delete(rid); open = false; }
@@ -5729,8 +5752,8 @@
       renderReceive(true);
     };
     $('rxClear').onclick = function () {
-      // 全部清空：记下当前帧下标为分界，之前的帧不再进入列表；
-      // 还在收发的 ID 随新帧重新出现，停发的僵尸行就此消失。
+      // Clear hides frames through the current index.
+      // Active IDs return as new frames arrive. Silent rows stay hidden.
       var end = rxFrameEnd();
       rxFloor = end; rxFloorSource = state.frames || [];
       releaseReceiveRows();
@@ -5746,7 +5769,7 @@
       var v = parseInt(this.value, 10);
       state.rxLimit = clampNum(isFinite(v) ? v : 2000, 100, 10000);
       this.value = state.rxLimit;
-      rxChronSource = null;   // 强制按新上限重建
+      rxChronSource = null;   // Rebuild with the new limit.
       renderReceive(true);
     };
     $('txAdd').onclick = function () {
@@ -5914,7 +5937,7 @@
       var rawInp = e.target.closest && e.target.closest('[data-field="dataText"]');
       var rawRow = rawInp && state.tx.rows[Number(rawInp.dataset.idx)];
       var rawMsg = rawRow && state.msgById.get(txParseId(rawRow.idText));
-      if (rawMsg && rawMsg.mux) setTimeout(renderTx, 0);   // ID 变化会改变是否有 DBC 信号，重建 +/- 按钮（避开 blur 期间改 DOM）
+      if (rawMsg && rawMsg.mux) setTimeout(renderTx, 0);   // ID changes can add or remove a signal editor.
     });
     $('txList').addEventListener('click', function (e) {
       var enumBtn = e.target.closest && e.target.closest('[data-tx-enum-btn]');
@@ -5971,8 +5994,28 @@
 
   /* ---------- boot: empty by default ---------- */
   L10n.init();
-  L10n.onChange(function () {
+  L10n.onChange(function (previous) {
     applyTips();
+    if (lastSummary) $('summaryText').value = sessionSummary(lastSummary, lastSummary.status, lastSummary.ended);
+    $('btnFullscreen').querySelector('.lbl').textContent = document.body.classList.contains('focus-mode')
+      ? L10n.t('exit_full_screen') : L10n.t('full_screen');
+    for (const id of ['liveStatus','managerHint','convertDetected','convertNote','summaryNote','ascNote','toast']) {
+      const element = $(id);
+      if (!element.childElementCount) element.textContent = L10n.relabel(element.textContent, previous);
+    }
+    if ($('bookmarkDialog').open) {
+      var draft = $('bookmarkLabel').value;
+      renderBookmarks();
+      $('bookmarkLabel').value = draft;
+    }
+    var channels = JSON.parse($('traceChannel').dataset.channels || '[]');
+    updateRxChannelInfo(channels, state.traceFrames || []);
+    if (!state.live.on && channels.length > 1) {
+      var all = $('traceChannel').querySelector('option[value="-1"]');
+      if (all) all.textContent = L10n.t('all_signals') + ' ' + state.traceLabels.get(channels[0]) + ')';
+    }
+    if ($('filterDialog').open) { renderFilterSchemes(); renderFilterTree(); }
+    if (rxFilter.active) $('rxList').closest('.rx-body').querySelector('.rx-head').classList.remove('rx-head-filter');
     setupGuide();
     if (!$('helpDialog').classList.contains('hidden')) renderHelp($('helpSearch').value);
     databaseLabels(state.dbs[state.dbIndex]);
@@ -5983,12 +6026,20 @@
     } else {
       $('statusMode').textContent = L10n.t('offline');
       if (state.frames.length) frameLabels(state.frames);
+      var allVisible = showingAll;
       setPlayingUI(state.playing, paused);
+      if (allVisible) {
+        showingAll = true;
+        $('statusPlay').textContent = L10n.t('all_data');
+      }
     }
     showConnection(state.live.on ? state.live.channels : []);
     recordHint = L10n.t('run_canoe_like_bat_and_use');
     recordingUI(recordState, recordingLabel || '');
-    if (liveDevices) deviceOptions(false);
+    if (liveDevices && liveDevices.length) {
+      deviceOptions(false);
+      updateLiveChannelSummary();
+    }
     if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
       $('bridgeDownload').title = L10n.t('download_bridge_from_the_official_site');
     }

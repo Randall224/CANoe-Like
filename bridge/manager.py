@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""CANoe Like —— 本地桥接管理器
+"""Serve the local workspace, detect adapters and manage a single bridge subprocess.
+CANoe-Like.bat opens this manager and the browser together.
 
-职责：
-  1. 托管本页面的静态文件（只监听 127.0.0.1）；
-  2. 提供 /api/devices：检测 PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN；
-  3. 提供 /api/bridge/start|stop|status：按网页选择启动 / 停止 can_bridge.py。
-
-浏览器不能枚举本机硬件，也不能启动本地进程，所以“网页选设备 → 自动检测 →
-自动启动桥接”这条链路必须由这个本机小服务完成。直接双击 CANoe-Like.bat
-即可同时启动管理器和浏览器。
-
-接口（JSON）：
+JSON endpoints:
   GET  /api/ping
   GET  /api/devices
   POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":250000}
-                            或 {"channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan",
-                            "channel":"PCAN_USBBUS1","bitrate":250000}, ...]}（多通道）
+                            or {"channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan",
+                            "channel":"PCAN_USBBUS1","bitrate":250000}, ...]} (multiple channels)
   POST /api/bridge/stop    {"ticket":"<connect ticket returned by start>"}
   GET  /api/bridge/status
 """
@@ -47,23 +39,23 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
-VERSION = "1.9"  # 与 bridge BRIDGE_VERSION 对齐
+VERSION = "1.9"  # Match BRIDGE_VERSION.
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 
-# 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）
+# Use the same driver classifications as the bridge.
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from bitrate import DEFAULT_BITRATE, BitrateError, bus_bitrate_kwargs, parse_bitrate
 try:
     from driver_errors import classify_open_error, is_virtual_device
-except Exception:  # 兜底：文件缺失时退化成原样显示错误
+except Exception:  # Keep the original error if classification is unavailable.
     def classify_open_error(detail):
         return "unknown", ""
 
     def is_virtual_device(name):
         return False
 
-# 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
+# Allow local vendor libraries such as PCANBasic.dll.
 _here_str = str(HERE)
 if _here_str not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = _here_str + os.pathsep + os.environ.get("PATH", "")
@@ -73,7 +65,7 @@ if hasattr(os, "add_dll_directory"):
     except OSError:
         pass
 
-# 可被网页选择的真实硬件接口；demo 不依赖硬件，永远可用
+# Demo requires no hardware.
 INTERFACES = [
     ("pcan", "PCAN"),
     ("kvaser", "Kvaser"),
@@ -84,7 +76,7 @@ INTERFACES = [
 
 
 def _port_open(host, port, timeout=0.15):
-    """端口上是否已有服务在监听（用来判断桥接是否已就绪）。"""
+    """Check for a listener on the specified port."""
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -93,7 +85,7 @@ def _port_open(host, port, timeout=0.15):
 
 
 def _create_win_job():
-    """Windows Job Object：管理器无论以何种方式退出（含直接关控制台窗口），自动结束子进程。"""
+    """Bind the child to a Windows Job Object so it exits with the manager."""
     if os.name != "nt":
         return None
     try:
@@ -142,7 +134,7 @@ def _create_win_job():
 
 
 class BridgeProc:
-    """管理一个 can_bridge.py 子进程。"""
+    """Manage one can_bridge.py process."""
 
     def __init__(self, ws_port=8765, origins=()):
         self.ws_port = ws_port
@@ -275,8 +267,8 @@ class BridgeProc:
                 return False
             try:
                 if proc.poll() is None:
-                    # 优先发送 CTRL_BREAK_EVENT 让 can_bridge.py 有机会执行 bus.shutdown() / PCAN_Uninitialize()，
-                    # 避免直接 TerminateProcess 导致内核驱动句柄尚未释放时重连报 INITIALIZE 失败
+                    # Try CTRL_BREAK_EVENT before TerminateProcess
+                    # so that the child can release driver handles cleanly.
                     sent_graceful = False
                     if os.name == "nt" and hasattr(signal, "CTRL_BREAK_EVENT"):
                         try:
@@ -296,7 +288,7 @@ class BridgeProc:
                 pass
             self.proc = None
             self.info = {}
-            # 等监听端口释放，避免立刻重启时误判“已就绪”
+            # Wait for the listener to close before another startup.
             for _ in range(20):
                 if not _port_open("127.0.0.1", self.ws_port):
                     break
@@ -314,7 +306,7 @@ class BridgeProc:
 
 
 def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
-    """返回每个可选接口的可用通道；枚举后再实际打开一次确认硬件在线（已连接通道不重复探测）。"""
+    """Enumerate candidate devices and test opening individual channels."""
     active_running = bool(active_bridge and active_bridge.get("running"))
     active_iface = str(active_bridge.get("interface") or "") if active_running else ""
     active_ch = str(active_bridge.get("channel") or "") if active_running else ""
@@ -361,7 +353,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                 except Exception as exc:
                     return key, [], "Cannot load PCANBasic.dll. Install PEAK PCAN-Basic API and put the 64-bit DLL in C:\\Windows\\System32: %s" % exc, {}
             channels = []
-            names = {}   # 通道号 → 驱动给出的设备名，用来认出虚拟通道
+            names = {}   # Map channel numbers to driver names for virtual device detection.
             for cfg in configs:
                 if cfg.get("interface") and cfg.get("interface") != key:
                     continue
@@ -382,7 +374,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                     continue
                 found[key] = (channels, err, names)
         except TimeoutError:
-            pass  # 个别驱动探测卡住时，用已拿到的结果继续
+            pass  # Use partial results if one driver stalls.
         finally:
             # True timeout: do not wait for a hung driver thread.
             pool.shutdown(wait=False, cancel_futures=True)
@@ -397,8 +389,8 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             if ch and ch not in candidates:
                 candidates = [ch] + list(candidates)
 
-        # 驱动自带的虚拟通道（如 Kvaser Virtual CAN Driver）不是硬件：
-        # 它能被枚举出来，但打不开，既不能算"检测到设备"，也不该说成"被占用"。
+        # Enumeration alone is insufficient. Virtual devices bundled with
+        # drivers are not physical hardware or evidence of a working connection.
         virtual_names, real_candidates = [], []
         for ch in candidates:
             vname = names.get(str(ch), "")
@@ -442,7 +434,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             dev_state = "error"
             reason = "python-can is not installed"
         elif virtual_names and not real_candidates:
-            # 只有虚拟通道：明确告诉用户"没插硬件"，不要拿原始报错吓人
+            # Explain when only virtual channels were detected.
             dev_state = "virtual"
             reason = "Only virtual channels found (%s). Connect hardware and rescan or select Demo." % " / ".join(virtual_names)
         elif real_candidates and first_error:
@@ -654,8 +646,8 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
             self._send(404, {"ok": False, "error": "not found"})
             return
-        # 只托管打包自带页面（app/，源码目录为根目录）；旧 .page-cache 不再使用，
-        # 避免旧缓存遮住全量更新后的新版页面。
+        # Serve only the bundled frontend or the source tree equivalent.
+        # Avoid cached assets from a previous build.
         static_root = ROOT / "app" if (ROOT / "app" / "index.html").is_file() else ROOT
         static_root = static_root.resolve()
         target = (static_root / rel).resolve()
@@ -675,7 +667,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
 
 def _configure_stdio():
-    """Windows 终端/重定向可能是 cp1252/GBK，中文 print 不能让启动崩掉。"""
+    """Use UTF-8 for Windows terminals and redirected output, including paths and driver errors."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -704,8 +696,8 @@ def main():
     if args.private_parent and (not (args.record_console or args.demo_only) or sys.platform != "linux"):
         ap.error("private parent only supported on Linux with recording console or Demo")
 
-    # 更新只做一次：全量自动更新（含页面与 bridge）由 CANoe-Like.bat
-    # 在启动管理器前完成，这里不再单独联网同步页面。
+    # The BAT checks for updates before manager startup.
+    # Do not fetch a second copy of the page here.
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
     except OSError as exc:

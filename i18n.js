@@ -38,6 +38,11 @@ var L10n = (function () {
     }
     return raw;
   }
+  // Only for existing, plain UI notices. Do not call on data or form values.
+  function relabel(text, old) {
+    const key = Object.keys(packs[old].text).find(key => packs[old].text[key] === text);
+    return key ? t(key) : text;
+  }
   function guide() { return (packs[locale].guide || packs.en.guide).map(entry => ({...entry})); }
   function onChange(fn) { listeners.push(fn); }
   function bind(root) {
@@ -76,5 +81,5 @@ var L10n = (function () {
     onChange(sync);
     menu.onchange = () => set(menu.value);
   }
-  return {t, diagnostic, guide, bind, init, set, onChange, get locale() { return locale; }};
+  return {t, diagnostic, relabel, guide, bind, init, set, onChange, get locale() { return locale; }};
 })();

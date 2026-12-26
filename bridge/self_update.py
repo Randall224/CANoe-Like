@@ -1,17 +1,10 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""启动时把整个工具包（含 bridge 本身）自动同步到官方最新版。
-
-启动重算本机包指纹，并向官方站点请求 version.json 比对版本号：一致且校验通过时
-直接启动；不一致或缺关键文件时下载 bridge.zip，校验哈希/条目白名单/关键文件后同步增删改。
-只管理包内已知路径，用户自己的文件（DBC、日志、配置等）保留不动；
-只删除上一版包清单里有、新版没有的文件。替换前备份并写日志，
-替换失败尝试回退。离线或更新中断时，只启动通过内容指纹校验的本机包。
-
-由 CANoe-Like.bat 在 bridge 正式启动前调用（更新器与 bat 都从临时副本
-运行，替换自身文件不会被 Windows 文件锁挡住）。退出码 10 表示已更新，
-bat 随即用新版脚本重新启动；退出码 11 要求暂停启动，避免使用混合版本。
-"""
+"""Check the official manifest and update only managed files on startup.
+Validate contents, back up and journal changes before replacing files.
+Roll back interrupted writes. Start offline only from a verified build.
+The BAT runs temporary copies to avoid Windows self-replacement locks.
+Exit 10 relaunches the new BAT. Exit 11 blocks startup."""
 
 import argparse
 import hashlib
@@ -33,7 +26,7 @@ from urllib.parse import urlparse
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 ZIP_PATH = "/bridge.zip"
 VERSION_PATH = "/version.json"
-VERSION_NAME = "bridge/version.json"  # zip 内位置须在旧更新器白名单内（bridge/），根目录 version.json 会被旧版拒绝
+VERSION_NAME = "bridge/version.json"  # Keep metadata under bridge/ for compatibility with older updaters.
 STATE_NAME = ".update-state.json"
 LOCK_NAME = ".update-lock"
 JOURNAL_NAME = ".update-journal.json"
@@ -48,7 +41,7 @@ REQUIRED = ("CANoe-Like.bat", "bridge/version.json", "app/index.html", "bridge/m
             "app/parsers.js", "app/style.css")
 _ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
                        r"(/[A-Za-z0-9_.\-]+)*)$")
-# 无清单历史包的固定顺序。新版本从包内读取，勿随打包器改动此表。
+# Frozen order for historical builds without a manifest. New builds provide their own.
 LEGACY_FILES = (
     "app/index.html", "app/app.js", "app/live.js", "app/style.css",
     "app/graphics.js", "app/parsers.js", "app/clp.js", "app/CANoe-Like.ico",
@@ -68,7 +61,7 @@ _ACTIVE_LOCK = threading.Lock()
 
 
 def _configure_stdio():
-    """Windows 终端/重定向可能是 cp1252/GBK，中文 print 不能让启动崩掉。"""
+    """Use UTF-8 for Windows terminals and redirected output, including paths and driver errors."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -108,7 +101,7 @@ class _SameHostRedirect(urllib.request.HTTPRedirectHandler):
 
 
 def _fetch(method, url, headers, timeout):
-    """默认抓取：只允许 https 官方域名。返回 (status, headers小写, body, final_url)。"""
+    """Fetch from the official HTTPS origin. Return status, lowercase headers, body and final URL."""
     parsed = urlparse(url)
     if parsed.scheme != "https" or parsed.hostname != urlparse(OFFICIAL_ORIGIN).hostname:
         raise UpdateError("Update only from the official site")
@@ -136,7 +129,7 @@ def _check_final_url(final_url, origin):
 
 
 def _validate_and_extract(body, stage):
-    """校验 zip 并解压到 stage，返回排序后的文件清单。任一异常整批拒绝。"""
+    """Validate the complete ZIP before installation. Return sorted staged entries."""
     if not 1024 <= len(body) <= MAX_ZIP_BYTES:
         raise UpdateError("Unexpected update size (%d bytes)" % len(body))
     try:
@@ -175,7 +168,7 @@ def _validate_and_extract(body, stage):
             target = stage / info.filename
             target.parent.mkdir(parents=True, exist_ok=True)
             target.write_bytes(archive.read(info.filename))
-    # 关键内容再验一遍，避免把错误页面/残缺代码同步进来
+    # Check key files for truncated or unexpected content.
     bat = (stage / "CANoe-Like.bat").read_bytes()
     if bat.startswith(b"\xef\xbb\xbf") or not bat.lstrip().lower().startswith(b"@echo off"):
         raise UpdateError("Invalid launcher in update")
@@ -204,7 +197,7 @@ def _build_files(info):
 
 
 def _verified_build(root, backup=None, restore=(), removed=(), zip_entries=None):
-    """检查实际安装或拟回退的文件集。构建指纹用于识别混装，不是签名。"""
+    """Verify installed or proposed rollback contents. The build fingerprint detects mixed files, not authenticity."""
     def path(name):
         return (backup if name in restore else root) / name
 
@@ -214,7 +207,7 @@ def _verified_build(root, backup=None, restore=(), removed=(), zip_entries=None)
         if VERSION_NAME in removed or not meta.exists():
             if "version.json" in removed:
                 return None
-            meta = path("version.json")  # 中间版
+            meta = path("version.json")  # Intermediate release.
         if meta.stat().st_size > MAX_ENTRY_BYTES:
             return None
         info = _read_json(meta)
@@ -240,7 +233,7 @@ def _verified_build(root, backup=None, restore=(), removed=(), zip_entries=None)
 
 
 def _rollback(root, journal, *, recovering=False):
-    """按日志回退：删掉新增文件，把备份的旧文件放回去。"""
+    """Restore the journaled backup and undo verified additions."""
     root = Path(root)
     if (not isinstance(journal.get("backup"), str)
             or any(not isinstance(journal.get(key), list) or not all(isinstance(n, str) for n in journal[key])
@@ -255,12 +248,12 @@ def _rollback(root, journal, *, recovering=False):
     if not backup.is_dir() or not all((backup / name).is_file() for name in restore):
         raise UpdateError("Incomplete backup")
     if recovering:
-        # 先核对拟恢复的完整旧包，再触碰当前文件。残缺备份不能用于覆盖。
+        # Validate the complete rollback set before touching installed files.
         entries = restore + journal["added"]
         if (len(set(entries)) != len(entries)
                 or not _verified_build(root, backup, set(restore), journal["added"])):
             raise UpdateError("Journal or backup cannot restore a complete build")
-    # 只撤销本次确实新增且未被用户修改的文件。旧日志仅沿用原白名单。
+    # Undo only verified additions that the user has not modified.
     hashes = journal.get("added_sha256")
     for name in journal["added"]:
         added = root / name
@@ -284,7 +277,7 @@ def _rollback(root, journal, *, recovering=False):
 
 
 def _apply(root, stage, new_files, old_files):
-    """把 stage 同步到 root：增、改、删（仅旧清单差集），失败自动回退。"""
+    """Install staged files using a verified backup and a rollback journal."""
     root = Path(root)
     new_set = set(new_files)
     deletions = [n for n in old_files if n not in new_set and (root / n).is_file()]
@@ -330,11 +323,11 @@ def _apply(root, stage, new_files, old_files):
         except Exception as rollback:
             raise UpdateError("Replacement failed (%s), rollback failed (%s)" % (exc, rollback)) from rollback
         raise UpdateError("Replacement failed (%s), rolled back to the existing version" % exc) from exc
-    # 完整新包已经逐文件核对。清理失败不应触发逆向覆盖。
+    # A verified install must not roll back on cleanup failure.
     try:
         (root / JOURNAL_NAME).unlink()
     except OSError:
-        return True, journal  # 仅重试清理本次写出的原日志
+        return True, journal  # Retry cleanup only for this journal.
     shutil.rmtree(backup, ignore_errors=True)
     return True, None
 
@@ -348,7 +341,7 @@ def _is_package_layout(root):
 
 
 def _local_version(root, state):
-    # 新版 bridge/version.json；中间版曾放根目录 version.json，一并兼容
+    # Support the intermediate root manifest location.
     for name in (VERSION_NAME, "version.json"):
         version = _read_json(Path(root) / name).get("version")
         if isinstance(version, str) and version:
@@ -359,8 +352,8 @@ def _local_version(root, state):
 
 def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN,
                    local_only=False):
-    # Windows 字节锁对同一进程的第二次打开不冲突，半更新中重入会闯进
-    # 现场回滚。进程内先按目录守卫，跨进程仍靠下面的 OS 文件锁。
+    # A Windows byte lock alone does not guard reentry within one process.
+    # Guard each directory here as well as locking across processes.
     key = os.path.normcase(str(Path(root).resolve()))
     with _ACTIVE_LOCK:
         if key in _ACTIVE_ROOTS:
@@ -375,20 +368,17 @@ def update_package(root, timeout=2.5, download_timeout=10.0, fetcher=None, origi
 
 def _update_package_once(root, timeout=2.5, download_timeout=10.0, fetcher=None, origin=OFFICIAL_ORIGIN,
                          local_only=False):
-    """按版本号检查并同步整个工具包。返回 (status, message)。
-
-    启动只拉小版本文件比对：版本一致且关键文件齐全时不下载；
-    否则下载 zip，校验 sha256/大小后同步。status: "updated" /
-    "current" / "offline" 失败用校验通过的现有版 / "skipped" 不联网 / "busy" 或 "blocked" 暂停启动。
-    fetcher 可注入：fetcher(method, url, headers, timeout) ->
-    (status, headers小写, body, final_url)。
+    """Return (status, message) after a local check and optional update.
+    Skip downloading the ZIP if version and contents match. Offline fallback requires
+    a verified local copy. Both busy and blocked prevent launch.
+    Inject fetcher(method, url, headers, timeout) for local tests.
     """
     root = Path(root)
     source = (root / "index.html").is_file() and (root / "tools/package_bridge.py").is_file()
     if source and not (root / "app").exists():
         return "skipped", "Source checkout. Skipping automatic updates."
     if (root / ".git").exists():
-        local_only = True  # 不向仓库内的解压包写入更新
+        local_only = True  # Do not install updates inside a source repository.
     # Keep the inode stable. OS locks are released on process exit, even
     # after a crash, and cannot be stolen by a timeout during a slow copy.
     try:
@@ -423,13 +413,13 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
     prefix = ""
     if path.exists():
         if verified:
-            # 仅重试清理本更新器确认为已完成的那一份日志。其他现场只读保留。
+            # Retry only the journal previously verified as complete.
             try:
                 if (state.get("version") == verified and state.get("pending_cleanup")
                         and _sha256(path.read_bytes()) == state["pending_cleanup"]):
                     if local_only:
                         return "current", "Local %s content verified. Journal cleanup pending next normal startup" % verified
-                    path.unlink()  # 延迟清理仅移除已确认日志，保留旧备份
+                    path.unlink()  # Delayed cleanup removes only a confirmed journal.
                 else:
                     return "current", "Local %s content verified. Abnormal journal and backups retained. Updates paused. To resume, %s" % (verified, RESCUE)
             except OSError:
@@ -455,8 +445,8 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
         return "blocked", "Cannot confirm installation directory. " + RESCUE
     fetch = fetcher or _fetch
     local = _local_version(root, state)
-    # 版本检查短超时：已是最新/离线时快速放行不卡启动；
-    # 真有新版下载 zip 时才给较长时限。
+    # Keep the version check short when offline or current.
+    # Use a longer timeout for the archive download.
     deadline = time.monotonic() + timeout
 
     def remaining():
@@ -492,7 +482,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
         return "offline", prefix + "Version %s, update check failed (%s), using existing version" % (shown, exc)
 
     if local == remote:
-        # 同版本时允许补齐缺失项，但不覆盖混装内容。
+        # Allow same-version repairs for missing files only.
         manifest = sorted(set(REQUIRED).union(state.get("files") or []))
         missing = [f for f in manifest if f != VERSION_NAME and not (root / f).is_file()]
         if not missing and verified:
@@ -522,7 +512,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
         if staged_version != remote or not _verified_build(stage, zip_entries=new_files):
             raise UpdateError("Package version differs from version manifest")
         if not verified:
-            # 未知混装不能覆盖。仅允许从同版已校验包补齐缺失项。
+            # Never overwrite mixed or unknown content during repair.
             if local != remote or any(
                     (root / n).exists() and (root / n).read_bytes() != (stage / n).read_bytes()
                     for n in new_files):
@@ -531,7 +521,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
         if verified:
             previous = _build_files(_read_json(root / VERSION_NAME))
             managed = set(previous) | {VERSION_NAME, "version.json", "bridge/page_sync.py"}
-            # 清单只用于验证，不增加可删除项；删除仍须原状态或历史白名单授权。
+            # The manifest verifies contents. Deletion still requires previous ownership.
             old_files = managed.intersection(state.get("files") or BASELINE_FILES)
             if any((root / n).exists() for n in set(new_files) - managed):
                 raise UpdateError("New package file conflicts with an existing local file. Original retained.")

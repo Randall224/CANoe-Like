@@ -20,14 +20,14 @@ button { cursor: pointer; }
   min-height: 42px; flex: none; display: flex; align-items: center; flex-wrap: wrap; gap: 5px 9px;
   padding: 6px 12px; background: #fff; border-bottom: 1px solid var(--border);
 }
-/* 品牌块：图标 + 名称用同一个描边框住，读作一个整体，与右侧视图分段明确分开 */
+/* Brand */
 .brand {
   display: inline-flex; align-items: center; gap: 7px; flex: 0 0 auto;
   height: 26px; padding: 0 10px 0 5px;
   border: 1px solid #d5d5d5; border-radius: 6px; background: #fff;
   box-shadow: 0 1px 0 rgba(0,0,0,.03);
 }
-/* Logo：24×24 的圆角方块 + 白色信号波形（内联 SVG，随页面缩放不糊） */
+/* Logo */
 .app-logo { width: 18px; height: 18px; flex: 0 0 auto; display: block; }
 .title-text {
   font-size: 12.5px; font-weight: 600; letter-spacing: .01em; color: #262626;
@@ -50,7 +50,7 @@ button { cursor: pointer; }
 .file-chip:hover { border-color: var(--accent-border); background: var(--accent-bg); }
 .fc-caret { width: 9px; height: 9px; color: #a3a3a3; flex: 0 0 auto; }
 
-/* 已导入文件列表 */
+/* Imported files */
 .file-menu {
   position: fixed; z-index: 96; min-width: 260px; max-width: 420px;
   background: #fff; border: 1px solid var(--border-strong); border-radius: 4px;
@@ -80,16 +80,16 @@ button { cursor: pointer; }
 }
 .file-menu-item .fm-del:hover { color: var(--red); }
 .file-menu-empty { padding: 12px 10px; font-size: 11px; color: #999; }
-/* 顶栏 / 芯片里的矢量图标统一描边风格 */
+/* Shared icon strokes */
 .ico, .dd-caret, .fc-caret {
   fill: none; stroke: currentColor; stroke-width: 1.35;
   stroke-linecap: round; stroke-linejoin: round;
 }
-/* ---------- 顶栏控件：按功能分组（导入 / 连接 / 显示 / 帮助 / 状态） ---------- */
-/* 统一 28px 高度（与视图切换 / 显示 / 帮助一致），保证整条顶栏基线齐平 */
+/* Title-bar groups */
+/* 28 px controls */
 .top-actions { display: flex; align-items: center; gap: 8px; flex: 0 1 auto; flex-wrap: wrap; }
 
-/* 顶栏按钮：统一边框圆角与高度 */
+/* Command buttons */
 .top-btn {
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   height: 28px; padding: 0 11px; white-space: nowrap; font-size: 12px;
@@ -99,7 +99,7 @@ button { cursor: pointer; }
 .top-btn:hover { background: #dcebf9; }
 .top-btn:active { background: #c9e0f3; }
 
-/* Real Bus：中性描边 = 普通连接动作，连上后整块变实心绿，与状态灯同色 */
+/* Bus connection */
 .bus-btn { border-color: #cdcdcd; color: #3f3f3f; }
 .bus-btn .ico { color: #8b8b8b; opacity: 1; }
 .bus-btn:hover { background: #f3f7fb; border-color: var(--accent-border); color: var(--accent); }
@@ -109,7 +109,7 @@ button { cursor: pointer; }
 }
 .bus-btn.active .ico { color: #fff; }
 
-/* 右侧：设置 / 帮助菜单 + 状态灯 */
+/* Settings, help and status */
 .title-actions { display: flex; align-items: center; gap: 6px; flex: 0 0 auto; }
 .tb-sep { width: 1px; height: 18px; background: #e0e0e0; margin: 0 3px; flex: 0 0 auto; }
 .pill {
@@ -126,15 +126,15 @@ button { cursor: pointer; }
   70% { box-shadow: 0 0 0 5px rgba(43,122,43,0); }
   100% { box-shadow: 0 0 0 0 rgba(43,122,43,0); }
 }
-/* 键盘可达：只有键盘聚焦才描边，鼠标点击不留残留高亮 */
+/* Keyboard focus */
 .top-btn:focus, .dd-btn:focus, .view-switch:focus, .file-chip:focus, .dd-item:focus { outline: none; }
 .top-btn:focus-visible, .dd-btn:focus-visible, .view-switch:focus-visible,
 .file-chip:focus-visible, .dd-item:focus-visible {
   outline: 2px solid var(--accent); outline-offset: 1px;
 }
 
-/* ---------- 标题栏内的 View 切换与 Display 下拉 ---------- */
-/* 宽屏可并排打开，窄窗切换当前视图。 */
+/* View switches */
+/* Responsive workspace */
 .tb-views {
   display: inline-flex; align-items: stretch; height: 24px; flex: 0 0 auto; margin-left: 16px;
   border: 1px solid var(--border-strong); border-radius: 5px; overflow: hidden; background: #fff;
@@ -147,13 +147,12 @@ button { cursor: pointer; }
 .view-switch:hover { background: var(--accent-bg); color: var(--accent); }
 .view-switch.active { background: var(--accent); color: #fff; font-weight: 600; }
 .view-switch.active:hover { background: var(--accent); color: #fff; }
-/* 已选中但被最小化到右侧窄栏时：浅色 + 下边线，表示"开着但收起来了" */
+/* Minimized view */
 .view-switch.minimized {
   background: #dfeaf4; color: var(--accent); box-shadow: inset 0 -2px 0 var(--accent-border);
 }
 .dd { position: relative; display: inline-flex; align-items: center; }
-/* 菜单类按钮（Display / About）：白底 + 中性描边 + 图标 + 下拉箭头，
-   与上面蓝描边的"操作按钮"区分，但仍是明确的按钮形状 */
+/* Menu buttons */
 .dd-btn {
   display: inline-flex; align-items: center; gap: 5px;
   height: 28px; padding: 0 8px 0 9px; white-space: nowrap; font-size: 12px;
@@ -166,7 +165,7 @@ button { cursor: pointer; }
 .dd-caret { width: 9px; height: 9px; flex: 0 0 auto; color: #a0a0a0; transition: transform .16s ease; }
 .dd-btn:hover .dd-caret, .dd.open .dd-caret { color: var(--accent); }
 .dd.open .dd-caret { transform: rotate(180deg); }
-/* 全屏工具栏里的 Display 是同一套按钮，但高度跟随播放条（22px） */
+/* Full-screen display options */
 .playbar .dd-btn, .graphics-toolbar .dd-btn { height: 22px; padding: 0 7px; border-radius: 3px; }
 .dd-pop {
   position: absolute; top: calc(100% + 4px); right: 0; z-index: 95; min-width: 158px;
@@ -180,7 +179,7 @@ button { cursor: pointer; }
 }
 .dd-row:hover { background: var(--accent-bg); }
 .dd-row input[type="checkbox"] { width: 13px; height: 13px; margin: 0; flex: 0 0 auto; }
-/* About 下拉：普通菜单项（不是勾选框），带功能图标 */
+/* Help actions */
 .dd-pop-menu { min-width: 142px; padding: 4px; }
 .dd-item {
   display: flex; align-items: center; gap: 8px; width: 100%; text-align: left;
@@ -191,7 +190,7 @@ button { cursor: pointer; }
 .dd-item:hover { background: var(--accent-bg); color: var(--accent); }
 .dd-item:hover .ico { color: var(--accent); }
 
-/* ---------- 工具说明 ---------- */
+/* User guide */
 .modal-box.help-box { width: 720px; max-width: calc(100vw - 40px); max-height: calc(100vh - 80px); display: flex; flex-direction: column; }
 .help-search {
   display: flex; align-items: center; gap: 8px; padding: 8px 12px;
@@ -224,19 +223,19 @@ button { cursor: pointer; }
 .help-foot { justify-content: flex-start; }
 .help-foot-hint { font-size: 11px; color: #999; }
 
-/* 窄窗时先牺牲标题文字，保证视图分段与文件 chip 可读 */
+/* Compact title */
 @media (max-width: 1120px) { .title-text { display: none; } .brand { gap: 0; padding: 0 4px; } }
-/* 更窄时收紧间距，把宽度让给文件 chip，避免文件名被截成 "未…" */
+/* Keep file chips usable */
 @media (max-width: 1080px) {
   .tb-views { margin-left: 6px; }
   .top-actions { gap: 6px; }
   .top-actions .top-btn { padding: 0 9px; }
   .dd-btn { padding: 0 7px 0 8px; }
-  /* 空态不再显示"未导入"三个字，只留 DBC / 数据 徽标，省出的宽度给真实文件名 */
+  /* Collapse empty chips */
   .file-chip { min-width: 64px; }
   .file-chip.empty .fc-name { display: none; }
 }
-/* 图像工具栏缩放按钮 */
+/* Zoom controls */
 .zoom-group { display: inline-flex; align-items: center; gap: 3px; flex: 0 0 auto; }
 .zoom-btn {
   width: 30px; height: 22px; padding: 0; flex: 0 0 auto;
@@ -269,7 +268,7 @@ button { cursor: pointer; }
 /* left column */
 .frame-panel { width: 300px; flex: 0 0 300px; border-right: 1px solid var(--border-strong); min-width: 200px; }
 .frame-content { flex: 1; display: flex; flex-direction: column; min-height: 0; position: relative; overflow: hidden; }
-/* 信号名 / 注释之间的分隔线（实体线，可直接拖；按展开块分段） */
+/* Signal comment splitter */
 .sig-col-resizer { position: absolute; width: 0; z-index: 6; pointer-events: none; }
 .sig-col-seg {
   position: absolute; left: -3px; width: 7px; pointer-events: auto;
@@ -314,7 +313,7 @@ button { cursor: pointer; }
 .frame-row mark, .sig-pick-row mark { background: #ffe27a; color: #242424; padding: 0 1px; border-radius: 2px; }
 .frame-empty { padding: 16px; color: #999; text-align: center; line-height: 1.8; }
 
-/* 折叠：两栏收进左侧同一条竖栏（点名字即可展开） */
+/* Collapsed panels */
 .frame-panel.collapsed, .selected-panel.collapsed { display: none; }
 #resizer1.hidden, #resizer2.hidden { display: none; }
 .panel-rail { display: none; }
@@ -331,13 +330,13 @@ button { cursor: pointer; }
 .rail-item .rl-arrow { font-size: 12px; line-height: 1; color: var(--accent); }
 .rail-item .rl-text { writing-mode: vertical-rl; letter-spacing: 2px; font-size: 11px; }
 
-/* 全屏时从左侧拉出面板抽屉 */
+/* Full-screen drawers */
 .focus-tabs { display: none; }
 body.focus-mode .focus-tabs {
   display: flex; position: absolute; left: 0; top: 46%; transform: translateY(-50%);
   z-index: 9100; flex-direction: column; gap: 4px; transition: left .15s;
 }
-/* 抽屉打开时标签条跟着右移，仍然可以点 */
+/* Drawer tabs */
 body.drawer-frames .focus-tabs, body.drawer-signals .focus-tabs { left: 330px; }
 .focus-tabs button {
   writing-mode: vertical-rl; letter-spacing: 2px; font-size: 11px; padding: 10px 3px;
@@ -384,9 +383,9 @@ body.drawer-signals #selectedPanel {
 
 /* right column: playback above the graphics */
 .graphics-panel { flex: 1; min-width: 280px; display: flex; flex-direction: column; background: #fff; }
-/* ---- 右侧三视图：Image / Receive / Transmit ---- */
+/* Workspace views */
 .right-body { flex: 1; display: flex; min-height: 0; min-width: 0; }
-/* 三个视图全部取消选中时，第三栏整块消失，只留报文区与选中信号区 */
+/* All views hidden */
 .workspace.no-right #resizer2 { display: none; }
 .workspace.no-right .selected-panel { flex: 1 1 0 !important; width: auto !important; }
 .right-views { flex: 1; display: flex; flex-direction: column; min-height: 0; min-width: 0; }
@@ -465,7 +464,7 @@ body.drawer-signals #selectedPanel {
 .rx-head span:nth-child(5) { width: var(--rx-id-w); flex: 0 0 var(--rx-id-w); }
 .rx-head span:nth-child(6) { width: var(--rx-name-w); flex: 0 0 var(--rx-name-w); }
 .rx-head span:nth-child(7) { flex: 1; min-width: 50px; }
-/* Data 列被拖动过：改成固定宽度，剩余空间留在右侧 */
+/* Fixed Data column after resize */
 .rx-body[data-dataw] .rx-head span:nth-child(7) { flex: 0 0 var(--rx-data-w); width: var(--rx-data-w); min-width: 0; overflow: hidden; }
 .rx-body[data-dataw] .rx-data { flex: 0 0 var(--rx-data-w); width: var(--rx-data-w); }
 /* CSS order changes only the visual list, never the chronological DOM/receive buffers. */
@@ -621,20 +620,20 @@ body.drawer-signals #selectedPanel {
 .tx-enum-check { display: flex; align-items: center; gap: 6px; cursor: pointer; }
 .tx-enum-check input[type="checkbox"] { flex: none; margin: 0; cursor: pointer; }
 
-/* 图像区全屏：盖住标题栏与两侧面板，只留图像（常驻栏也收掉，见下方 focus-mode 规则） */
+/* Graphics full screen */
 .graphics-panel.focused {
   position: fixed; inset: 0; z-index: 9000; min-width: 0;
   box-shadow: 0 0 0 1px var(--border-strong);
 }
-/* 全屏只留图像：Receive / Transmit 及其分隔条一起收掉 */
+/* Hide other views */
 body.focus-mode #viewRow,
 body.focus-mode #rightSplitH,
 body.focus-mode #rightSplitV,
 body.focus-mode #rightRail { display: none !important; }
-/* 图像吃掉全部高度（覆盖平时设的 flex-basis 比例） */
+/* Fill available height */
 body.focus-mode #viewImage { flex: 1 1 auto !important; }
 body.focus-mode { overflow: hidden; }
-/* 常驻栏：只装播放控制，横跨三栏上方，与打开哪个视图无关 */
+/* Persistent playback controls */
 .playbar {
   flex: 0 0 auto; display: flex; align-items: center; gap: 3px;
   min-height: 32px; padding: 3px 12px; background: #fafafa;
@@ -643,7 +642,7 @@ body.focus-mode { overflow: hidden; }
 .play-controls {
   display: flex; align-items: center; gap: 4px; flex-wrap: wrap; min-width: 0;
 }
-/* 图像工具栏：属于 Image 的一条独立栏，跟着 Image 一起出现 / 收起 */
+/* Graphics controls */
 .graphics-toolbar {
   flex: 0 0 auto; display: flex; align-items: center; gap: 3px;
   padding: 3px 8px; background: #fafafa;
@@ -666,18 +665,18 @@ body.focus-mode { overflow: hidden; }
 .play-btn:focus { outline: none; }
 .play-btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
 .playbar .gap-before { margin-left: 3px; }
-/* Display 副本只在全屏时出现（平时标题栏里已有），其余时间收掉 */
+/* Full-screen display menu */
 .fit-only { display: none; }
 body.focus-mode .playbar { display: none; }
 body.focus-mode .fit-only { display: inline-flex; }
-/* 游标工具按钮：只显示“单游标 / 双游标”，左边色条对应游标颜色 */
+/* Cursor modes */
 .cursor-chip { padding: 3px 7px; flex: 0 0 auto; border-radius: 3px; border: 1px solid #ddd; background: #fff; font-size: 11px; color: #555; cursor: pointer; }
 .cursor-chip:hover { background: var(--accent-bg); border-color: var(--accent-border); }
 .cursor-chip.active { background: #fff8e1; border-color: var(--amber); box-shadow: inset 0 0 0 1px var(--amber); color: #7a4a00; font-weight: 600; }
 .cursor-chip.a.active { border-left-color: #d81b60; }
 .cursor-chip.b.active { border-left-color: #00838f; }
 .toolbar-sep { width: 1px; height: 16px; background: var(--border); }
-/* 底部最左的当前回放时间（随播放变化，不是鼠标读数） */
+/* Current playback time */
 .footer-time { min-width: 92px; color: var(--accent); font-family: var(--mono); white-space: nowrap; }
 .footer-delta { color: #b06b00; }
 .footer-delta b { font-family: var(--mono); font-weight: 600; }
@@ -694,7 +693,7 @@ body.focus-mode .fit-only { display: inline-flex; }
   margin-left: auto; font-family: var(--font); color: #999;
   min-width: 0; overflow: hidden; text-overflow: ellipsis;
 }
-/* 图像变窄（三栏挤在一起）时先让出这条操作提示，放不下就折成两行，不做裁切 */
+/* Hide secondary hints first */
 @media (max-width: 1240px) {
   .footer-help { display: none; }
   .graphics-footer { height: auto; flex: 0 0 auto; flex-wrap: wrap; row-gap: 2px; padding: 3px 10px; overflow: visible; }
@@ -716,7 +715,7 @@ body.focus-mode .fit-only { display: inline-flex; }
 }
 .toast.err { background: var(--red); }
 
-/* 实时总线对话框 */
+/* Bus dialog */
 .modal {
   position: fixed; inset: 0; z-index: 70; background: rgba(20, 28, 38, .35);
   display: flex; align-items: center; justify-content: center;
@@ -787,14 +786,14 @@ body.focus-mode .fit-only { display: inline-flex; }
 .modal-hint { font-size: 11px; color: #777; background: #f7f7f7; border: 1px solid #e6e6e6; border-radius: 3px; padding: 6px 8px; min-height: 18px; }
 .modal-hint.ok { color: #2b7a2b; background: #f2f8f2; border-color: #cfe4cf; }
 .modal-hint.err { color: #c62828; background: #fdf3f3; border-color: #f0cfcf; }
-/* 在线页面需要用户授权访问本机：提示条带一个「重试」按钮 */
+/* Local network permission */
 .modal-hint.warn { color: #8a5a00; background: #fff8e6; border-color: #efdca6; display: flex; align-items: flex-start; gap: 8px; line-height: 1.5; }
 .modal-hint.warn > span { flex: 1 1 auto; }
 .modal-hint.warn > span b { color: #7a4d00; }
 .modal-hint.warn.hidden { display: none; }
 .modal-hint.warn .mini-btn { border-color: #d9bf7a; color: #7a4d00; background: #fffdf6; }
 .modal-hint.warn .mini-btn:hover { background: #fff3d6; }
-/* 管理器没起来时的“怎么装”入口：一行小字链接，点开工具说明第一条 */
+/* Setup link */
 .modal-hint-tip { font-size: 11px; color: #8a8a8a; padding: 0 2px; line-height: 1.6; }
 .modal-hint-tip.hidden { display: none; }
 .modal-hint-tip a { color: var(--accent); text-decoration: underline; cursor: pointer; }
@@ -822,11 +821,11 @@ body.focus-mode .fit-only { display: inline-flex; }
 .tip-x {
   position: absolute; top: 2px; right: 3px; width: 14px; height: 14px; line-height: 12px;
   border: 0; border-radius: 2px; background: transparent; color: #bbb; font-size: 13px;
-  padding: 0; cursor: pointer; pointer-events: auto;   /* 只有 × 可点，提示本身不挡下面行的点击 */
+  padding: 0; cursor: pointer; pointer-events: auto;   /* Channel choices */
 }
 .tip-x:hover { background: rgba(255,255,255,.18); color: #fff; }
 
-/* Receive / Transmit 字号控件 */
+/* Rx and Tx font sizing */
 .fs-ctl { display: inline-flex; align-items: center; gap: 2px; flex: 0 0 auto; }
 .fs-btn {
   height: 17px; min-width: 17px; padding: 0 3px; line-height: 15px; text-align: center;
@@ -962,7 +961,7 @@ body .view-switch.active:focus-visible { outline-color: white; }
 #bookmarkList button:hover { background: #f3f0ff; }
 #bookmarkList small { display: block; margin-top: 4px; font-weight: 400; color: #52667b; font-size: 11px; }
 
-/* 工作区导航与回放 */
+/* Navigation and playback */
 .view-switch { display: inline-flex; align-items: center; gap: 5px; font-size: 12px; }
 .view-switch svg {
   width: 15px; height: 15px; fill: none; stroke: currentColor;
@@ -991,7 +990,7 @@ body .view-switch.active:focus-visible { outline-color: white; }
   #selSpeed { width: 76px; }
 }
 
-/* 面板标题与键盘焦点 */
+/* Panel titles and focus */
 .panel-head, .view-head {
   background: #e8eff7; border-bottom-color: #c3d1df; color: #1b3956;
   box-shadow: inset 3px 0 #7096b9;
@@ -1010,7 +1009,7 @@ body button:is(.view-btn, .rx-sort, .rx-toggle, .trace-link):focus-visible {
 }
 body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 
-/* 信号读数与接收行 */
+/* Signal cards and receive rows */
 .sel-signals { background: #f5f8fc; }
 .sel-sig-card { border-color: var(--line); border-radius: 5px; }
 .sel-sig-top .nm { font-size: 12px; color: #173850; }
@@ -1091,7 +1090,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 #convertDetected { color: #476580; }
 #convertDialog form { border-top: 1px solid var(--border); padding-top: 12px; }
 
-/* 文件操作与视图预设 */
+/* File controls and layout presets */
 .titlebar .tb-views { margin-left: 0; }
 #ddLayoutPop { min-width: 190px; }
 #ddLayoutPop svg { width: 18px; height: 15px; fill: none; stroke: currentColor; stroke-width: 1.4; }
@@ -1110,7 +1109,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
   #rightViews:not([data-layout=auto]) .tx-tools .play-btn { min-height: 22px; padding-inline: 5px; }
 }
 
-/* 手册目录固定，正文与搜索结果独立滚动 */
+/* Fixed guide navigation */
 .modal-box.help-box { width: 820px; height: min(560px, 88vh); }
 .help-box .modal-head { cursor: move; user-select: none; }
 .help-drag-hint { font-weight: 400; font-size: 11px; color: #98a8b8; }
@@ -1126,7 +1125,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .help-body ol { margin: 0; padding-left: 1.5em; }
 .help-body li + li { margin-top: 4px; }
 
-/* Receive Filter 管理对话框（界面预览） */
+/* Filter management */
 .rx-filter-btn { max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rx-filter-btn, .rx-filter-off { padding: 1px 7px; font-size: 11px; }
 .rx-filter-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
@@ -1177,7 +1176,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .filter-foot { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; padding-top: 9px; border-top: 1px solid #e2eaf2; flex: 0 0 auto; }
 .filter-name { display: inline-flex; align-items: center; gap: 7px; font-size: 12px; color: #52667b; flex: 1 1 200px; }
 .filter-name input { width: 150px; height: 26px; padding: 0 7px; border: 1px solid #c8d4df; border-radius: 3px; font-size: 12px; }
-/* Filter 启用后的 Receive 信号值列表：一行一个信号值 */
+/* Filtered signals */
 .rx-head.rx-head-filter > span:nth-child(1) { width: var(--rx-time-w); flex: 0 0 var(--rx-time-w); }
 .rx-head.rx-head-filter > span:nth-child(2) { width: var(--rx-channel-w); flex: 0 0 var(--rx-channel-w); }
 .rx-head.rx-head-filter > span:nth-child(3) { flex: 1 1 auto; min-width: 60px; }
@@ -1226,6 +1225,6 @@ dialog button:disabled { opacity: .55; cursor: default; }
   .titlebar .view-switch { padding-inline: 5px; }
 }
 @media (max-width: 830px) {
-  html:lang(en) .titlebar :is(.view-switch svg, .status-dot) { display: none; }
+  html:lang(en) .titlebar .view-switch svg { display: none; }
   html:lang(en) .titlebar :is(.dd-btn, .top-btn) { padding-inline: 4px; }
 }

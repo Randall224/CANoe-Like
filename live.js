@@ -1,4 +1,4 @@
-/* live.js — 实时总线客户端（连接本机 can_bridge.py 的 WebSocket 服务） */
+/* WebSocket client for the local CAN bridge. */
 (function (global) {
   'use strict';
 

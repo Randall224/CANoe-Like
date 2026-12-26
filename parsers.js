@@ -543,7 +543,8 @@
     });
     var all = Array.from(common.values()), selectorName = mux.name || 'Mux';
     var muxSignal = Object.assign({}, selector, { name: selectorName, key: '@mux',
-      label: selectorName + (" " + L10n.t('selector')), muxShape: shape, muxSelector: true, enum: labels, unit: '' });
+      muxShape: shape, muxSelector: true, enum: labels, unit: '' });
+    Object.defineProperty(muxSignal, 'label', { enumerable: true, get: () => selectorName + ' ' + L10n.t('selector') });
     all.unshift(muxSignal);
     branches.forEach(function (branch) {
       branch.signals = Array.from(branch.signatures, function (pair) {

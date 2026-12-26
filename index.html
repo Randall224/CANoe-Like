@@ -52,7 +52,7 @@
         <span data-i18n="bus_offline">Bus · Offline</span>
       </button>
     </div>
-    <!-- 显示选项 / 帮助：菜单类按钮，中性色以区别于上面的操作按钮 -->
+    <!-- Settings and help -->
     <div class="title-actions">
       <select id="language" data-i18n="title:language aria-label:language" aria-label="Language" title="Language">
         <option value="en">English</option><option value="zh-CN">简体中文</option>
@@ -105,7 +105,7 @@
     </div>
   </header>
 
-  <!-- 常驻控制栏 -->
+  <!-- Persistent controls -->
   <div class="playbar">
     <select data-i18n="aria-label:control_mode title:switch_controls_without_interrupting_tasks" id="controlMode" aria-label="Control mode" title="Switch controls without interrupting tasks">
       <option data-i18n="playback" value="play">Playback</option>
@@ -146,13 +146,13 @@
 
   <div id="clpHost" hidden></div>
   <main class="workspace">
-    <!-- 折叠后共用的竖栏：点名字即可展开对应面板 -->
+    <!-- Shared collapsed rail -->
     <div class="panel-rail" id="panelRail">
       <button data-i18n="title:expand_all_messages" class="rail-item hidden" id="railFrames" title="Expand all messages"><span class="rl-arrow">›</span><span data-i18n="all_messages" class="rl-text">All messages</span></button>
       <button data-i18n="title:expand_selected_signals" class="rail-item hidden" id="railSignals" title="Expand selected signals"><span class="rl-arrow">›</span><span data-i18n="selected_signals" class="rl-text">Selected signals</span></button>
     </div>
 
-    <!-- 左栏：所有报文数据（可折叠） -->
+    <!-- Message browser -->
     <aside class="panel frame-panel" id="framePanel">
       <div class="panel-head">
         <button data-i18n="title:toggle_messages" class="collapse-btn" id="btnCollapseFrames" title="Toggle messages">‹</button>
@@ -173,14 +173,14 @@
           <span>DLC</span><span data-i18n="signal">Signal</span>
         </div>
         <div class="frame-list" id="traceBody"></div>
-        <!-- 信号名 / 注释 之间的列宽拖拽条 -->
+        <!-- Signal and comment splitter -->
         <div data-i18n="title:drag_to_resize_signal_names_double" class="sig-col-resizer hidden" id="sigColResizer" title="Drag to resize signal names. Double-click for auto width."></div>
         <div data-i18n="click_a_row_to_inspect_data" class="panel-foot">Click a row to inspect data. Expand a message to select signals.</div>
       </div>
     </aside>
     <div data-i18n="title:resize_left_pane" class="resizer" id="resizer1" title="Resize left pane"></div>
 
-    <!-- 中栏：选中的报文数据 -->
+    <!-- Selected signals -->
     <aside class="panel selected-panel" id="selectedPanel">
       <div class="panel-head">
         <button data-i18n="title:toggle_selected_signals" class="collapse-btn" id="btnCollapseSelected" title="Toggle selected signals">‹</button>
@@ -192,7 +192,7 @@
     </aside>
     <div data-i18n="title:resize_middle_pane" class="resizer" id="resizer2" title="Resize middle pane"></div>
 
-    <!-- 右栏：图像区 -->
+    <!-- Workspace views -->
     <section class="graphics-panel" id="rightPanel">
       <div class="focus-tabs">
         <button data-i18n="message title:toggle_messages_including_in_full_screen" id="tabFrames" title="Toggle messages, including in full screen">Message</button>
@@ -209,7 +209,7 @@
               <button data-i18n="title:minimize_graphics_to_the_side_rail" class="view-btn" data-view-min="image" title="Minimize Graphics to the side rail">—</button>
             </span>
           </div>
-          <!-- 图像工具栏：波形 视图内独立一条，随 波形 开关 -->
+          <!-- Graphics toolbar -->
           <div class="graphics-toolbar">
             <button data-i18n="cursor" class="cursor-chip a" id="chipA">Cursor</button>
             <button data-i18n="dual" class="cursor-chip b" id="chipB">Dual</button>
@@ -447,13 +447,13 @@
 <div class="toast hidden" id="toast"></div>
 <div class="tooltip hidden" id="tooltip"></div>
 
-<!-- 已导入文件列表（点顶部 DBC / 数据 chip 打开） -->
+<!-- File switcher -->
 <div class="file-menu hidden" id="fileMenu">
   <div class="file-menu-head"><span data-i18n="database_2" id="fileMenuTitle">Database</span><span data-i18n="click_to_switch_remove" class="file-menu-hint">Click to switch · × Remove</span></div>
   <div class="file-menu-list" id="fileMenuList"></div>
 </div>
 
-<!-- 实时总线连接对话框（本地桥接管理器自动启动 can_bridge.py） -->
+<!-- Local bus connection -->
 <div class="modal hidden" id="liveDialog">
   <div class="modal-box live-box" id="liveBox">
     <div class="modal-head">
@@ -531,7 +531,7 @@
   </div>
 </div>
 
-<!-- 工具说明（操作手册，支持模糊搜索） -->
+<!-- Searchable guide -->
 <div data-i18n="aria-label:user_guide_2" class="modal hidden" id="helpDialog" role="dialog" aria-modal="true" aria-label="User guide">
   <div class="modal-box help-box">
     <div class="modal-head">

@@ -1,13 +1,6 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""首次启动时在工具根目录生成带网页图标的启动快捷方式。
-
-.bat 本身在 Windows 里改不了图标，所以随包带一份网页同款 .ico，
-第一次双击 CANoe-Like.bat 时在这里生成「CANoe Like.lnk」指向 bat
-并挂上图标，之后双击快捷方式即可。生成失败静默跳过，绝不阻塞启动；
-用户删掉快捷方式后不反复重建（状态文件记着已生成过），
-整个文件夹搬家后路径变了会自动按新路径重建。
-"""
+"""Create a Windows shortcut once per install path. Failure never blocks startup."""
 
 import argparse
 import json
@@ -39,7 +32,7 @@ def _create_via_powershell(shortcut, target, icon, workdir):
 
 
 def ensure_shortcut(root, platform=None, creator=None):
-    """需要时生成快捷方式；返回是否已就绪。任何失败都返回 False 不抛错。"""
+    """Return whether the shortcut is available."""
     root = Path(root).resolve()
     if (platform or sys.platform) != "win32":
         return False
@@ -54,7 +47,7 @@ def ensure_shortcut(root, platform=None, creator=None):
     except (OSError, ValueError):
         state = {}
     if state.get("root") == str(root):
-        # 已为当前路径生成过：快捷方式在就用，不在说明用户删了，不重建。
+        # Respect a user-deleted shortcut at the same path.
         return shortcut.is_file()
     try:
         ok = (creator or _create_via_powershell)(shortcut, target, icon, root)

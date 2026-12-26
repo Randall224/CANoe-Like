@@ -1,47 +1,24 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""CANoe Like —— CAN 总线 → WebSocket 桥接服务
+"""CANoe Like CAN to WebSocket bridge. Requires websockets and, for hardware, python-can.
+Use --interface demo for software only. Browser settings override CLI defaults.
 
-浏览器无法直接访问 PCAN / Kvaser / USB-CAN 这类 USB 设备，所以需要一个本机
-小服务把总线帧转成 WebSocket 推给网页。
-
-用法：
-    # 用 PCAN，500 kbit/s
-    python can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000
-
-    # 用 Kvaser（通道号 0）
-    python can_bridge.py --interface kvaser --channel 0 --bitrate 500000
-
-    # USB-CAN / SLCAN 串口
-    python can_bridge.py --interface slcan --channel COM3 --bitrate 500000
-
-    # 没有硬件时用内置演示信号
-    python can_bridge.py --interface demo
-
-依赖：python-can（真实硬件需要）；websockets。
-    pip install python-can websockets
-
-网页端在 Real Bus 对话框里填 ws://127.0.0.1:8765，选同样的接口/通道/波特率即可。
-接口与通道也可以由网页下发（对话框里选什么就用什么），命令行参数只是默认值。
-
-协议（JSON 文本帧）：
-    客户端 → 服务端
+Example JSON messages from the browser:
         {"cmd":"start","interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000}
         {"cmd":"start","channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan","channel":"PCAN_USBBUS1","bitrate":500000},
                                    {"key":"pcan|PCAN_USBBUS2","interface":"pcan","channel":"PCAN_USBBUS2","bitrate":250000}]}
         {"cmd":"stop"}
         {"cmd":"ping"}
         {"cmd":"tx","id":256,"ext":false,"data":[1,2,3],"channel_key":"pcan|PCAN_USBBUS2"}
-    服务端 → 客户端
+    Bridge replies:
         {"type":"hello","version":"1.9","python_can":true}
         {"type":"status","state":"open|closed|error","interface":...,"channel":...,"bitrate":...}
-        {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}  # dir Tx + src:"tx" = 本机已确认发送
+        {"type":"frames","items":[{"t":1.234,"id":291,"ext":false,"dlc":8,"data":[..],"ch":0,"dir":"Rx"}]}  # dir Tx + src:"tx" = confirmed local Tx
         {"type":"stats","fps":123.4,"total":4567,"dropped":0,"errors":0,"load_pct":23.5,
          "queue":0,"queue_peak":12,"queue_max":50000,"bitrate":250000,
          "tx_cycle":[{"key":1,"sent":10,"last_sent_at":1700000000.0,"period_ms":100}]}
-        # total/fps 只计接收；load_pct 为总线负载估算（收+发，口径见 frame_bits），
-        # dropped=桥接丢弃的 Rx，tx_dropped / echo_dropped 单列发送记录和驱动回显丢弃，
-        # errors=总线错误帧，queue_peak=统计窗内队列峰值
+        # total/fps are Rx only. Load includes Tx. Count Rx, Tx and echo drops separately.
+        # errors counts bus error frames. queue_peak covers one reporting window.
         {"type":"tx","ok":true,"id":256,"key":1,"target":"bus"}
 """
 
@@ -59,7 +36,7 @@ import time
 from collections import OrderedDict, deque
 from pathlib import Path
 
-# 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
+# Load vendor DLLs alongside the bridge.
 _here_str = str(Path(__file__).resolve().parent)
 if _here_str not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = _here_str + os.pathsep + os.environ.get("PATH", "")
@@ -69,22 +46,22 @@ if hasattr(os, "add_dll_directory"):
     except OSError:
         pass
 
-# 便携 Python（embeddable 包）是 isolated 模式，脚本目录默认不在 sys.path，
-# 而 driver_errors.py 就在脚本旁边 —— 显式加进去，免得退回原始报错。
+# Embeddable Python omits the script directory in isolated mode.
+# Make sibling helpers available explicitly.
 if _here_str not in sys.path:
     sys.path.insert(0, _here_str)
 
 try:
     import can
-except Exception:  # pragma: no cover - 没装 python-can 时只能用 demo
+except Exception:  # pragma: no cover - Demo works without python-can.
     can = None
 
 try:
     from websockets.asyncio.server import serve as ws_serve
-except Exception:  # 兼容老版本 websockets
+except Exception:  # Support older websockets packages.
     from websockets.server import serve as ws_serve
 
-try:  # 与 manager.py 共用的驱动错误翻译，缺文件时退化成原样报错
+try:  # Fall back to raw errors if driver classification is missing.
     from driver_errors import classify_open_error
 except Exception:
     def classify_open_error(detail):
@@ -101,20 +78,16 @@ BRIDGE_VERSION = "1.9"
 BUS_STATS_CAPABILITY = "bus_stats_v1"
 MULTI_CHANNEL_CAPABILITY = "multi_channel_v1"
 MAX_CHANNELS = 8
-SEND_BATCH = 300          # 一次最多合并多少帧
-SEND_INTERVAL = 0.02      # 合并窗口（秒）
-MAX_QUEUE = 50000         # 客户端太慢就丢帧，避免内存爆掉
-MAX_RECV_ERRORS = 50      # recv 连续异常多少次才判定总线死亡（瞬时异常先重试）
+SEND_BATCH = 300          # Maximum batch length
+SEND_INTERVAL = 0.02      # Batch interval in seconds
+MAX_QUEUE = 50000         # Bound memory for slow clients.
+MAX_RECV_ERRORS = 50      # Consecutive failures before marking the channel unavailable.
 
 
 def frame_bits(ext, dlc):
-    """经典 CAN 一帧占用的总线比特数估算（总线负载口径）。
-
-    标准帧固定开销 47 bit（SOF/ID/RTR/控制/CRC/ACK/EOF/IFS），扩展帧多
-    20 bit（SRR/IDE/18 位扩展 ID）；数据 8*dlc；位填充按可填充区
-    （标准 34+8*dlc、扩展 54+8*dlc）每 5 bit 估 1 个填充位。
-    8 字节标准帧 = 130 bit、扩展帧 = 154 bit，与常用估算一致。
-    实际填充随数据内容变化，所以负载率是估算值，不是精确测量。
+    """Estimate Classic CAN bits including interframe space and stuffing.
+    Standard overhead is 47 bits, extended adds 20. Allow one stuff bit
+    per five eligible bits. DLC 8 gives 130 or 154 bits. Actual stuffing depends on data.
     """
     dlc = max(0, min(8, int(dlc)))
     if ext:
@@ -272,7 +245,7 @@ class FrameQueue:
 
 
 class Session:
-    """一个网页连接对应一个会话：可同时开多条总线、收帧、批量推送。"""
+    """One browser connection can own multiple channels."""
 
     def __init__(self, ws, loop):
         self.ws = ws
@@ -288,7 +261,7 @@ class Session:
         self.record_closed = threading.Event()
         self.state = "closed"
         self.t0 = time.monotonic()
-        self.queue_peak = 0      # 共享推送队列峰值（聚合口径，兼容旧字段）
+        self.queue_peak = 0      # Aggregate push queue peak.
         self.cycle = PeriodicTx(self.tx, self._cycle_error, route=self._cycle_route, on_late=self._cycle_late)
 
     # Aggregate counters keep the pre-multi-channel attribute/stats shape;
@@ -406,7 +379,7 @@ class Session:
             raise RuntimeError("Channel unavailable or disconnected: %s %s" % (found.interface, found.channel))
         return found
 
-    # ---------- 线程 → 事件循环 ----------
+    # Worker to event loop
     def _push(self, item, channel=None, *, count=False, bits=0, remote=False):
         if item.get("type") == "status":
             self.loop.call_soon_threadsafe(self._enqueue, item)
@@ -443,7 +416,7 @@ class Session:
         else:
             self._push(item)
 
-    # ---------- 总线读取 ----------
+    # Receive
     def _channel_failed(self, ch):
         if ch not in self.channels or self.state != "open":
             return
@@ -462,9 +435,9 @@ class Session:
         while not ch.stop_flag.is_set():
             try:
                 msg = ch.bus.recv(timeout=0.1)
-            except Exception as exc:  # 设备被拔掉等
-                # 瞬时异常先重试；连续失败到上限只判定这一条通道死亡，
-                # 其余通道继续收，不再整会话冻结。
+            except Exception as exc:  # Device removal or other driver fault.
+                # Retry transient errors, then stop only the failed channel.
+                # Other channels continue receiving.
                 consecutive_errors += 1
                 ch.recv_errors += 1
                 if consecutive_errors >= MAX_RECV_ERRORS:
@@ -529,7 +502,7 @@ class Session:
         bits = frame_bits(ext, dlc) if is_rx or src == "tx" else 0
         self._push(item, channel, count=count, bits=bits, remote=remote)
 
-    # ---------- 演示信号（无硬件时用，可多条） ----------
+    # Software Demo sources
     def _demo_loop(self, ch, rate):
         period = 1.0 / max(1.0, rate)
         nxt = time.monotonic()
@@ -587,7 +560,7 @@ class Session:
             raise RuntimeError(detail)
         ch.thread = threading.Thread(target=self._bus_loop, args=(ch,), daemon=True)
 
-    # ---------- 会话控制 ----------
+    # Session control
     async def start(self, cfg):
         await self.stop()
         if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
@@ -641,7 +614,7 @@ class Session:
     def public_channels(self):
         return [ch.public() for ch in self.channels]
 
-    # ---------- 发送 ----------
+    # Transmit
     async def tx(self, msg, current=None):
         if self.state != "open":
             raise RuntimeError("Connect to the bus before transmitting")
@@ -682,7 +655,7 @@ class Session:
                        count=False, src="tx", channel=ch)
         return result
 
-    # ---------- 推送循环 ----------
+    # Push loop
     def _sample_stats(self, dt):
         channel_stats = []
         for ch in self.channels:
@@ -1015,7 +988,7 @@ async def main_async(args):
 
 
 def _configure_stdio():
-    """Windows 终端/重定向可能是 cp1252/GBK，中文 print 不能让启动崩掉。"""
+    """Use UTF-8 for Windows terminals and redirected output, including paths and driver errors."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
