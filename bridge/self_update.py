@@ -47,8 +47,8 @@ REQUIRED = ("CANoe-Like.bat", "bridge/version.json", "app/index.html", "bridge/m
             "app/parsers.js", "app/style.css")
 _ENTRY_RE = re.compile(r"^(CANoe-Like\.bat|(app|bridge|docs)/[A-Za-z0-9_.\-]+"
                        r"(/[A-Za-z0-9_.\-]+)*)$")
-# 与 tools/package_bridge.py 的 FILES 顺序一致。更新器从临时副本独立执行。
-BUILD_FILES = (
+# 无清单历史包的固定顺序。新版本从包内读取，勿随打包器改动此表。
+LEGACY_FILES = (
     "app/index.html", "app/app.js", "app/live.js", "app/style.css",
     "app/graphics.js", "app/parsers.js", "app/clp.js", "app/CANoe-Like.ico",
     "docs/SESSION_ASC.md", "bridge/record_console.py", "bridge/asc_record.py",
@@ -57,7 +57,7 @@ BUILD_FILES = (
     "bridge/launcher_shortcut.py", "bridge/manager.py", "bridge/periodic_tx.py",
     "bridge/requirements.txt", "bridge/self_update.py", "CANoe-Like.bat",
 )
-BASELINE_FILES = BUILD_FILES + (VERSION_NAME, "bridge/page_sync.py", "version.json")
+BASELINE_FILES = LEGACY_FILES + (VERSION_NAME, "bridge/page_sync.py", "version.json")
 RESCUE = ("请保留原目录、用户数据、更新日志和备份。从在线页「帮助 → 桥接程序」"
           "重新下载，完整解压到新目录，运行新目录的 CANoe-Like.bat，勿覆盖旧目录。")
 
@@ -176,7 +176,20 @@ def _validate_and_extract(body, stage):
     return sorted(names)
 
 
-def _verified_build(root, backup=None, restore=(), removed=()):
+def _build_files(info):
+    if "files" not in info:
+        return LEGACY_FILES
+    names = info["files"]
+    if (not isinstance(names, list) or len(names) >= MAX_ENTRIES
+            or any(not isinstance(n, str) or not _ENTRY_RE.fullmatch(n)
+                   or any(part in (".", "..") for part in n.split("/")) for n in names)
+            or len({n.lower() for n in names + [VERSION_NAME]}) != len(names) + 1
+            or not set(REQUIRED).issubset(names + [VERSION_NAME])):
+        raise UpdateError("包文件清单无效")
+    return names
+
+
+def _verified_build(root, backup=None, restore=(), removed=(), zip_entries=None):
     """检查实际安装或拟回退的文件集。构建指纹用于识别混装，不是签名。"""
     def path(name):
         return (backup if name in restore else root) / name
@@ -188,15 +201,26 @@ def _verified_build(root, backup=None, restore=(), removed=()):
             if "version.json" in removed:
                 return None
             meta = path("version.json")  # 中间版
-        version = _read_json(meta).get("version")
-        for name in BUILD_FILES:
+        if meta.stat().st_size > MAX_ENTRY_BYTES:
+            return None
+        info = _read_json(meta)
+        version = info.get("version")
+        names = _build_files(info)
+        if zip_entries is not None and set(zip_entries) != set(names) | {VERSION_NAME}:
+            return None
+        if set(removed).intersection(names) or set(restore).difference(names, BASELINE_FILES):
+            return None
+        total = meta.stat().st_size
+        for name in names:
             file = path(name)
-            if not file.is_file() or file.stat().st_size > MAX_ENTRY_BYTES:
+            size = file.stat().st_size
+            total += size
+            if not file.is_file() or size > MAX_ENTRY_BYTES or total > MAX_TOTAL_BYTES:
                 return None
             digest.update(name.encode() + b"\0")
             digest.update(file.read_bytes())
             digest.update(b"\0")
-    except OSError:
+    except (OSError, UpdateError):
         return None
     return version if version == "build-" + digest.hexdigest()[:12] else None
 
@@ -219,10 +243,18 @@ def _rollback(root, journal, *, recovering=False):
     if recovering:
         # 先核对拟恢复的完整旧包，再触碰当前文件。残缺备份不能用于覆盖。
         entries = restore + journal["added"]
-        if (len(set(entries)) != len(entries) or not set(entries).issubset(BASELINE_FILES)
-                or set(journal["added"]).intersection(BUILD_FILES)
+        if (len(set(entries)) != len(entries)
                 or not _verified_build(root, backup, set(restore), journal["added"])):
             raise UpdateError("日志或备份无法还原完整构建")
+    # 只撤销本次确实新增且未被用户修改的文件。旧日志仅沿用原白名单。
+    hashes = journal.get("added_sha256")
+    for name in journal["added"]:
+        added = root / name
+        if hashes is None and name in BASELINE_FILES and name not in LEGACY_FILES:
+            continue
+        if added.exists() and (not isinstance(hashes, dict) or added.stat().st_size > MAX_ENTRY_BYTES
+                               or hashes.get(name) != _sha256(added.read_bytes())):
+            raise UpdateError("新增文件无法确认，保留现场")
     for name in journal["added"]:
         (root / name).unlink(missing_ok=True)
     for name in restore:
@@ -252,6 +284,7 @@ def _apply(root, stage, new_files, old_files):
     journal = {"backup": backup.name, "added": additions,
                "replaced": changed, "deleted": deletions}
     try:
+        journal["added_sha256"] = {n: _sha256((stage / n).read_bytes()) for n in additions}
         for name in changed + deletions:
             saved = backup / name
             saved.parent.mkdir(parents=True, exist_ok=True)
@@ -430,7 +463,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
 
     if local == remote:
         # 同版本时允许补齐缺失项，但不覆盖混装内容。
-        manifest = sorted(set(BUILD_FILES).union(state.get("files") or []))
+        manifest = sorted(set(REQUIRED).union(state.get("files") or []))
         missing = [f for f in manifest if f != VERSION_NAME and not (root / f).is_file()]
         if not missing and verified:
             return "current", prefix + "版本 %s，已是最新" % remote
@@ -456,7 +489,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
         stage = Path(tempfile.mkdtemp(prefix=".update-stage-", dir=str(root)))
         new_files = _validate_and_extract(body, stage)
         staged_version = _read_json(stage / VERSION_NAME).get("version")
-        if staged_version != remote or not _verified_build(stage):
+        if staged_version != remote or not _verified_build(stage, zip_entries=new_files):
             raise UpdateError("更新包版本号与版本文件不一致")
         if not verified:
             # 未知混装不能覆盖。仅允许从同版已校验包补齐缺失项。
@@ -464,7 +497,14 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
                     (root / n).exists() and (root / n).read_bytes() != (stage / n).read_bytes()
                     for n in new_files):
                 return "blocked", "本机包未通过校验。" + RESCUE
-        old_files = (state.get("files") or list(BASELINE_FILES)) if verified else []
+        old_files = []
+        if verified:
+            previous = _build_files(_read_json(root / VERSION_NAME))
+            managed = set(previous) | {VERSION_NAME, "version.json", "bridge/page_sync.py"}
+            # 清单只用于验证，不增加可删除项；删除仍须原状态或历史白名单授权。
+            old_files = managed.intersection(state.get("files") or BASELINE_FILES)
+            if any((root / n).exists() for n in set(new_files) - managed):
+                raise UpdateError("新增包文件与本机文件重名，保留原件")
         applied, pending = _apply(root, stage, new_files, old_files)
     except Exception as exc:
         shown = local or "未知"

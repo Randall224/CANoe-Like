@@ -133,7 +133,7 @@ def package_version():
 
 
 def version_entry():
-    return (json.dumps({"version": package_version()}, ensure_ascii=False)
+    return (json.dumps({"version": package_version(), "files": [arc for _, arc in FILES]}, ensure_ascii=False)
             + "\n").encode("utf-8")
 
 

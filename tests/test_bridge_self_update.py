@@ -39,12 +39,15 @@ def package_files(tag, extra=None, drop=()):
     sources = dict(package.FILES)
     for arc in sources.values():
         files.setdefault(arc, b"# fixture\n")
-    with patch.object(package, "payload", lambda name: files[sources[name]]):
-        files["bridge/version.json"] = package.version_entry()
     for name in drop:
         files.pop(name, None)
     if extra:
         files.update(extra)
+    ordered = [(src, arc) for src, arc in sources.items() if arc in files]
+    ordered.extend((n, n) for n in files if n not in sources.values())
+    with patch.object(package, "FILES", ordered), patch.object(
+            package, "payload", lambda name: files[dict(ordered)[name]]):
+        files["bridge/version.json"] = package.version_entry()
     return files
 
 
@@ -77,7 +80,12 @@ class FakeSite:
         if url.endswith("/version.json"):
             if self.bad_version:
                 return 200, {"content-type": "application/json"}, b"not json", url
-            info = {"version": version(self.etag.strip('"')),
+            try:
+                with zipfile.ZipFile(io.BytesIO(self.body)) as z:
+                    build = json.loads(z.read("bridge/version.json"))["version"]
+            except (zipfile.BadZipFile, KeyError):
+                build = version(self.etag.strip('"'))
+            info = {"version": build,
                     "zip_sha256": hashlib.sha256(self.body).hexdigest(),
                     "zip_size": len(self.body)}
             return 200, {"content-type": "application/json"}, \
@@ -125,7 +133,7 @@ class SelfUpdateTests(unittest.TestCase):
         self.assertFalse((self.root / "bridge/old_only.py").exists())
         self.assert_user_files_kept()
         state = json.loads((self.root / ".update-state.json").read_text())
-        self.assertEqual(state["version"], version("v2"))
+        self.assertEqual(state["version"], json.loads(new["bridge/version.json"])["version"])
         self.assertEqual(state["files"], sorted(new))
         self.assertFalse((self.root / ".update-journal.json").exists())
         self.assertCountEqual(self.root.glob(".update-*"), [
@@ -258,7 +266,7 @@ class SelfUpdateTests(unittest.TestCase):
         (self.root / "bridge/version.json").unlink()
         (self.root / ".update-state.json").unlink()
         (self.root / "version.json").write_text(
-            json.dumps({"version": version("v1")}), encoding="utf-8")
+            self.old["bridge/version.json"].decode(), encoding="utf-8")
         site = FakeSite(make_zip(package_files("v1")), etag='"v1"')
         status, _ = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
@@ -365,10 +373,65 @@ class LockAndIntegrityTests(unittest.TestCase):
             self.assertEqual((self.root / name).read_bytes(), data)
 
     def test_build_list_tracks_packager_and_includes_non_scripts(self):
-        self.assertEqual(self_update.BUILD_FILES, tuple(arc for _, arc in package.FILES))
+        self.assertEqual(json.loads(package.version_entry())["files"], [arc for _, arc in package.FILES])
         self.assertEqual(self_update._verified_build(self.root), version("v1"))
         (self.root / "bridge/PCANBasic.dll").write_bytes(b"truncated")
         self.assertIsNone(self_update._verified_build(self.root))
+
+    def test_ordered_manifest_add_remove_and_restart(self):
+        future = package_files("v2", extra={"bridge/future.py": b"# new"})
+        site = FakeSite(make_zip(future))
+        self.assertEqual(self_update.update_package(self.root, fetcher=site)[0], "updated")
+        self.assertEqual(self_update.update_package(self.root, fetcher=site)[0], "current")
+        self.assertEqual(len(site.urls), 3)
+        self.assertEqual(self_update.update_package(self.root, fetcher=FakeSite(make_zip(self.old)))[0], "updated")
+        self.assertFalse((self.root / "bridge/future.py").exists())
+        SelfUpdateTests.assert_user_files_kept(self)
+
+    def test_reject_inconsistent_or_invalid_manifest(self):
+        files = package_files("v2")
+        info = json.loads(files["bridge/version.json"])
+        names = info["files"]
+        for invalid in (None, names[:-1], names + [names[0]], names + ["bridge/../mine"],
+                        names[::-1], names + ["bridge/version.json"], names * 10):
+            with self.subTest(invalid=str(invalid)[:30]):
+                files["bridge/version.json"] = json.dumps(dict(info, files=invalid)).encode()
+                status, _ = self_update.update_package(self.root, fetcher=FakeSite(make_zip(files)))
+                self.assertEqual(status, "offline")
+        # Correct digest for a subset cannot authorize an unlisted ZIP entry.
+        for bad in (package_files("v2", drop=["app/app.js"]),
+                    dict(package_files("v2"), **{"bridge/unlisted.py": b"# unlisted"})):
+            self.assertEqual(self_update.update_package(self.root, fetcher=FakeSite(make_zip(bad)))[0], "offline")
+        for name, data in self.old.items():
+            self.assertEqual((self.root / name).read_bytes(), data)
+
+    def test_new_module_name_collision_preserves_user_file(self):
+        path = self.root / "bridge/future.py"
+        path.write_bytes(b"# local")
+        future = package_files("v2", extra={"bridge/future.py": b"# new"})
+        self.assertEqual(self_update.update_package(self.root, fetcher=FakeSite(make_zip(future)))[0], "offline")
+        self.assertEqual(path.read_bytes(), b"# local")
+
+    def test_rollback_uses_previous_manifest_and_preserves_changed_addition(self):
+        backup = self.root / ".update-backup-test"
+        (backup / "bridge").mkdir(parents=True)
+        meta = "bridge/version.json"
+        (backup / meta).write_bytes(self.old[meta])
+        more = "bridge/future.py"
+        new = package_files("v1", extra={more: b"# staged"})
+        (self.root / meta).write_bytes(new[meta])
+        (self.root / more).write_bytes(b"# local")
+        journal = dict(backup=backup.name, added=[more], replaced=[meta], deleted=[],
+                       added_sha256={more: hashlib.sha256(new[more]).hexdigest()})
+        (self.root / self_update.JOURNAL_NAME).write_text(json.dumps(journal))
+        offline = FakeSite(b"", fail=True)
+        self.assertEqual(self_update.update_package(self.root, fetcher=offline)[0], "blocked")
+        self.assertEqual((self.root / more).read_bytes(), b"# local")
+        (self.root / more).unlink()
+        status, msg = self_update.update_package(self.root, fetcher=offline)
+        self.assertEqual(status, "offline")
+        self.assertIn("已回退", msg)
+        self.assertEqual((self.root / meta).read_bytes(), self.old[meta])
 
     def test_abandoned_journal_is_preserved_only_complete_build_can_start(self):
         path = self.root / self_update.JOURNAL_NAME
