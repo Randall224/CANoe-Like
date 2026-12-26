@@ -87,7 +87,7 @@ Receive 标题栏可切换两种显示方式（启用 **信号筛选** 时改为
 - **按 ID 覆盖**（默认）：同一 ID 只占一行，新帧原地更新，展开后能持续观察信号值变化；
 - **逐帧**：按时间一条条列出，默认最近 2000 帧，可在「报文容量」输入框设定 100~10000，增量追加不卡顿。
 
-点击 Receive 表格中 **ID** 或 **名称** 列标题（信号筛选 模式下这三列不显示、无排序列），在 **升序 ▲ → 降序 ▼ → 原顺序** 之间循环。两列互斥；名称按数据库报文名排序（如 `Frame2` 在 `Frame10` 前），未定义名称的报文排在末尾。实时与离线、按 ID 覆盖与逐帧模式都适用。只改变显示顺序，不改变实收帧、会话记录和逐帧容量淘汰顺序；排序键相同的行仍沿用原顺序。按列排序时暂不自动滚动到末尾。
+点击 Receive 表格中 **ID** 或 **名称** 列标题（启用信号筛选后仅显示时间、通道和信号值，不支持列排序），在 **升序 ▲ → 降序 ▼ → 原顺序** 之间循环。两列互斥；名称按数据库报文名排序（如 `Frame2` 在 `Frame10` 前），未定义名称的报文排在末尾。实时与离线、按 ID 覆盖与逐帧模式都适用。只改变显示顺序，不改变实收帧、会话记录和逐帧容量淘汰顺序；排序键相同的行仍沿用原顺序。按列排序时暂不自动滚动到末尾。
 
 **导入日志后列表立即铺满整份日志**（播放位置停在起点时按整份显示）；按「播放」从头回放时列表回到
 跟随播放位置、随播放重新积累。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚点开的 `+` 被新帧顶掉。
@@ -97,7 +97,9 @@ Receive 与 Transmit 标题栏各有 **A− / 自 / A+** 字号控件：「自�
 
 ### 信号筛选：只看指定信号的值
 
-点 Receive 标题栏的 **信号筛选**，离线回放与实时总线都可按信号筛选接收列表；**只影响 Receive 显示**，
+拖动时间或通道列标题右边缘调整列宽，双击边缘恢复默认。
+
+点「接收」标题栏的 **信号筛选**，离线回放与实时总线都可按信号筛选接收列表；**只影响 Receive 显示**，
 不改波形、中栏卡片、书签或导出 ASC。
 
 - 管理窗口可**拖动标题栏移动**、拖右下角调整大小；报文**默认折叠**，点 `▸` 展开信号，竖排显示 DBC 注释，
@@ -494,7 +496,7 @@ Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；�
 - 整数信号支持最多 64 位。发送区对超过 32 位的整数按十进制进行缩放和偏移换算，无法安全换算时请核对并直接编辑十六进制 Data。曲线和普通物理值显示仍用 JavaScript Number，宽枚举按原始整数匹配。SYM 浮点信号允许负数，仍受显式范围和浮点格式限制，不支持发送 NaN/Inf。
 - 离线回归：`node --test tests/*.test.cjs`（覆盖 `tx-codec` / `formats` / `clp`，Node.js 18+，无依赖、不连接 CAN 硬件；CI 运行全部 `tests/*.test.cjs`）。
 
-桥接、周期调度与会话回归：`python -m unittest discover -s tests -p "test_bridge*.py"`。安装 `websockets>=12` 后才运行 demo 会话集成测试；无需物理 CAN 设备。
+桥接、周期调度、会话与录制全量回归：`python -B -m unittest discover -s tests -p "test_*.py"`。安装 `websockets>=12` 后才运行 demo 会话集成测试；无需物理 CAN 设备。
 
 ### 手动双通道 Demo 稳定性检查
 
@@ -528,7 +530,7 @@ python tools/demo_soak.py --seconds 28800 --rate 200 --sample 60 > soak8h.jsonl
 
 ### 维护桥接下载包
 
-`python tools/package_bridge.py` 重新生成 `bridge.zip`；`python tools/package_bridge.py --check` 核对包内容与源码是否一致（包括 BAT 的 CRLF 换行）。推送到 `main` 且涉及页面/桥接/打包文件时，GitHub Actions 的 `Package bridge.zip` 工作流会在 Windows 上自动冒烟、重打包并提交 `bridge.zip` 与 `version.json`。
+`python tools/package_bridge.py` 重新生成 `bridge.zip`；`python tools/package_bridge.py --check` 核对包内容与源码是否一致（包括 BAT 的 CRLF 换行）。V2 推送相关改动时只读运行回归和包校验，请将生成的 ZIP 和版本清单一起提交。推送到 `main` 且涉及页面/桥接/打包文件时，GitHub Actions 的 `Package bridge.zip` 工作流会在 Windows 上自动冒烟、按需重打包并提交 `bridge.zip` 与 `version.json`。
 
 ## 单文件 CLP 只读回放（试用）
 
