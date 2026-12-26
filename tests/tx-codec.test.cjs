@@ -2234,3 +2234,18 @@ test('late cycle failure cannot retire a restarted row or hide the stop control'
   api.txStopCycle();
   assert.deepEqual(link.commands,['replace','stop','replace','stop','replace','stop']);
 });
+
+test('a cancelled link cannot close the next attempt on the same page', () => {
+  const {api}=appHarness();
+  api.setLiveConnecting(true);
+  api.openLiveLink('demo', {}, {}, api.getConnectGen());
+  const old=api.state.live.link;
+  api.requestDisconnect();
+  api.openLiveLink('demo', {}, {}, api.getConnectGen());
+  const current=api.state.live.link;
+  assert.notEqual(current,old);
+  current.close=()=>assert.fail('stale open closed the current link');
+  old.h.onStatus({state:'open'});
+  assert.equal(api.state.live.link,current);
+  assert.equal(api.state.live.on,false);
+});

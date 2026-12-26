@@ -1298,11 +1298,7 @@
         onNotice: function (m) { toast(m, true); },
         onRecord: recordUpdate,
         onStatus: function (st) {
-          if (gen != null && gen !== liveConnectGen && st.state === 'open') {
-            // Cancelled while connecting: ignore the late open.
-            if (state.live.link) state.live.link.close();
-            return;
-          }
+          if (gen != null && gen !== liveConnectGen) return;
           txHandleCycleStats(st.final, true);
           if (st.state === 'open') {
             var importNotice = connectionCancelledImport ? '；已取消日志导入' : '';
@@ -1316,7 +1312,7 @@
                 (c.bitrate ? ' @ ' + c.bitrate + ' bit/s' : '');
             }).join('；');
             toast('实时总线已连接：' + state.live.channels.map(function (c) { return c.label; }).join(' / ') + importNotice);
-            setTimeout(closeLiveDialog, 350);   // 连上就收起对话框，方便去左栏选信号
+            setTimeout(function () { if (gen === liveConnectGen && state.live.on) closeLiveDialog(); }, 350);   // 连上就收起对话框，方便去左栏选信号
           } else if (st.state === 'channel_error') {
             liveChannelFailed(st.channel_key, st.message);
           } else if (st.state === 'error') {
@@ -1790,6 +1786,7 @@
     if (state.live.link) {
       if (!requested) state.live.link.stop();
       state.live.link.close();
+      state.live.link = null;  // handlers capture the generation of this attempt
     }
     if (state.live.on) stopLiveSession();
     setLiveConnecting(false);
@@ -2336,7 +2333,7 @@
       '④ 可保存多套方案，在 <b>Filter 方案 ▾</b> 下拉中点选即切换启用，每项末尾 <code>×</code> 删除；<b>新建</b> 清空勾选建新方案，<b>覆盖保存</b> 把当前勾选与名称写回下拉选中的方案；<br>' +
       '⑤ 点 <b>停用 Filter</b> 或 Filter 按钮旁的 <code>×</code> 恢复显示全部报文，已保存方案不删。方案存在浏览器本标签页，刷新保留、关闭标签页清除。' },
     { cat: '总线与收发', title: '连接双通道，检查接收', keys: 'live 实时 RX demo', body:
-      '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
+      '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。断开后可在本页重新连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
       '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。点「停止周期」或底栏「停止全部周期」，等桥接确认停发。单行发送失败时其他行继续。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
