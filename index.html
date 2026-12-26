@@ -28,9 +28,9 @@
     </div>
     <button class="play-btn" id="exitClp" hidden>返回工作台</button>
     <div class="tb-views" role="group" aria-label="工作区视图">
-      <button class="view-switch active" data-view="image" title="Image：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
-      <button class="view-switch" data-view="receive" title="Receive：逐帧接收报文（可展开 DBC 信号）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4v10h-4zM15 8H8.5m3-3-3 3 3 3"/></svg>接收</button>
-      <button class="view-switch" data-view="transmit" title="Transmit：发送报文列表（需连接总线）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4v10h-4zM8.5 8H15m-3-3 3 3-3 3"/></svg>发送</button>
+      <button class="view-switch active" data-view="image" title="波形：显示信号曲线图像"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1 8h3l2-5 4 10 2-5h3"/></svg>波形</button>
+      <button class="view-switch" data-view="receive" title="接收：逐帧接收报文（可展开 DBC 信号）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4v10h-4zM15 8H8.5m3-3-3 3 3 3"/></svg>接收</button>
+      <button class="view-switch" data-view="transmit" title="发送：发送报文列表（需连接总线）"><svg viewBox="0 0 16 16" aria-hidden="true"><path d="M1.5 3h4v10h-4zM8.5 8H15m-3-3 3 3-3 3"/></svg>发送</button>
     </div>
     <div class="file-chips">
       <button class="file-chip empty" id="chipDbc" data-kind="db" title="当前数据库：未导入（点击切换 / 删除已导入的数据库）"><b>DBC</b><i class="fc-name">未导入</i><svg class="fc-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg></button>
@@ -67,7 +67,7 @@
             <div class="menu-heading" id="btnDisplay">显示选项</div>
             <div id="ddDisplayPop">
             <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
-            <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
+            <label class="dd-row" title="接收 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
             <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
             </div>
           </div>
@@ -92,7 +92,7 @@
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 4.3C6.8 3.4 5.2 3.1 3.2 3.1v8.1c2 0 3.6.3 4.8 1.2 1.2-.9 2.8-1.2 4.8-1.2V3.1c-2 0-3.6.3-4.8 1.2z"/><path d="M8 4.3v8.1"/></svg>
             <span>工具说明…</span>
           </button>
-          <a class="dd-item" href="bridge.zip" download title="下载本地桥接程序包：在连着 CAN 设备的电脑上解压后双击 CANoe-Like.bat" style="text-decoration:none">
+          <a class="dd-item" id="bridgeDownload" href="bridge.zip" download title="下载本地桥接程序包：在连着 CAN 设备的电脑上解压后双击 CANoe-Like.bat" style="text-decoration:none">
             <svg class="ico" viewBox="0 0 16 16" aria-hidden="true"><path d="M8 2.2v6.4"/><path d="M5.5 6.3 8 8.8l2.5-2.5"/><path d="M3 11v1.6A1.4 1.4 0 0 0 4.4 14h7.2A1.4 1.4 0 0 0 13 12.6V11"/></svg>
             <span>桥接程序</span>
           </a>
@@ -154,7 +154,7 @@
       <div class="panel-head">
         <button class="collapse-btn" id="btnCollapseFrames" title="折叠 / 展开所有报文区">‹</button>
         <span class="panel-title">所有报文数据</span>
-        <span class="panel-meta" id="traceCount">0 frames</span>
+        <span class="panel-meta" id="traceCount">0 帧</span>
       </div>
       <div class="frame-content">
         <div class="filter-row">
@@ -166,8 +166,8 @@
         <div class="frame-table-head">
           <span></span>
           <button class="sort-head" data-sort="id" title="点击按 ID 排序（升序 / 降序切换）">ID <span class="sort-arrow" id="sortArrowId"></span></button>
-          <button class="sort-head" data-sort="name" title="点击按报文名排序（升序 / 降序切换）">Name <span class="sort-arrow" id="sortArrowName"></span></button>
-          <span>DLC</span><span>Sig</span>
+          <button class="sort-head" data-sort="name" title="点击按报文名排序（升序 / 降序切换）">名称 <span class="sort-arrow" id="sortArrowName"></span></button>
+          <span>DLC</span><span>信号</span>
         </div>
         <div class="frame-list" id="traceBody"></div>
         <!-- 信号名 / 注释 之间的列宽拖拽条 -->
@@ -206,7 +206,7 @@
               <button class="view-btn" data-view-min="image" title="最小化：图像收到右侧窄栏">—</button>
             </span>
           </div>
-          <!-- 图像工具栏：Image 视图内独立一条，随 Image 开关 -->
+          <!-- 图像工具栏：波形 视图内独立一条，随 波形 开关 -->
           <div class="graphics-toolbar">
             <button class="cursor-chip a" id="chipA">单游标</button>
             <button class="cursor-chip b" id="chipB">双游标</button>
@@ -226,7 +226,7 @@
               </button>
               <div class="dd-pop hidden">
                 <label class="dd-row" title="在图像上绘制网格"><input type="checkbox" data-opt="grid" checked> 显示网格</label>
-                <label class="dd-row" title="Receive 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
+                <label class="dd-row" title="接收 列表跟随当前回放进度"><input type="checkbox" data-opt="follow" checked> 列表跟随播放</label>
                 <label class="dd-row" title="纵轴按 DBC 枚举定义显示含义（如 Level 1 / Invalid），连续量仍显示数值"><input type="checkbox" data-opt="enumAxis" checked> 纵轴含义</label>
               </div>
             </div>
@@ -244,9 +244,9 @@
           </div>
           <div class="graphics-footer">
             <span class="footer-time" id="footTime">t = 0.000 s</span>
-            <span id="beginInfo">Begin: --</span>
-            <span id="endInfo">End: --</span>
-            <span id="divInfo">Div: --</span>
+            <span id="beginInfo">起点：--</span>
+            <span id="endInfo">终点：--</span>
+            <span id="divInfo">每格：--</span>
             <span class="footer-delta">Δt <b id="cursorDelta">--</b></span>
             <span class="footer-help">点「单游标 / 双游标」启用 · 拖动游标读数 · 滚轮缩放 · 中键拖动平移 · 双击全域适应</span>
           </div>
@@ -257,12 +257,12 @@
           <div class="view-cell view-recv" id="viewReceive">
             <div class="view-head">
               <span class="view-title">接收</span>
-              <span class="view-meta" id="rxMeta">0 frames</span>
+              <span class="view-meta" id="rxMeta">0 帧</span>
               <span class="rx-channel-info" id="rxChannelInfo" title="当前接收帧来自哪条 CAN 通道">通道：--</span>
               <label class="inline hidden" id="rxChannelFilterWrap" title="按通道过滤接收列表（实时多通道或多通道日志）">通道 <select id="rxChannelFilter"></select></label>
               <span class="view-actions">
-                <button class="play-btn rx-filter-btn" id="rxFilter" type="button" title="Filter：保存多套方案，只显示选中信号的值">Filter</button>
-                <button class="play-btn rx-filter-off hidden" id="rxFilterOff" type="button" title="停用 Filter，恢复显示全部">×</button>
+                <button class="play-btn rx-filter-btn" id="rxFilter" type="button" title="信号筛选：保存多套方案，只显示选中信号的值">信号筛选</button>
+                <button class="play-btn rx-filter-off hidden" id="rxFilterOff" type="button" title="停用筛选，恢复显示全部">×</button>
                 <span class="view-action-sep"></span>
                 <label class="inline" id="rxOverwriteWrap" title="按 ID 覆盖显示：同一 ID 只占一行，新帧原地更新，展开后可连续观察信号变化。超过 256 行分页显示，实时切回覆盖时从当前缓冲区重建"><input type="checkbox" id="rxOverwrite" checked> 按 ID 覆盖</label>
                 <span class="view-action-sep"></span>
@@ -270,19 +270,19 @@
                 <span class="view-action-sep"></span>
                 <label class="inline" title="跟随：列表自动滚动到最新内容（逐帧=最新帧，按 ID 覆盖=底部新 ID，手动翻回旧页会取消跟随）；取消后可停在任意位置查看旧数据；按 ID 或名称排序时暂不自动滚动，不影响接收或播放"><input type="checkbox" id="rxFollow" checked> 跟随</label>
                 <span class="view-action-sep"></span>
-                <button class="view-btn rx-clear" id="rxClear" title="清空 Receive 列表：已停发的报文行一并清掉，还在收发的随新帧重新出现">清空</button>
+                <button class="view-btn rx-clear" id="rxClear" title="清空 接收 列表：已停发的报文行一并清掉，还在收发的随新帧重新出现">清空</button>
                 <span class="view-action-sep"></span>
                 <span class="fs-ctl" title="列表字号：默认跟随窗口大小自适应">
-                  <button class="fs-btn" data-font="rx:-" title="减小 Receive 字号">A−</button>
+                  <button class="fs-btn" data-font="rx:-" title="减小 接收 字号">A−</button>
                   <button class="fs-btn fs-state" data-font="rx:auto" data-fs-label="rx" title="字号随窗口自适应（点击恢复自适应）">自</button>
-                  <button class="fs-btn" data-font="rx:+" title="增大 Receive 字号">A+</button>
+                  <button class="fs-btn" data-font="rx:+" title="增大 接收 字号">A+</button>
                 </span>
-                <button class="view-btn" data-view-max="receive" title="最大化：Receive 占满第三栏">□</button>
-                <button class="view-btn" data-view-min="receive" title="最小化：Receive 收到右侧窄栏">—</button>
+                <button class="view-btn" data-view-max="receive" title="最大化：接收 占满第三栏">□</button>
+                <button class="view-btn" data-view-min="receive" title="最小化：接收 收到右侧窄栏">—</button>
               </span>
             </div>
             <div class="view-body rx-body" id="rxBody">
-              <div class="rx-head"><span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span><span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整通道列宽（双击恢复默认）"></i></span><span data-col="dir">方向<i class="col-resizer" data-resize-col="rx:dir" title="拖动调整方向列宽（双击恢复默认）"></i></span><span></span><span data-col="id"><button type="button" id="rxSortId" class="rx-sort" title="按 ID 升序、降序、原顺序切换（仅改变显示）" aria-label="ID：当前为原顺序">ID</button><i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name"><button type="button" id="rxSortName" class="rx-sort" title="按名称升序、降序、原顺序切换（仅改变显示）" aria-label="Name：当前为原顺序">Name</button><i class="col-resizer" data-resize-col="rx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>
+              <div class="rx-head"><span data-col="time">时间<i class="col-resizer" data-resize-col="rx:time" title="拖动调整时间列宽（双击恢复默认）"></i></span><span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整通道列宽（双击恢复默认）"></i></span><span data-col="dir">方向<i class="col-resizer" data-resize-col="rx:dir" title="拖动调整方向列宽（双击恢复默认）"></i></span><span></span><span data-col="id"><button type="button" id="rxSortId" class="rx-sort" title="按 ID 升序、降序、原顺序切换（仅改变显示）" aria-label="ID：当前为原顺序">ID</button><i class="col-resizer" data-resize-col="rx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name"><button type="button" id="rxSortName" class="rx-sort" title="按名称升序、降序、原顺序切换（仅改变显示）" aria-label="名称：当前为原顺序">名称</button><i class="col-resizer" data-resize-col="rx:name" title="拖动调整名称列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="rx:data" title="拖动调整 Data 列宽（双击恢复自适应）"></i></span></div>
               <div class="rx-list" id="rxList"></div>
             </div>
             <div class="rx-pager hidden" id="rxPager" role="group" aria-label="按 ID 覆盖分页">
@@ -292,19 +292,19 @@
               <span id="rxRange" title="当前范围 / 筛选后的 ID 行数，其他页仍持续更新"></span>
             </div>
           </div>
-          <div class="right-split right-split-v hidden" id="rightSplitV" title="拖动调整 Receive / Transmit 的宽度"></div>
+          <div class="right-split right-split-v hidden" id="rightSplitV" title="拖动调整 接收 / 发送 的宽度"></div>
           <div class="view-cell view-tx" id="viewTransmit">
             <div class="view-head">
               <span class="view-title">发送</span>
-              <span class="view-meta" id="txMeta">0 messages</span>
+              <span class="view-meta" id="txMeta">0 条报文</span>
               <span class="view-actions">
                 <span class="fs-ctl" title="列表字号：默认跟随窗口大小自适应">
-                  <button class="fs-btn" data-font="tx:-" title="减小 Transmit 字号">A−</button>
+                  <button class="fs-btn" data-font="tx:-" title="减小 发送 字号">A−</button>
                   <button class="fs-btn fs-state" data-font="tx:auto" data-fs-label="tx" title="字号随窗口自适应（点击恢复自适应）">自</button>
-                  <button class="fs-btn" data-font="tx:+" title="增大 Transmit 字号">A+</button>
+                  <button class="fs-btn" data-font="tx:+" title="增大 发送 字号">A+</button>
                 </span>
-                <button class="view-btn" data-view-max="transmit" title="最大化：Transmit 占满第三栏">□</button>
-                <button class="view-btn" data-view-min="transmit" title="最小化：Transmit 收到右侧窄栏">—</button>
+                <button class="view-btn" data-view-max="transmit" title="最大化：发送 占满第三栏">□</button>
+                <button class="view-btn" data-view-min="transmit" title="最小化：发送 收到右侧窄栏">—</button>
               </span>
             </div>
             <div class="tx-tools">
@@ -317,19 +317,19 @@
                 <button class="play-btn" id="txSendOnce">发送一次</button>
                 <button class="play-btn" id="txCycle">周期发送</button>
                 <button class="play-btn" id="txStopCycle">停止周期</button>
-                <span class="tx-hint" id="txHint">未连接 Real Bus</span>
+                <span class="tx-hint" id="txHint">未连接总线</span>
               </div>
             <div class="view-body tx-body" id="txBody">
-              <div class="tx-head"><span></span><span><button type="button" class="tx-select-all" id="txSelectAll" title="全选 / 取消全选发送报文" aria-label="全选 / 取消全选发送报文" aria-pressed="false">✓</button></span><span data-col="channel">通道</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">Name<i class="col-resizer" data-resize-col="tx:name" title="拖动调整 Name 列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
+              <div class="tx-head"><span></span><span><button type="button" class="tx-select-all" id="txSelectAll" title="全选 / 取消全选发送报文" aria-label="全选 / 取消全选发送报文" aria-pressed="false">✓</button></span><span data-col="channel">通道</span><span data-col="id">ID<i class="col-resizer" data-resize-col="tx:id" title="拖动调整 ID 列宽（双击恢复默认）"></i></span><span data-col="name">名称<i class="col-resizer" data-resize-col="tx:name" title="拖动调整名称列宽（双击恢复默认）"></i></span><span data-col="data">Data<i class="col-resizer" data-resize-col="tx:period" title="拖动调整 Data / 周期 列宽（双击恢复默认）"></i></span><span data-col="period">周期 ms</span><span data-col="status">发送状态</span><span></span></div>
               <div class="tx-list" id="txList"></div>
             </div>
           </div>
         </div>
       </div>
       <div class="right-rail hidden" id="rightRail">
-        <button class="rr-item hidden" data-view-restore="image" title="展开 Image 视图">波形</button>
-        <button class="rr-item hidden" data-view-restore="receive" title="展开 Receive 视图">接收</button>
-        <button class="rr-item hidden" data-view-restore="transmit" title="展开 Transmit 视图">发送</button>
+        <button class="rr-item hidden" data-view-restore="image" title="展开 波形 视图">波形</button>
+        <button class="rr-item hidden" data-view-restore="receive" title="展开 接收 视图">接收</button>
+        <button class="rr-item hidden" data-view-restore="transmit" title="展开 发送 视图">发送</button>
       </div>
       </div>
     </section>
@@ -350,34 +350,34 @@
     <button id="ascOpen" class="play-btn hidden" aria-haspopup="dialog" title="导出当前冻结会话的全部保留记录">导出 ASC</button>
     <button id="healthToggle" class="play-btn hidden" aria-expanded="false" aria-controls="busHealth">通道健康</button>
     <button type="button" class="play-btn hidden" id="cancelTraceImport" title="取消本次导入，保留当前日志">取消导入</button>
-    <span id="statusFrames">Frames: 0</span>
-    <span id="statusMessages">Messages: 0</span>
-    <span id="statusDb">Database: --</span>
+    <span id="statusFrames">帧数：0</span>
+    <span id="statusMessages">报文：0</span>
+    <span id="statusDb">数据库：--</span>
     <span class="status-spacer"></span>
-    <span id="statusRange">Range: --</span>
-    <span id="statusPlay">Stopped</span>
+    <span id="statusRange">范围：--</span>
+    <span id="statusPlay">已停止</span>
     <button class="play-btn hidden" id="quickStop" title="停止全部通道的周期发送">■ 停止全部周期</button>
   </footer>
 </div>
 
 <dialog id="filterDialog" aria-labelledby="filterHeading">
   <div class="filter-drag" id="filterDrag">
-    <h2 id="filterHeading">Receive Filter<span class="filter-drag-hint"> · 拖动标题栏移动窗口</span></h2>
-    <button class="modal-x" id="filterDialogClose" type="button" title="关闭">×</button>
+    <h2 id="filterHeading">信号筛选<span class="filter-drag-hint"> · 拖动标题栏移动窗口</span></h2>
+    <button class="modal-x" aria-label="关闭" id="filterDialogClose" type="button" title="关闭">×</button>
   </div>
   <div class="filter-bar">
     <div class="dd" id="ddFilterSchemes">
-      <button class="dd-btn" id="filterSchemesBtn" type="button" title="选择已保存的 Filter 方案">
-        <span id="filterSchemesLabel">Filter 方案</span>
+      <button class="dd-btn" id="filterSchemesBtn" type="button" title="选择已保存的 筛选方案">
+        <span id="filterSchemesLabel">筛选方案</span>
         <svg class="dd-caret" viewBox="0 0 10 10" aria-hidden="true"><path d="M2.6 4.1 5 6.5l2.4-2.4"/></svg>
       </button>
       <div class="dd-pop dd-pop-menu hidden" id="filterSchemesPop">
-        <div class="menu-heading">已保存的 Filter 方案</div>
+        <div class="menu-heading">已保存的 筛选方案</div>
         <div id="filterSchemes"></div>
         <button class="dd-item" id="filterSchemesClose" type="button">关闭</button>
       </div>
     </div>
-    <button class="play-btn" id="filterNew" type="button" title="新建一套 Filter 方案">新建</button>
+    <button class="play-btn" id="filterNew" type="button" title="新建一套 筛选方案">新建</button>
     <button class="play-btn" id="filterOverwrite" type="button" title="用当前名称与勾选覆盖选中的方案">覆盖保存</button>
     <span class="filter-bar-note" id="filterActiveNote"></span>
   </div>
@@ -386,14 +386,14 @@
   </label>
   <div class="filter-tree" id="filterTree"></div>
   <div class="filter-foot">
-    <label class="filter-name">方案名称 <input type="text" id="filterName" maxlength="24" placeholder="Filter1" autocomplete="off"></label>
-    <button class="play-btn" id="filterStop" type="button" title="停用 Filter 并恢复显示全部">停用 Filter</button>
+    <label class="filter-name">方案名称 <input type="text" id="filterName" maxlength="24" placeholder="方案1" autocomplete="off"></label>
+    <button class="play-btn" id="filterStop" type="button" title="停用筛选 并恢复显示全部">停用筛选</button>
     <button class="play-btn" id="filterCancel" type="button">取消</button>
-    <button class="play-btn active" id="filterApply" type="button">启动 Filter</button>
+    <button class="play-btn" id="filterApply" type="button">启用筛选</button>
   </div>
 </dialog>
 <dialog id="bookmarkDialog" aria-labelledby="bookmarkTitle">
-  <header><strong id="bookmarkTitle">当前日志书签</strong><button class="play-btn" id="bookmarkClose">关闭</button></header>
+  <header><strong id="bookmarkTitle">当前日志书签</strong><button class="modal-x" aria-label="关闭" id="bookmarkClose" title="关闭">×</button></header>
   <p>每份日志最多 8 个，仅本页有效。点击标签定位波形。</p>
   <form id="bookmarkForm" autocomplete="off">
     <input id="bookmarkLabel" aria-label="书签标签" placeholder="简短标签，最多 24 个字符" maxlength="24" required>
@@ -414,7 +414,7 @@
   </select></label>
   <form method="dialog">
     <span id="convertNote" role="status"></span>
-    <button class="play-btn">关闭</button>
+    <button class="modal-x dialog-close" title="关闭" aria-label="关闭">×</button>
     <button type="button" class="play-btn" id="convertSave">转换并下载</button>
   </form>
 </dialog>
@@ -423,7 +423,7 @@
   <p id="ascScope"></p>
   <p id="ascCounts"></p>
   <p id="ascWarning"></p>
-  <p id="ascLimits">仅支持 Classic CAN 数据帧。含 CAN FD 等不支持的记录时将停止导出。冻结记录不区分远程帧，零长度按数据帧处理。文件含原始报文，仅在本机生成。</p>
+  <p id="ascLimits">仅支持 Classic CAN 数据帧。含 CAN FD 等不支持的记录时将停止导出。已标识的 RTR 远程帧不能导出，旧桥接可能未提供此标志。文件含原始报文，仅在本机生成。</p>
   <form method="dialog">
     <span id="ascNote" role="status"></span>
     <button class="play-btn" autofocus>取消</button>
@@ -436,7 +436,7 @@
   <form method="dialog">
     <span id="summaryNote" role="status"></span>
     <button class="play-btn" type="button" id="summaryCopy">复制摘要</button>
-    <button class="play-btn">关闭</button>
+    <button class="modal-x dialog-close" title="关闭" aria-label="关闭">×</button>
   </form>
 </dialog>
 <input type="file" id="fileDbc" accept=".dbc,.sym" hidden>
@@ -455,7 +455,7 @@
   <div class="modal-box live-box" id="liveBox">
     <div class="modal-head">
       <span>连接实时总线</span>
-      <button class="modal-x" id="liveClose" title="关闭">×</button>
+      <button class="modal-x" aria-label="关闭" id="liveClose" title="关闭">×</button>
     </div>
     <div class="modal-body">
       <div class="modal-hint" id="managerHint">正在检测桥接管理器…</div>
@@ -533,7 +533,7 @@
   <div class="modal-box help-box">
     <div class="modal-head">
       <span>工具说明 · CANoe Like<span class="help-drag-hint"> · 拖动标题栏移动窗口</span></span>
-      <button class="modal-x" id="helpClose" title="关闭（Esc）">×</button>
+      <button class="modal-x" aria-label="关闭" id="helpClose" title="关闭（Esc）">×</button>
     </div>
     <div class="help-search">
       <input type="text" id="helpSearch" aria-label="搜索使用手册" spellcheck="false" autocomplete="off"
@@ -555,22 +555,27 @@
 <script src="live.js"></script>
 <template id="clpTemplate">
 <style>
-*{box-sizing:border-box}:host{display:block;font:14px/1.5 system-ui,sans-serif;color:#22344a;background:#f3f6f9;max-width:1250px;margin:auto;padding:12px}
-section,fieldset{min-width:0;margin:8px 0;padding:12px;background:white;border:1px solid #d5dfe7;border-radius:6px}
-h1,h2{margin:0;font-size:16px}h1{font-size:18px}p{margin:6px 0;color:#4d6175}
-.bar{display:flex;gap:8px;align-items:center;flex-wrap:wrap}
-button,input,select{font:inherit;border:1px solid #afbfca;border-radius:4px;padding:4px 9px;background:white;color:inherit}
-button{cursor:pointer}button:disabled{opacity:.5}button:hover{background:#e8f4fe}
-:focus-visible{outline:3px solid #d97e00;outline-offset:1px}
-#play{background:#135c99;color:white;border-color:transparent}
-#status{overflow-wrap:anywhere;color:#166151}#status.error{color:#a72a20}#seek{width:100%;margin:8px 0;padding:0}
-#pos{font:14px monospace;color:#135c99}#seq{width:8em}
-canvas{width:100%;height:140px;display:block;background:#f5f9fd}
+*{box-sizing:border-box}
+:host{display:block;font:12px/1.5 var(--font);color:var(--text);background:var(--bg);max-width:1250px;margin:auto;padding:4px 10px}
+section,fieldset{min-width:0;margin:8px 0;padding:10px 12px;background:var(--surface);border:1px solid var(--line);border-radius:5px}
+h1,h2{margin:0;font-size:13px;color:var(--heading)}h1{font-size:15px}p{margin:6px 0;color:var(--secondary)}
+.bar{display:flex;gap:6px 8px;align-items:center;flex-wrap:wrap}
+button,input,select{font:inherit;height:28px;border:1px solid var(--border);border-radius:4px;padding:2px 8px;background:var(--surface);color:inherit}
+button{cursor:pointer}button:disabled,select:disabled,input:disabled{opacity:.55;cursor:default}
+button:enabled:hover{background:var(--hover);border-color:var(--accent-border)}
+:focus-visible{outline:2px solid var(--accent);outline-offset:1px}
+#play[aria-pressed=true]{background:var(--accent);color:white;border-color:var(--accent)}
+#status{overflow-wrap:anywhere;color:var(--green)}#seek{width:100%;margin:6px 0;padding:0;accent-color:var(--accent)}
+#pos{font:12px var(--mono);color:var(--accent)}#seq{width:8em}
+canvas{width:100%;height:140px;display:block;background:var(--table-head)}
 #signal{max-width:100%;min-width:0}#dbInfo,#reading{overflow-wrap:anywhere}
 #list{height:clamp(180px,36vh,560px);overflow:auto}
-table{width:100%;border-collapse:collapse;font:13px/1.5 monospace;white-space:nowrap;text-align:left}
-th,td{padding:3px 6px;border-bottom:1px solid #e0e7ed}th{position:sticky;top:0;background:#edf3f8}
-tr[aria-current=true]{background:#cfe9ff}td button{padding:1px 5px;color:#135c99}
+table{width:100%;border-collapse:collapse;font:12px/1.5 var(--mono);white-space:nowrap;text-align:left}
+th,td{padding:3px 6px;border-bottom:1px solid var(--line)}
+th{position:sticky;top:0;background:var(--table-head);color:var(--heading);font:600 12px/17px var(--font)}
+tbody tr:hover{background:var(--hover)}
+tr[aria-current=true]{background:var(--accent-bg)}
+td button{height:24px;padding:1px 5px;color:var(--accent)}
 /* Let Chromium skip cell layout for distant Trace rows without dropping DOM
    rows, keyboard targets or original sequence numbers. */
 @supports (content-visibility:auto) {
@@ -581,8 +586,8 @@ tr[aria-current=true]{background:#cfe9ff}td button{padding:1px 5px;color:#135c99
   tbody tr{content-visibility:auto;height:32px}
 }
 
-#source{overflow-wrap:anywhere;font-size:15px}#status{color:#166151}#coverage{color:#476079}
-#status.error,#spanInfo.error{color:#a72a20}
+#source{overflow-wrap:anywhere;font-size:13px}#coverage{color:var(--secondary);font-size:11px}
+#status.error,#spanInfo.error{color:var(--red)}
 </style>
 <section>
 <div class="bar"><h1>CLP 只读回放</h1><strong id="source"></strong>
@@ -590,7 +595,7 @@ tr[aria-current=true]{background:#cfe9ff}td button{padding:1px 5px;color:#135c99
 <div class="bar"><span id="status" role="status"></span><small id="coverage"></small></div>
 </section>
 <fieldset id="controls" disabled>
-<div class="bar"><button id="play">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button>
+<div class="bar"><button id="play" aria-pressed="false">播放</button><button id="prev">上一帧</button><button id="next">下一帧</button>
 <select id="rate" aria-label="目标播放速度"><option value=".1">0.1×</option><option selected value="1">1×</option><option value="10">10×</option></select>
 <label>原序号 <input type="number" id="seq" min="1" step="1" value="1"></label><button id="go">定位</button>
 <output id="pos"></output></div>

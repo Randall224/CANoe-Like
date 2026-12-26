@@ -175,7 +175,7 @@
   function renderMsgList() {
     var body = $('traceBody'), msgs = state.filteredMsgs;
     var q = $('traceFilter').value.trim().toLowerCase();
-    $('traceCount').textContent = state.db ? msgs.length + ' / ' + state.db.messages.length + ' msgs' : '0 msgs';
+    $('traceCount').textContent = state.db ? msgs.length + ' / ' + state.db.messages.length + ' 条报文' : '0 条报文';
     if (!state.db) { body.innerHTML = '<div class="frame-empty">未加载数据库<br>请点击顶部「导入 DBC/SYM」</div>'; return; }
     if (!msgs.length) { body.innerHTML = '<div class="frame-empty">没有匹配的报文或信号</div>'; return; }
     var html = [], ctx = null, maxNameW = 0;
@@ -316,7 +316,7 @@
       $('selFoot').textContent = '在左栏下拉报文中勾选信号';
       return;
     }
-    $('selMeta').textContent = state.selectedSigs.size + ' signals';
+    $('selMeta').textContent = state.selectedSigs.size + ' 个信号';
     var html = [], idx = 0, t = valueTime();
     state.selectedSigs.forEach(function (item) {
       var f = frameForMsg(item.msg.id, t);
@@ -328,7 +328,7 @@
         '<button class="del-btn" data-del="' + escapeHtml(item.key) + '" title="删除该信号（等同于在左栏取消勾选）" aria-label="删除信号 ' + escapeHtml(signalLabel(item.sig)) + '">×</button></div>' +
         '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + escapeHtml(item.msg.name) + '</div>' +
         '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(cardValue(item.sig, f)) + '</b></span>' +
-        '<span>Min <b>' + escapeHtml(stats.min) + '</b></span><span>Max <b>' + escapeHtml(stats.max) + '</b></span></div></div>');
+        '<span>最小 <b>' + escapeHtml(stats.min) + '</b></span><span>最大 <b>' + escapeHtml(stats.max) + '</b></span></div></div>');
     });
     box.innerHTML = html.join('');
     updateFoot();
@@ -456,7 +456,7 @@
   function addDb(name, db) {
     var entry = {
       name: name, db: db,
-      detail: db.messages.length + ' msgs / ' + db.signals.length + ' signals'
+      detail: db.messages.length + ' 条报文 / ' + db.signals.length + ' 个信号'
     };
     var i = state.dbs.findIndex(function (x) { return x.name === name; });
     if (i >= 0) { state.dbs[i] = entry; state.dbIndex = i; }
@@ -485,8 +485,8 @@
     $('rxList').dataset.mode = '';
     renderReceive(true); renderTx(); updateTxUI();
     $('statusDb').textContent = cur
-      ? 'Database: ' + cur.name + ' (' + cur.detail + ')'
-      : 'Database: --';
+      ? '数据库：' + cur.name + ' (' + cur.detail + ')'
+      : '数据库：--';
     var issues = cur && cur.db.issues || [];
     $('statusDb').title = issues.join('\n');
     if (issues.length) $('statusDb').textContent += ' · ⚠ ' + issues.length + ' 项限制';
@@ -500,7 +500,7 @@
   function addTrace(name, frames, meta) {
     var entry = {
       name: name, frames: frames, meta: meta,
-      detail: frames.length + ' frames · ' + String(meta.format || '').toUpperCase()
+      detail: frames.length + ' 帧 · ' + String(meta.format || '').toUpperCase()
     };
     var i = state.traces.findIndex(function (x) { return x.name === name; });
     if (i >= 0) { state.traces[i] = entry; state.traceIndex = i; }
@@ -527,9 +527,9 @@
       state.frames = []; setTraceChannels([]); buildFrameIndex();
       state.firstTime = state.lastTime = state.time = 0;
       rebuildSeries(); applyFilter(); updatePlot(false); renderSelected();
-      $('beginInfo').textContent = 'Begin: --'; $('endInfo').textContent = 'End: --';
-      $('divInfo').textContent = 'Div: --'; $('statusFrames').textContent = 'Frames: 0';
-      $('statusRange').textContent = 'Range: --';
+      $('beginInfo').textContent = '起点：--'; $('endInfo').textContent = '终点：--';
+      $('divInfo').textContent = '每格：--'; $('statusFrames').textContent = '帧数：0';
+      $('statusRange').textContent = '范围：--';
     }
     // 导入/切换日志后必须重刷右侧列表：否则列表停留在上一份数据（或实时断开时被清空）的状态
     renderReceive(true);
@@ -594,7 +594,7 @@
     $('playControls').classList.toggle('hidden', record);
     var other = $('otherMode');
     var notice = record ? (state.playing ? '回放中' : paused ? '回放暂停' : '') :
-      ({ RECORDING: '● 录制中', PAUSED: '录制暂停', STOPPED: '待导出', BUSY: '录制处理中', FAILED: '录制失败' }[recordState] ||
+      ({ RECORDING: '● 录制中', PAUSED: '录制暂停', STOPPED: '待导出', BUSY: '录制处理中', FAILED: '录制失败', OFF: $('recordStatus').textContent ? '录制未确认' : '' }[recordState] ||
        '');
     other.textContent = notice;
     other.title = !record && notice ? $('recordStatus').textContent : '切回回放';
@@ -603,7 +603,7 @@
   function setPlayingUI(on, pause) {
     paused = !!pause;
     state.playing = on;
-    $('statusPlay').textContent = on ? (state.mode === 'animate' ? 'Animating' : 'Running') : 'Stopped';
+    $('statusPlay').textContent = on ? (state.mode === 'animate' ? '动画播放' : '播放中') : (pause ? '已暂停' : '已停止');
     $('statusPlay').className = on ? 'running' : '';
     var main = $('btnStart');
     main.classList.toggle('playing', on);
@@ -671,7 +671,7 @@
       updateSelectedValues(true);
       renderReceive();
       setPlayingUI(false);
-      $('statusPlay').textContent = 'All data';
+      $('statusPlay').textContent = '全部数据';
       toast('All data 已呈现（' + state.frames.length + ' 帧，无需逐帧回放）');
       return;
     }
@@ -776,7 +776,7 @@
     ['btnStart', 'btnStop', 'btnStep', 'btnAnimate'].forEach(function (id) {
       var b = $(id); if (b) b.disabled = on;
     });
-    $('statusPlay').textContent = on ? 'Live' : 'Stopped';
+    $('statusPlay').textContent = on ? '实时' : '已停止';
     $('statusPlay').classList.toggle('running', on);
     var rb = $('btnRealBus');
     if (rb) {
@@ -1245,7 +1245,13 @@
 
   var recordReady = false, recordState = 'OFF';
   var historyKey = 'canoe.asc.exports.v1', exportsList = [];
+  function updateHistoryButton() {
+    var btn = $('historyButton');
+    btn.disabled = !recordReady && !exportsList.length;
+    btn.title = btn.disabled ? recordHint : '查看本机导出记录';
+  }
   function displayExports() {
+    updateHistoryButton();
     $('historyList').innerHTML = exportsList.map(function (item, index) {
       return '<button class="dd-item" data-copy-export="' + index + '" title="' + escapeHtml(item.path) +
         '"><span><b>' + escapeHtml(item.path.split(/[\\/]/).pop()) + '</b><small>' +
@@ -1264,8 +1270,7 @@
     $('recordStop').title = recordReady ? '停止录制' : recordHint;
     $('recordExport').disabled = !recordReady || phase !== 'STOPPED';
     $('recordExport').title = recordReady ? '停止录制后，在桥接电脑上选择另存为位置' : recordHint;
-    $('historyButton').disabled = !recordReady;
-    $('historyButton').title = recordReady ? '查看本机导出记录' : recordHint;
+    updateHistoryButton();
     $('recordControls').classList.toggle('record-unavailable', !recordReady);
     // Disabled buttons swallow hover in some browsers; the bar itself
     // carries the title and CSS lets pointer events fall through to it.
@@ -1827,7 +1832,7 @@
     var entry = { name: name, frames: frames,
       meta: { format: 'live', labels: state.live.channels.map(function (c) { return c.label; }),
         selected: selected ? selected.index + 1 : null, trimmed: trimmed },
-      detail: frames.length + ' frames · LIVE' + (trimmed ? ' · 会话截断 ' + trimmed : '') };
+      detail: frames.length + ' 帧 · 实时' + (trimmed ? ' · 会话截断 ' + trimmed : '') };
     state.traces.push(entry);
     state.traceIndex = state.traces.length - 1;
     state.live.session = [];
@@ -1967,7 +1972,7 @@
       state.frames = []; state.framesById = new Map();
       state.allSeries = []; state.activeSeries = [];
       view.setData([], false);
-      $('statusFrames').textContent = 'Frames: 0';
+      $('statusFrames').textContent = '帧数：0';
     }
     setLiveUI(false);
     if (!kept) updateRxChannelInfo([], []);
@@ -2104,9 +2109,9 @@
     view.scheduleRender();
     renderSelected();
     renderReceive();
-    $('beginInfo').textContent = 'Begin: ' + view.viewStart.toFixed(3);
-    $('endInfo').textContent = 'End: ' + view.viewEnd.toFixed(3);
-    $('divInfo').textContent = 'Div: ' + (win / 10).toFixed(3) + ' s';
+    $('beginInfo').textContent = '起点：' + view.viewStart.toFixed(3);
+    $('endInfo').textContent = '终点：' + view.viewEnd.toFixed(3);
+    $('divInfo').textContent = '每格：' + (win / 10).toFixed(3) + ' s';
     $('statusRange').textContent = 'Window: ' + win + ' s';
   }
 
@@ -2273,15 +2278,15 @@
     rebuildSeries();
     $('traceFilter').value = ''; applyFilter();
     updatePlot(false); renderSelected();
-    $('beginInfo').textContent = 'Begin: ' + state.firstTime.toFixed(6);
-    $('endInfo').textContent = 'End: ' + state.lastTime.toFixed(6);
-    $('divInfo').textContent = 'Div: ' + ((state.lastTime - state.firstTime) / 10).toFixed(3) + ' s';
-    $('statusFrames').textContent = 'Frames: ' + frames.length +
+    $('beginInfo').textContent = '起点：' + state.firstTime.toFixed(6);
+    $('endInfo').textContent = '终点：' + state.lastTime.toFixed(6);
+    $('divInfo').textContent = '每格：' + ((state.lastTime - state.firstTime) / 10).toFixed(3) + ' s';
+    $('statusFrames').textContent = '帧数：' + frames.length +
       (state.frozenMeta && state.frozenMeta.trimmed ? ' · 会话截断 ' + state.frozenMeta.trimmed : '');
     $('statusFrames').title = '';
     $('statusFrames').classList.toggle('status-warn', !!(state.frozenMeta && state.frozenMeta.trimmed));
-    $('statusMessages').textContent = 'DBC msgs: ' + (state.db ? state.db.messages.length : 0);
-    $('statusRange').textContent = 'Range: ' + state.firstTime.toFixed(2) + ' – ' + state.lastTime.toFixed(2) + ' s';
+    $('statusMessages').textContent = '报文：' + (state.db ? state.db.messages.length : 0);
+    $('statusRange').textContent = '范围：' + state.firstTime.toFixed(2) + ' – ' + state.lastTime.toFixed(2) + ' s';
   }
   function makeDemo() {
     var dbcText = [
@@ -2336,13 +2341,13 @@
       '普通日志导入前后都可勾选信号，波形按已选列表排列。信号不在当前复用分支或帧长不符时，信号卡显示 --。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
     { cat: '回放与分析', title: '从接收列表定位原始帧', keys: 'trace receive 跳转 书签', body:
       '即使没有启动录制，正常断开后也可回放当前会话最近最多 30 万帧的临时缓存，刷新页面即丢失。<br>检查单次变化时用逐帧列表，查看各 ID 最新值时用按 ID 覆盖。「布局 → 列表跟随播放」控制滚动。普通离线日志或断开后的冻结记录可从逐帧行定位波形，用书签回到具体记录。「A → 逐帧」定位信号通道上不晚于游标 A 的最后一帧。切换数据源后书签不沿用。' },
-    { cat: '回放与分析', title: '用 Filter 只看指定信号的值', keys: 'filter 过滤 筛选 方案 信号值 receive', body:
-      '<b>Filter 只影响「接收」列表</b>（离线回放与实时总线都可用），不改波形、中栏卡片、书签或导出的 ASC。<br>' +
-      '① 点「接收」标题栏的 <b>Filter</b> 打开管理窗口：拖动标题栏可移动窗口，拖右下角可调整大小；<br>' +
+    { cat: '回放与分析', title: '用 信号筛选只看指定信号的值', keys: 'filter 过滤 筛选 方案 信号值 receive', body:
+      '<b>信号筛选只影响「接收」列表</b>（离线回放与实时总线都可用），不改波形、中栏卡片、书签或导出的 ASC。<br>' +
+      '① 点「接收」标题栏的 <b>信号筛选</b> 打开管理窗口：拖动标题栏可移动窗口，拖右下角可调整大小；<br>' +
       '② 报文默认折叠，点 <code>▸</code> 展开信号（竖排、带 DBC 注释，鼠标停在信号名上可看长度、起始位、字节序、因子/偏移与范围）；搜索框按 ID / 报文名 / 信号名过滤，命中信号时自动展开并高亮，<code>×</code> 清空；<br>' +
-      '③ 勾选需要的信号，填方案名（如 <code>Filter1</code>），点 <b>启动 Filter</b>：接收列表变为一行一个 <code>Time / 通道 / 信号 = 值</code>（如 <code>SON_FuelLevel_D = OFF (0)</code>），点时间仍可定位波形；Time / 通道 两列可拖动表头分隔线调宽（双击恢复默认）；<br>' +
-      '④ 可保存多套方案，在 <b>Filter 方案 ▾</b> 下拉中点选即切换启用，每项末尾 <code>×</code> 删除；<b>新建</b> 清空勾选建新方案，<b>覆盖保存</b> 把当前勾选与名称写回下拉选中的方案；<br>' +
-      '⑤ 点 <b>停用 Filter</b> 或 Filter 按钮旁的 <code>×</code> 恢复显示全部报文，已保存方案不删。方案存在浏览器本标签页，刷新保留、关闭标签页清除。' },
+      '③ 勾选需要的信号，填方案名（如 <code>方案1</code>），点 <b>启用筛选</b>：接收列表变为一行一个 <code>时间 / 通道 / 信号 = 值</code>（如 <code>SON_FuelLevel_D = OFF (0)</code>），点时间仍可定位波形；时间 / 通道 两列可拖动表头分隔线调宽（双击恢复默认）；<br>' +
+      '④ 可保存多套方案，在 <b>筛选方案 ▾</b> 下拉中点选即切换启用，每项末尾 <code>×</code> 删除；<b>新建</b> 清空勾选建新方案，<b>覆盖保存</b> 把当前勾选与名称写回下拉选中的方案；<br>' +
+      '⑤ 点 <b>停用筛选</b> 或 信号筛选 按钮旁的 <code>×</code> 恢复显示全部报文，已保存方案不删。方案存在浏览器本标签页，刷新保留、关闭标签页清除。' },
     { cat: '总线与收发', title: '连接双通道，检查接收', keys: 'live 实时 RX demo', body:
       '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。断开后可在本页重新连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
@@ -2350,7 +2355,7 @@
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
       '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后，在常驻栏左端切到「录制」再点「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
     { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
-      '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖。取消或停录后导出写入失败，请保持连接，排除问题后重试。断开后无法恢复未导出的暂存段。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。新版桥接会标出 RTR 远程帧，含 RTR 的缓存不能导出 ASC。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
+      '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖。取消或停录后导出写入失败，请保持连接，排除问题后重试。断开后无法恢复未导出的暂存段。<br>看到「已保存 ASC」后可开始新录制。断开或刷新后，在同一本机页面切到「录制」，仍可点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。新版桥接会标出 RTR 远程帧，含 RTR 的缓存不能导出 ASC。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
     { cat: '日志转换', title: '互转 ASC、PCAN TRC 与 candump LOG', keys: '格式转换 转档 convert', body:
       '打开 <b>帮助 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。自动识别 TRC 1.0–1.3、2.0、2.1、3.0 及列结构明确的旧版。无总线列按通道 1，1.0 缺方向需确认按 Rx 写出。<br>选择 PCAN TRC 后可切换输出版本（默认 2.1）。1.1 和 2.0 只能保存通道 1，1.1 要求时间为 0.1 毫秒的整数倍。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。若 ASC 文件头的进制或时间基准冲突，请先拆分文件。' },
     { cat: '日志转换', title: '核对时间和方向', body:
@@ -2976,6 +2981,12 @@
       openLiveDialog();
     };
     bindLiveDialogResize();
+    if (!onCloudPage()) {
+      var link = $('bridgeDownload');
+      link.href = 'https://canoe-like.pages.dev/bridge.zip';
+      link.title = '从正式站点下载桥接程序（需要联网）';
+      link.rel = 'noreferrer';
+    }
     $('liveClose').onclick = closeLiveDialog;
     $('liveDialog').addEventListener('mousedown', function (e) {
       if (e.target.id === 'liveDialog') closeLiveDialog();
@@ -3275,8 +3286,8 @@
     }
     function nextFilterName() {
       var n = 1;
-      while (rxFilterScheme('Filter' + n)) n++;
-      return 'Filter' + n;
+      while (rxFilterScheme('方案' + n)) n++;
+      return '方案' + n;
     }
     function buildFilterSigs() {
       filterSigs = new Map();
@@ -3302,8 +3313,8 @@
     function syncFilterUI() {
       var on = !!rxFilter.active, btn = $('rxFilter'), off = $('rxFilterOff');
       btn.classList.toggle('active', on);
-      btn.textContent = on ? 'Filter ▾ ' + rxFilter.active : 'Filter';
-      btn.title = on ? 'Filter 已启用（' + rxFilter.active + '）：点击管理方案' : 'Filter：保存多套方案，只显示选中信号的值';
+      btn.textContent = on ? '信号筛选 ▾ ' + rxFilter.active : '信号筛选';
+      btn.title = on ? '信号筛选已启用（' + rxFilter.active + '）：点击管理方案' : '信号筛选：保存多套方案，只显示选中信号的值';
       off.classList.toggle('hidden', !on);
       $('rxOverwriteWrap').classList.toggle('hidden', on);
       $('rxPager').classList.add('hidden');
@@ -3317,8 +3328,8 @@
             if (!rxFilterHeadOriginal) rxFilterHeadOriginal = Array.prototype.slice.call(head.childNodes);
             head.classList.add('rx-head-filter');
             head.innerHTML =
-              '<span data-col="time">Time<i class="col-resizer" data-resize-col="rx:time" title="拖动调整 Time 列宽（双击恢复默认）"></i></span>' +
-              '<span data-col="channel">通道<i class="col-resize-col="rx:channel" title="拖动调整 通道 列宽（双击恢复默认）"></i></span>' +
+              '<span data-col="time">时间<i class="col-resizer" data-resize-col="rx:time" title="拖动调整时间列宽（双击恢复默认）"></i></span>' +
+              '<span data-col="channel">通道<i class="col-resizer" data-resize-col="rx:channel" title="拖动调整 通道 列宽（双击恢复默认）"></i></span>' +
               '<span>信号 = 值</span>';
           }
         } else if (rxFilterHeadOriginal && head.classList.contains('rx-head-filter')) {
@@ -3336,10 +3347,10 @@
       var box = $('filterSchemes');
       if (!rxFilter.schemes.length) {
         box.innerHTML = '<div class="dd-item" style="color:#8899a8;cursor:default">暂无已保存方案</div>';
-        $('filterSchemesLabel').textContent = 'Filter 方案';
+        $('filterSchemesLabel').textContent = '筛选方案';
         return;
       }
-      $('filterSchemesLabel').textContent = (rxFilter.active ? rxFilter.active : 'Filter 方案') + ' (' + rxFilter.schemes.length + ')';
+      $('filterSchemesLabel').textContent = (rxFilter.active ? rxFilter.active : '筛选方案') + ' (' + rxFilter.schemes.length + ')';
       box.innerHTML = rxFilter.schemes.map(function (s) {
         var mark = s.name === rxFilter.active ? '启用中' : (s.name === rxFilter.selected ? '✓' : '');
         return '<div class="dd-item filter-scheme-item" data-filter-name="' + escapeHtml(s.name) + '">' +
@@ -3417,7 +3428,7 @@
       saveRxFilterStore();
       syncFilterUI();
       renderReceive(true);
-      toast('已停用 Filter，Receive 恢复显示全部');
+      toast('已停用筛选，接收列表恢复显示全部');
     }
     $('rxFilter').onclick = function () {
       var sch = (rxFilter.selected && rxFilterScheme(rxFilter.selected)) ||
@@ -3513,7 +3524,7 @@
       renderFilterSchemes();
       renderReceive(true);
       closeFilterSchemesMenu();
-      toast('已切换到 Filter「' + name + '」');
+      toast('已切换到筛选方案「' + name + '」');
     };
     $('filterNew').onclick = function () {
       filterChecked = new Set();
@@ -3551,7 +3562,7 @@
       syncFilterUI();
       $('filterDialog').close();
       renderReceive(true);
-      toast('已启动 Filter「' + name + '」：Receive 只显示所选信号的值');
+      toast('已启用筛选「' + name + '」：接收列表只显示所选信号的值');
     };
     // 拖动标题栏移动 Filter 弹窗（与右下角 resize 共存）
     (function () {
@@ -3879,7 +3890,7 @@
       renderReceive(true);
       if (rxSort || !$('rxFollow').checked) $('rxBody').scrollTop = 0;
     }
-    [['Id', 'ID'], ['Name', 'Name']].forEach(function (pair) {
+    [['Id', 'ID'], ['Name', '名称']].forEach(function (pair) {
       var button = $('rxSort' + pair[0]), key = pair[0].toLowerCase();
       var asc = rxSort === key + '-asc', desc = rxSort === key + '-desc';
       button.classList.toggle('active', asc || desc);
@@ -4137,8 +4148,8 @@
         totalRx += ch.rxSeen; totalTx += ch.txSeen;
       });
       var prefix = rxFilter.active ? list.querySelectorAll('.rx-row').length + ' 个信号值' :
-        rxOverwrite ? rxOrder.length + ' IDs' : list.querySelectorAll('.rx-row').length + ' 行';
-      if (selected && !rxFilter.active) prefix = selected.label + (rxPageCache ? ' · ' + rxPageCache.total + ' IDs' : '');
+        rxOverwrite ? rxOrder.length + ' 个 ID' : list.querySelectorAll('.rx-row').length + ' 行';
+      if (selected && !rxFilter.active) prefix = selected.label + (rxPageCache ? ' · ' + rxPageCache.total + ' 个 ID' : '');
       $('rxMeta').textContent = prefix + ' ｜ 缓冲 RX ' + rx + ' · TX ' + tx +
         ' ｜ 累计 RX ' + totalRx + ' · TX ' + totalTx;
       $('rxMeta').title = '按所选通道统计页面收到的记录。缓冲最多额外保留窗口前 5 秒，受 20 万帧上限约束。累计从连接开始计算。';
@@ -4222,11 +4233,11 @@
       rxFilterRender.rows = list.children.length;
     }
     var shown = list.querySelectorAll('.rx-row-filter').length;
-    $('rxMeta').textContent = shown + ' 个信号值 / ' + end + ' frames' +
+    $('rxMeta').textContent = shown + ' 个信号值 / ' + end + ' 帧' +
       (rxFilter.active ? ' · ' + rxFilter.active : '') +
       (!state.live.on && shown ? ' · 点击时间定位波形' : '');
     if (!shown) {
-      list.innerHTML = '<div class="rx-empty">当前 Filter 没有匹配的信号值<br>点 Filter 修改勾选，或停用 Filter 显示全部</div>';
+      list.innerHTML = '<div class="rx-empty">当前 信号筛选 没有匹配的信号值<br>点 信号筛选 修改勾选，或停用筛选 显示全部</div>';
     } else if (!rxSort && $('rxFollow').checked) {
       $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
     }
@@ -4269,9 +4280,9 @@
     }
     var shown = list.children.length;
     var shownTx = list.querySelectorAll ? list.querySelectorAll('.rx-row[data-dir="Tx"]').length : 0;
-    $('rxMeta').textContent = shown + ' / ' + end + ' frames' + (!state.live.on && shown ? ' · 点击时间定位波形' : '') + (shownTx ? ' · TX ' + shownTx : '');
+    $('rxMeta').textContent = shown + ' / ' + end + ' 帧' + (!state.live.on && shown ? ' · 点击时间定位波形' : '') + (shownTx ? ' · TX ' + shownTx : '');
     if (!shown) {
-      list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
+      list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接总线</div>';
     } else if (!rxSort && $('rxFollow').checked) {
       $('rxBody').scrollTop = $('rxBody').scrollHeight;   // 滚动容器是 rxBody，rxList 本身不滚
     }
@@ -4327,7 +4338,7 @@
         $('rxPage').selectedIndex = rxPageIndex;
         $('rxPrev').disabled = !start;
         $('rxNext').disabled = start + RX_PAGE_SIZE >= cache.total;
-        $('rxRange').textContent = (start + 1) + '–' + (start + cache.page.length) + ' / ' + cache.total + ' IDs';
+        $('rxRange').textContent = (start + 1) + '–' + (start + cache.page.length) + ' / ' + cache.total + ' 个 ID';
       }
     }
     return cache.page;
@@ -4375,10 +4386,10 @@
       rxLatest.set(key, f);
     }
     rxScanIndex = end;
-    $('rxMeta').textContent = rxOrder.length + ' IDs / ' + end + ' frames' +
+    $('rxMeta').textContent = rxOrder.length + ' 个 ID / ' + end + ' 帧' +
       (rxTxTotal ? ' · TX ' + rxTxTotal : '');
     if (!rxOrder.length) {
-      list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接 Real Bus</div>';
+      list.innerHTML = '<div class="rx-empty">暂无接收帧<br>导入日志后播放，或连接总线</div>';
       return;
     }
     var empty = list.querySelector('.rx-empty');
@@ -4897,7 +4908,7 @@
       return (full ? 'demo / ' + chan.channel : chan.label) + ' 模拟（不上物理总线）';
     }
     var d = deviceById(chan.interface);
-    var label = (d && d.label) || chan.interface || 'Real Bus';
+    var label = (d && d.label) || chan.interface || '总线';
     label += ' / ' + (full && chan.channel ? chan.channel : chan.label);
     if (chan.bitrate) label += ' @ ' + txBitrateText(chan.bitrate);
     else if (chan.interface === 'socketcan') label += '（波特率由系统配置）';
@@ -4953,7 +4964,7 @@
     var hint = $('txHint');
     if (!hint) return;
     if (!state.live.on) {
-      hint.title = hint.textContent = '未连接 Real Bus：发送已禁用';
+      hint.title = hint.textContent = '未连接总线：发送已禁用';
       hint.style.color = '#999';
       return;
     }
@@ -5143,7 +5154,7 @@
   function renderTx() {
     txSaveSoon();   // every structural change re-renders; typing hooks save too
     var list = $('txList'), rows = state.tx.rows;
-    $('txMeta').textContent = rows.length + ' messages';
+    $('txMeta').textContent = rows.length + ' 条报文';
     txSyncSelectAll();
     if (!rows.length) {
       list.innerHTML = '<div class="tx-empty">还没有发送报文。<br>点「添加」新建一行，填 ID / Data / 周期；ID 在 DBC 中时可展开按信号名赋值。<br>发送配置会自动保存在本机浏览器，刷新后恢复。</div>';
@@ -5344,8 +5355,8 @@
     }
     if (!rows.length) { toast('没有启用的发送报文', true); return; }
     if (!state.live.on) {
-      rows.forEach(function (r) { txMarkError(r.row, '未连接 Real Bus，未发送'); });
-      toast('未连接 Real Bus，发送已禁用', true);
+      rows.forEach(function (r) { txMarkError(r.row, '未连接总线，未发送'); });
+      toast('未连接总线，发送已禁用', true);
       return;
     }
     var n = 0;
@@ -5389,7 +5400,7 @@
       toast('周期发送已在运行：' + state.tx.cycle.size + ' 条');
       return;
     }
-    if (!state.live.on) { toast('未连接 Real Bus，不能周期发送', true); return; }
+    if (!state.live.on) { toast('未连接总线，不能周期发送', true); return; }
     if (!state.live.link || !state.live.link.supportsCycle) {
       state.tx.rows.forEach(function (row) {
         if (row.enabled) txMarkError(row, '桥接不支持周期发送，请更新 bridge.zip');

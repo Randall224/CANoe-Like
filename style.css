@@ -3,6 +3,8 @@
   --text: #242424; --muted: #6b6b6b; --accent: #0a6ebd; --accent-bg: #e5f1fb;
   --accent-border: #7fb4dc; --green: #2b7a2b; --red: #c62828; --amber: #b06b00;
   --font: "Segoe UI", "Microsoft YaHei", "PingFang SC", Arial, sans-serif;
+  --heading: #364f68; --secondary: #52667b; --line: #d5dfe9;
+  --table-head: #f3f7fb; --hover: #f1f7fd;
   --mono: Consolas, "Courier New", monospace;
 }
 * { box-sizing: border-box; }
@@ -704,12 +706,12 @@ body.focus-mode .fit-only { display: inline-flex; }
 }
 .status-spacer { flex: 1; }
 #statusFrames.status-warn { color: var(--red); font-weight: 600; }
-#statusPlay { color: var(--red); font-weight: 600; }
+#statusPlay { color: var(--secondary); font-weight: 600; }
 #statusPlay.running { color: var(--green); }
 
 .toast {
   position: absolute; left: 50%; bottom: 46px; transform: translateX(-50%);
-  background: #333; color: #fff; padding: 8px 16px; border-radius: 4px; font-size: 12px;
+  background: #243f59; color: #fff; padding: 8px 14px; border-radius: 5px; font-size: 12px; max-width: 92vw; overflow-wrap: anywhere;
   z-index: 60; box-shadow: 0 2px 8px rgba(0,0,0,.2);
 }
 .toast.err { background: var(--red); }
@@ -852,7 +854,8 @@ body.focus-mode .fit-only { display: inline-flex; }
 :root { --border: #d3dce5; --border-strong: #b9c8d6; --accent: #0869af; --muted: #51647a; }
 .titlebar :is(.tb-views, .top-btn, .dd-btn, .brand) { height: 28px; }
 .titlebar .file-chip { height: 28px; }
-.bus-btn:not(.active) { color: #045e96; border-color: #7caacb; background: #eef7ff; }
+.bus-btn:not(.active) { color: var(--heading); border-color: var(--border); background: var(--surface); }
+.bus-btn:not(.active):hover { background: var(--hover); border-color: var(--accent-border); }
 .bus-btn:not(.active) .ico { color: inherit; }
 .playbar { min-height: 39px; background: #f1f5fa; }
 .replay-label { color: #435a70; margin-right: 5px; }
@@ -931,9 +934,9 @@ body .view-switch.active:focus-visible { outline-color: white; }
 #ascWarning, #ascNote { color: var(--red); }
 #ascLimits { color: #425970; }
 #convertDialog button, #ascDialog button { flex: none; }
-#convertDialog, #ascDialog, #summaryDialog { width: min(640px, 92vw); border: 1px solid var(--border); border-radius: 9px; padding: 18px; color: #193d5e; margin: auto; }
+#convertDialog, #ascDialog, #summaryDialog { width: min(640px, 92vw); border: 1px solid var(--border); border-radius: 8px; padding: 16px; color: #193d5e; margin: auto; }
 #convertDialog::backdrop, #ascDialog::backdrop, #summaryDialog::backdrop { background: rgb(17 40 66 / 35%); }
-#convertHeading, #ascHeading, #summaryHeading { font-size: 16px; margin: 0 0 12px; }
+#convertHeading, #ascHeading, #summaryHeading { font-size: 15px; margin: 0 28px 12px 0; }
 #summaryText { width: 100%; height: min(280px, 50vh); font: 13px/1.7 var(--font); color: inherit; background: #f5f8fb; padding: 12px; border: 1px solid var(--border); resize: vertical; }
 #convertDialog form, #ascDialog form, #summaryDialog form { margin-top: 12px; display: flex; align-items: center; gap: 8px; }
 #convertNote, #ascNote, #summaryNote { flex: 1; }
@@ -951,7 +954,7 @@ body .view-switch.active:focus-visible { outline-color: white; }
 #bookmarkTitle { font-size: 15px; }
 #bookmarkDialog p { margin: 10px 0; color: #52667b; overflow-wrap: anywhere; }
 #bookmarkLabel { flex: 1; min-width: 0; border: 1px solid var(--border-strong); border-radius: 4px; padding: 7px; }
-#bookmarkSave { background: #523493; color: white; min-height: 30px; }
+#bookmarkSave { background: var(--accent); color: white; }
 #bookmarkList { list-style: none; margin: 0; padding: 0; }
 #bookmarkList li { border-top: 1px solid var(--border); padding: 4px 0; }
 #bookmarkList button { background: transparent; border: none; padding: 6px; border-radius: 4px; color: #52667b; }
@@ -1000,7 +1003,7 @@ body .view-switch.active:focus-visible { outline-color: white; }
 }
 .view-head .view-actions { gap: 4px 6px; }
 .view-recv .view-action-sep { display: none; }
-.view-head .view-btn.rx-clear { width: auto; }
+.view-head .view-btn.rx-clear { width: auto; height: 25px; border-radius: 4px; }
 .view-head .view-actions input[type=number] { height: 21px; }
 body button:is(.view-btn, .rx-sort, .rx-toggle, .trace-link):focus-visible {
   outline-offset: -2px; outline-color: #064d87;
@@ -1009,7 +1012,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 
 /* 信号读数与接收行 */
 .sel-signals { background: #f5f8fc; }
-.sel-sig-card { border-color: #cad7e3; border-radius: 5px; }
+.sel-sig-card { border-color: var(--line); border-radius: 5px; }
 .sel-sig-top .nm { font-size: 12px; color: #173850; }
 .sel-sig-top .nm i { height: 12px; }
 .sel-sig-src, .sel-sig-stats, .sig-cmt, .frame-table-head { color: #55697d; }
@@ -1020,7 +1023,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .sig-pick-row:has(input:checked) { color: #114b75; background: #e6f3ff; }
 .sig-pick-row:focus-within { box-shadow: inset 3px 0 var(--accent); }
 .frame-row.viewed { background: #fff1ce; box-shadow: inset 3px 0 #dd9523; }
-.rx-head { color: #364f68; background: #f3f7fb; font-weight: 600; }
+.rx-head, .tx-head { min-height: 24px; color: var(--heading); background: var(--table-head); font-weight: 600; border-color: var(--line); }
 .rx-list:not([data-rx-sort]) > .rx-row:not(.rx-row-tx):nth-child(even) { background: #f7fafd; }
 .rx-row:focus-within .rx-main, .rx-main:hover { background: #e6f2fe; }
 .rx-data { color: #192f45; }
@@ -1124,6 +1127,7 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 .help-body li + li { margin-top: 4px; }
 
 /* Receive Filter 管理对话框（界面预览） */
+.rx-filter-btn { max-width: 150px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rx-filter-btn, .rx-filter-off { padding: 1px 7px; font-size: 11px; }
 .rx-filter-btn.active { background: var(--accent-bg); border-color: var(--accent); color: var(--accent); font-weight: 600; }
 .rx-filter-off { padding: 1px 5px; color: #8a4b4b; border-color: #e3c2c2; }
@@ -1185,3 +1189,21 @@ body .view-switch.minimized:focus-visible { outline-color: #174f7e; }
 @media (max-width: 1080px) {
   #filterDialog { padding: 11px 12px; gap: 7px; }
 }
+
+
+/* Shared workspace controls, including the native dialogs. */
+.titlebar .ico { width: 14px; height: 14px; stroke-width: 1.5; }
+.dd-item:enabled:hover, .dd-item[href]:hover { background: var(--hover); }
+.play-btn .ic { display: inline-block; min-width: 12px; text-align: center; line-height: 1; }
+.sel-sig-card:hover { border-color: var(--accent-border); }
+.rx-empty, .tx-empty, .panel-meta, .view-meta { color: var(--secondary); }
+.modal-head, .filter-drag h2, dialog h2, #bookmarkTitle { color: var(--heading); font-size: 15px; font-weight: 600; }
+.modal-box, #bookmarkDialog, #filterDialog { border-radius: 8px; border-color: var(--line); }
+.modal-x { width: 26px; height: 26px; flex: none; padding: 0; border-radius: 4px; color: var(--secondary); }
+.modal-x:hover { background: var(--accent-bg); }
+.dialog-close { position: absolute; right: 12px; top: 12px; }
+dialog .play-btn { min-height: 26px; border-radius: 4px; }
+#filterApply, #bookmarkSave, #convertSave, #ascSave, #summaryCopy { background: var(--accent); color: white; border-color: var(--accent); }
+:is(#filterApply,#bookmarkSave,#convertSave,#ascSave,#summaryCopy):enabled:hover { background: #085b9c; }
+dialog button:disabled { opacity: .55; cursor: default; }
+#historyButton:enabled { cursor: pointer; }

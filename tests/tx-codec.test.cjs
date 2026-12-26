@@ -2036,7 +2036,7 @@ test('Clear floor from another source does not blank Filter on an imported log',
   api.state.frames = log;
   filter.renderReceive(true);
   assert.equal(list.querySelectorAll('.rx-row-filter').length, 5);
-  assert.match(meta.textContent, /^5 个信号值 \/ 5 frames/);
+  assert.match(meta.textContent, /^5 个信号值 \/ 5 帧/);
   filter.setFloor(3, log);           // Same source: the floor still applies.
   filter.renderReceive(true);
   assert.deepEqual(list.querySelectorAll('.rx-row-filter').map(r => Number(r.dataset.fi)), [3, 4]);
@@ -2052,7 +2052,7 @@ test('playback seek backwards drops Filter rows past the new end', () => {
   api.state.stepIndex = 3;
   filter.renderReceive();
   assert.equal(list.querySelectorAll('.rx-row-filter').length, 4);
-  assert.match(meta.textContent, /^4 个信号值 \/ 4 frames/);
+  assert.match(meta.textContent, /^4 个信号值 \/ 4 帧/);
   api.state.stepIndex = 6;
   filter.renderReceive();
   assert.equal(list.querySelectorAll('.rx-row-filter').length, 7);
@@ -2106,6 +2106,7 @@ test('toggling Filter preserves the ID/Name sort buttons and their handlers', ()
   filter.filter.active = 'F1';
   filter.syncFilterUI();
   assert.ok(head.classList.contains('rx-head-filter'));
+  assert.match(head.innerHTML, /class="col-resizer" data-resize-col="rx:channel"/);
   assert.ok(!head.children.includes(idSpan));
   filter.filter.active = '';
   filter.syncFilterUI();
