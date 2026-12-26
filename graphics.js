@@ -308,7 +308,7 @@
       if (!isFinite(min)) { min = 0; max = 1; }
       var flat = Math.abs(max - min) < 1e-9;   // Center constant signals.
       return {
-        name: sr.name, sig: sr.sig, points: sr.points,
+        get name() { return sr.name; }, sig: sr.sig, points: sr.points,
         color: sr.color || PALETTE[i % PALETTE.length],
         dataMin: min, dataMax: max, rawMin: min, rawMax: max, flat: flat,
         min: min, max: max, cat: null

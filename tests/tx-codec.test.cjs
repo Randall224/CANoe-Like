@@ -2374,3 +2374,23 @@ test('DBC and SYM templates retain decimal source literals through wide edits', 
   assert.throws(()=>P.encodeSignal(big,'184467440737095516.16',max),/超出/);
   assert.deepEqual(max,Array(8).fill(255));
 });
+
+test('blocked TX row keeps the failed definition and reformats its reason on locale change', () => {
+  const { api } = appHarness();
+  const bad = P.parseDatabase('BO_ 291 Pair: 1 Node\n SG_ Broken : 8|8@1+ (1,0) [0|255] "" Node\n', 'bad.dbc');
+  api.state.msgById.set(291, bad.messages[0]);
+  const r = row('291', 'AA');
+  api.state.tx.rows = [r];
+  api.txSendOnce();
+  const zh = api.txStatusInfo(r).text;
+  assert.match(zh, /DBC 信号位置/);
+  try {
+    codec.L10n.set('en');
+    assert.match(api.txStatusInfo(r).text, /Invalid DBC position/);
+    assert.doesNotMatch(api.txStatusInfo(r).title, /[\u4e00-\u9fff]/);
+    assert.equal(r.txStat.count, 0);
+  } finally {
+    codec.L10n.set('zh-CN');
+  }
+  assert.equal(api.txStatusInfo(r).text, zh);
+});

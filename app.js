@@ -42,7 +42,8 @@
   function signalLabel(sig) { return sig.label || sig.name; }
   function sigKey(msgId, name) { return msgId + '|' + name; }
   function toast(msg, isErr) {
-    var el = $('toast'); el.textContent = msg; el.className = 'toast' + (isErr ? ' err' : '');
+    toast.format = typeof msg === 'function' ? msg : null;
+    var el = $('toast'); el.textContent = toast.format ? toast.format() : msg; el.className = 'toast' + (isErr ? ' err' : '');
     clearTimeout(toast._t); toast._t = setTimeout(function () { el.classList.add('hidden'); }, 2800);
   }
   function hexId(id) { return Parsers.idText(id); }
@@ -419,7 +420,7 @@
     state.selectedSigs.forEach(function (item) {
       var color = PALETTE[idx++ % PALETTE.length];
       var sr = bySignal.get(item.sig);
-      if (item.visible && sr) state.activeSeries.push({ name: sr.name, sig: sr.sig, points: sr.points, color: color });
+      if (item.visible && sr) state.activeSeries.push({ get name() { return sr.name; }, sig: sr.sig, points: sr.points, color: color });
     });
     view.hasData = state.frames.length > 0;
     view.emptyText = state.frames.length
@@ -4495,24 +4496,28 @@
     if (parts.length > 8 || parts.some(function (x) { return !/^(?:0x)?[0-9a-f]{1,2}$/i.test(x); })) return null;
     return parts.map(function (x) { return parseInt(x, 16); });
   }
+  // Only local validation errors carry a formatter. Driver text remains opaque.
+  function txValidationError(format) {
+    return Object.assign(new Error(format()), { format });
+  }
   function txFrame(row) {
     var id = txParseId(row.idText), data = txParseData(row.dataText);
-    if (!Number.isFinite(id)) throw new Error(L10n.t('enter_a_complete_id_from_0'));
-    if (!data) throw new Error(L10n.t('enter_up_to_8_hex_bytes'));
+    if (!Number.isFinite(id)) throw txValidationError(() => L10n.t('enter_a_complete_id_from_0'));
+    if (!data) throw txValidationError(() => L10n.t('enter_up_to_8_hex_bytes'));
     var msg = state.msgById.get(id);
-    if (msg && msg.blocked) throw new Error(msg.blocked + L10n.t('cannot_transmit_this_message'));
-    if (msg && msg.fd) throw new Error(L10n.t('can_fd_detected_only_classic_can'));
-    if (msg && msg.frameFormatUnknown) throw new Error(L10n.t('unconfirmed_database_frame_format_transmission_blocked'));
+    if (msg && msg.blocked) throw txValidationError(() => msg.blocked + L10n.t('cannot_transmit_this_message'));
+    if (msg && msg.fd) throw txValidationError(() => L10n.t('can_fd_detected_only_classic_can'));
+    if (msg && msg.frameFormatUnknown) throw txValidationError(() => L10n.t('unconfirmed_database_frame_format_transmission_blocked'));
     // When the database only has a low-ID extended definition, refuse to guess standard.
     if (!msg && id <= 0x7FF && state.msgById.has(Parsers.messageKey(id, true))) {
-      throw new Error(L10n.t('extended_dbc_frame_append_x_e'));
+      throw txValidationError(() => L10n.t('extended_dbc_frame_append_x_e'));
     }
     if (msg && msg.mux) {
-      if (row.muxSelection == null) throw new Error(L10n.t('expand_the_message_and_select_a'));
+      if (row.muxSelection == null) throw txValidationError(() => L10n.t('expand_the_message_and_select_a'));
       var branch = Parsers.muxBranch(msg, data);
-      if (!branch || branch.value !== row.muxSelection) throw new Error(L10n.t('selector_or_length_does_not_match'));
+      if (!branch || branch.value !== row.muxSelection) throw txValidationError(() => L10n.t('selector_or_length_does_not_match'));
     } else if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
-      throw new Error(L10n.t('data_length_differs_from_dbc_dlc') + msg.dlc + L10n.t('close_2'));
+      throw txValidationError(() => L10n.t('data_length_differs_from_dbc_dlc') + msg.dlc + L10n.t('close_2'));
     }
     var chan = liveChannelByKey(row.channelKey) || (state.live.channels || [])[0] || null;
     return { id: id % 0x80000000, ext: id >= 0x80000000, data: data,
@@ -4995,11 +5000,12 @@
   }
   function txStatusInfo(row) {
     var st = txStat(row);
+    var error = typeof st.error === 'function' ? st.error() : st.error;
     var cycling = !!(state.tx.cycle && state.tx.cycle.has(row));
     var period = cycling ? state.tx.cycle.get(row).period : 0;
     var text, cls = '';
-    if (st.error && !cycling) {
-      text = L10n.t('failed') + st.error;
+    if (error && !cycling) {
+      text = L10n.t('failed') + error;
       cls = 'tx-status-err';
     } else if (cycling) {
       cls = 'tx-status-cycle';
@@ -5020,7 +5026,7 @@
       text = L10n.t('not_sent');
     }
     var title = cycling ? L10n.t('cyclic_tx') + period + ' ms）'
-      : st.error ? L10n.t('send_failed') : L10n.t('tx_status');
+      : error ? L10n.t('send_failed') : L10n.t('tx_status');
     if (st.bus || cycling) {
       title += ("\n" + L10n.t('target')) + (st.bus || txChannelLabelForRow(row));
       var fullBus = txBusFullLabel(liveChannelByKey(row.channelKey));
@@ -5028,7 +5034,7 @@
     }
     title += ("\n" + L10n.t('confirmed_tx_total')) + st.count + (" " + L10n.t('frames'));
     if (st.lastAt) title += ("\n" + L10n.t('last')) + txClock(st.lastAt);
-    if (st.error) title += ("\n" + L10n.t('error_2')) + st.error;
+    if (error) title += ("\n" + L10n.t('error_2')) + error;
     return { text: text, cls: cls, title: title, cycling: cycling };
   }
   function txRefreshRowStatus(row, flash) {
@@ -5323,18 +5329,18 @@
     if (periodic) {
       var t = String(row.period).trim();
       if (!/^\d+$/.test(t) || !Number.isSafeInteger(Number(t)) || Number(t) > 2147483647) {
-        throw new Error(L10n.t('period_must_be_an_integer_in'));
+        throw txValidationError(() => L10n.t('period_must_be_an_integer_in'));
       }
       period = Number(t);
       if (period === 0) return null;
-      if (period < 50) throw new Error(L10n.t('period_must_be_0_or_at'));
+      if (period < 50) throw txValidationError(() => L10n.t('period_must_be_0_or_at'));
     }
     if (state.live.on && row.channelKey && !liveChannelByKey(row.channelKey)) {
-      throw new Error(L10n.t('channel_offline') + row.channelKey + L10n.t('select_or_connect_a_channel'));
+      throw txValidationError(() => L10n.t('channel_offline') + row.channelKey + L10n.t('select_or_connect_a_channel'));
     }
     if (state.live.on && state.live.channels.length) {
       var target = liveChannelByKey(row.channelKey) || state.live.channels[0];
-      if (target.state === 'error') throw new Error(L10n.t('channel_disconnected') + target.label);
+      if (target.state === 'error') throw txValidationError(() => L10n.t('channel_disconnected') + target.label);
     }
     return { row: row, frame: txFrame(row), period: period };
   }
@@ -5346,7 +5352,8 @@
         var checked = txPrepareRow(row, periodic);
         if (checked) rows.push(checked);
       } catch (e) {
-        var err = new Error((L10n.t('tx_row') + " ") + (i + 1) + (" " + L10n.t('colon')) + e.message);
+        var err = txValidationError(() => L10n.t('tx_row') + ' ' + (i + 1) + ' ' + L10n.t('colon') +
+          (e.format ? e.format() : e.message));
         err.txRow = row;
         throw err;
       }
@@ -5358,8 +5365,8 @@
     var rows;
     try { rows = txPreparedRows(false); }
     catch (e) {
-      if (e.txRow) txMarkError(e.txRow, e.message);
-      toast(e.message, true);
+      if (e.txRow) txMarkError(e.txRow, e.format || e.message);
+      toast(e.format || e.message, true);
       return;
     }
     if (!rows.length) { toast(L10n.t('no_tx_rows_enabled'), true); return; }
@@ -5420,8 +5427,8 @@
     var rows;
     try { rows = txPreparedRows(true); }
     catch (e) {
-      if (e.txRow) txMarkError(e.txRow, e.message);
-      toast(e.message, true);
+      if (e.txRow) txMarkError(e.txRow, e.format || e.message);
+      toast(e.format || e.message, true);
       return;
     }
     if (!rows.length) { toast(L10n.t('no_enabled_cyclic_rows_period_0'), true); return; }
@@ -5453,7 +5460,7 @@
     if (enabled) {
       var entry;
       try { entry = txPrepareRow(row, true); }
-      catch (e) { txMarkError(row, e.message); toast(e.message, true); return false; }
+      catch (e) { txMarkError(row, e.format || e.message); toast(e.format || e.message, true); return false; }
       if (entry) {
         if (!txBridgeCycle('upsert', { row: txCycleRow(entry) })) {
           txMarkError(row, L10n.t('disconnected_cannot_update_cyclic_row'));
@@ -6012,6 +6019,7 @@
       const element = $(id);
       if (!element.childElementCount) element.textContent = L10n.relabel(element.textContent, previous);
     }
+    if (toast.format) $('toast').textContent = toast.format();
     if ($('bookmarkDialog').open) {
       var draft = $('bookmarkLabel').value;
       renderBookmarks();

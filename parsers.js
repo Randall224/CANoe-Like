@@ -499,13 +499,33 @@
     return JSON.stringify([s.name, s.startBit, s.length, s.byteOrder, s.signed,
       s.float || 0, s.factor, s.offset, s.min, s.max, s.unit, s.enum]);
   }
+  // Persist the reason, not the language that was active during import.
+  function blockMessage(msg, key, suffix = '') {
+    Object.defineProperty(msg, 'blocked', { configurable: true, enumerable: true,
+      get: () => L10n.t(key) + suffix });
+  }
+  function invalidParameter(msg, name, option) {
+    Object.defineProperty(msg, 'blocked', { configurable: true, enumerable: true,
+      get: () => L10n.t('sym_signal') + ' ' + name + ' ' + L10n.t('invalid_parameter') + option });
+  }
+  function muxError(key) {
+    return Object.assign(new Error(L10n.t(key)), { reasonKey: key });
+  }
+  function blockMux(msg, error, prefix) {
+    Object.defineProperty(msg, 'blocked', { configurable: true, enumerable: true,
+      get: () => (prefix ? L10n.t(prefix) : '') + (error.reasonKey ? L10n.t(error.reasonKey) : error.message) });
+  }
+  function addIssue(issues, msg, key) {
+    issues.push(() => msg.name + (key ? L10n.t(key) : '：' + msg.blocked));
+  }
+
   // Database adapters produce plain branch definitions. The rest of the app never
   // needs to know whether those definitions came from a DBC or a SYM file.
   function buildMuxLayout(config) {
     var mux = config.selector, variants = config.branches, fd = !!config.fd;
     if (!mux || mux.signed || mux.float || !Number.isInteger(mux.length) ||
         mux.length < 1 || mux.length > 32 || variants.length < 1 || variants.length > 256) {
-      throw new Error(L10n.t('requires_one_unsigned_1_32_bit'));
+      throw muxError('requires_one_unsigned_1_32_bit');
     }
     var selector = { startBit: mux.startBit, length: mux.length, byteOrder: mux.byteOrder,
       signed: false, factor: 1, offset: 0 };
@@ -515,16 +535,16 @@
       var value = String(row.value);
       if (!/^(0|[1-9]\d*)$/.test(value) || Number(value) >= Math.pow(2, mux.length) ||
           lengths.has(value) || !Number.isInteger(row.dlc) || row.dlc < 1 || row.dlc > (fd ? 64 : 8)) {
-        throw new Error(L10n.t('duplicate_or_out_of_range_branch'));
+        throw muxError('duplicate_or_out_of_range_branch');
       }
       var occupied = signalBits(selector, row.dlc);
-      if (!occupied) throw new Error(L10n.t('selector_exceeds_data'));
+      if (!occupied) throw muxError('selector_exceeds_data');
       var bits = new Set(occupied), names = new Set(), signatures = new Map();
       row.signals.forEach(function (sig) {
-        if (!validSignalLayout(sig, row.dlc) || names.has(sig.name)) throw new Error(L10n.t('invalid_or_duplicate_branch_signal'));
+        if (!validSignalLayout(sig, row.dlc) || names.has(sig.name)) throw muxError('invalid_or_duplicate_branch_signal');
         names.add(sig.name);
         signalBits(sig, row.dlc).forEach(function (bit) {
-          if (bits.has(bit)) throw new Error(L10n.t('overlapping_branch_bits'));
+          if (bits.has(bit)) throw muxError('overlapping_branch_bits');
           bits.add(bit);
         });
         signatures.set(signalSignature(sig), sig);
@@ -532,8 +552,9 @@
       if (common === null) common = new Map(signatures);
       else common.forEach(function (_, key) { if (!signatures.has(key)) common.delete(key); });
       lengths.set(value, row.dlc);
-      labels[value] = row.label || ((L10n.t('branch') + " ") + value);
-      branches.set(value, { value: value, label: labels[value], dlc: row.dlc, signatures: signatures });
+      if (row.label != null) labels[value] = row.label;
+      else Object.defineProperty(labels, value, { enumerable: true, get: () => L10n.t('branch') + ' ' + value });
+      branches.set(value, { value: value, get label() { return labels[value]; }, dlc: row.dlc, signatures: signatures });
     });
     var shape = { selector: selector, lengths: lengths };
     // A single declared branch has no implicitly shared data with another branch.
@@ -551,8 +572,9 @@
         var shared = common.get(pair[0]);
         if (shared) return shared;
         var sig = pair[1], tagged = Object.assign({}, sig, { key: '@branch:' + branch.value + ':' + sig.name,
-          label: sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']',
           muxShape: shape, muxValue: branch.value });
+        Object.defineProperty(tagged, 'label', { enumerable: true,
+          get: () => sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']' });
         all.push(tagged);
         return tagged;
       });
@@ -563,7 +585,7 @@
   }
   function appendMessageSignals(msg, issues, signals) {
     if (msg.blocked) {
-      issues.push(msg.name + '：' + msg.blocked);
+      addIssue(issues, msg);
       msg.signals = []; delete msg.mux;
     }
     delete msg.dbcMuxValues;
@@ -624,24 +646,24 @@
   function normalizeDbcMux(msg) {
     var selectors = msg.signals.filter(function (sig) { return sig.dbcMuxToken === 'M'; });
     if (selectors.length !== 1 || msg.signals.some(function (sig) { return /^m\d+M$/.test(sig.dbcMuxToken || ''); })) {
-      throw new Error(L10n.t('nested_or_multiple_selectors_unsupported'));
+      throw muxError('nested_or_multiple_selectors_unsupported');
     }
     var selector = selectors[0], configured = new Map(), values = new Set(), common = [], specialized = new Map();
     var byName = new Map(msg.signals.map(function (sig) { return [sig.name, sig]; }));
-    if (byName.size !== msg.signals.length) throw new Error(L10n.t('duplicate_multiplexed_signal'));
+    if (byName.size !== msg.signals.length) throw muxError('duplicate_multiplexed_signal');
     (msg.dbcMuxValues || []).forEach(function (entry) {
       var def = /^(\S+)\s+(.+?)\s*;\s*$/.exec(entry.body);
       var sig = byName.get(entry.name);
       if (!sig || sig === selector || !def || def[1] !== selector.name || configured.has(sig)) {
-        throw new Error(L10n.t('ambiguous_sg_mul_val_selector'));
+        throw muxError('ambiguous_sg_mul_val_selector');
       }
       var list = new Set();
       def[2].split(',').forEach(function (item) {
         var exact = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(item);
         if (!exact || (exact[2] != null && Number(exact[1]) !== Number(exact[2]))) {
-          throw new Error(L10n.t('multiplexer_ranges_unsupported'));
+          throw muxError('multiplexer_ranges_unsupported');
         }
-        if (!Number.isSafeInteger(Number(exact[1]))) throw new Error(L10n.t('invalid_multiplex_value'));
+        if (!Number.isSafeInteger(Number(exact[1]))) throw muxError('invalid_multiplex_value');
         list.add(String(Number(exact[1])));
       });
       configured.set(sig, list);
@@ -650,7 +672,7 @@
       if (sig === selector) return;
       var marker = sig.dbcMuxToken ? String(Number(sig.dbcMuxToken.slice(1))) : null;
       var list = configured.get(sig);
-      if (list && marker != null && !list.has(marker)) throw new Error(L10n.t('mn_conflicts_with_sg_mul_val'));
+      if (list && marker != null && !list.has(marker)) throw muxError('mn_conflicts_with_sg_mul_val');
       if (!list && marker != null) list = new Set([marker]);
       if (!list) { common.push(sig); return; }
       list.forEach(function (key) {
@@ -688,13 +710,13 @@
         };
         if (!Number.isInteger(lastMsg.id) || lastMsg.id > EXT_FLAG + MAX_ID ||
             (lastMsg.id < EXT_FLAG && lastMsg.id > 0x7FF)) {
-          issues.push(lastMsg.name + L10n.t('invalid_dbc_id'));
+          addIssue(issues, lastMsg, 'invalid_dbc_id');
           lastMsg = null;
         } else {
           messages.push(lastMsg);
           if (msgById.has(lastMsg.id)) {
-            lastMsg.blocked = L10n.t('duplicate_dbc_message');
-            msgById.get(lastMsg.id).blocked = lastMsg.blocked;
+            blockMessage(lastMsg, 'duplicate_dbc_message');
+            blockMessage(msgById.get(lastMsg.id), 'duplicate_dbc_message');
           }
           msgById.set(lastMsg.id, lastMsg);
         }
@@ -725,7 +747,7 @@
         continue;
       }
       if (lastMsg && /^\s*SG_\s+/.test(line)) {
-        lastMsg.blocked = lastMsg.blocked || L10n.t('unknown_dbc_signal_definition');
+        if (!lastMsg.blocked) blockMessage(lastMsg, 'unknown_dbc_signal_definition');
         continue;
       }
       m = line.match(/^\s*CM_\s+SG_\s+(\d+)\s+(\S+)\s+"([^"]*)"/);
@@ -769,7 +791,7 @@
       var sig = msg.signals.find(function (v) { return v.name === m[3]; });
       var typ = /^\s*:\s*([012])\s*;/.exec(m[4]);
       if (!sig || !typ || (typ[1] === '1' && sig.length !== 32) || (typ[1] === '2' && sig.length !== 64)) {
-        msg.blocked = msg.blocked || L10n.t('invalid_dbc_floating_point_definition');
+        if (!msg.blocked) blockMessage(msg, 'invalid_dbc_floating_point_definition');
         return;
       }
       if (typ[1] !== '0') sig.float = Number(typ[1]);
@@ -785,19 +807,19 @@
       }
       if (!msg.blocked && (msg.dbcMuxValues || msg.signals.some(function (sig) { return sig.dbcMuxToken != null; }))) {
         try {
-          if (msg.frameFormatUnknown) throw new Error(L10n.t('ambiguous_multiplexed_can_format'));
+          if (msg.frameFormatUnknown) throw muxError('ambiguous_multiplexed_can_format');
           var layout = normalizeDbcMux(msg);
           msg.mux = layout.mux;
           msg.signals = layout.signals;
           msg.fd = !!msg.fd;
-        } catch (e) { msg.blocked = L10n.t('dbc_multiplexed_message') + e.message; }
+        } catch (e) { blockMux(msg, e, 'dbc_multiplexed_message'); }
       }
       if (!msg.blocked && !msg.mux && msg.signals.some(function (sig) { return !validSignalLayout(sig, msg.dlc); })) {
-        msg.blocked = L10n.t('invalid_dbc_position_length_or_scaling');
+        blockMessage(msg, 'invalid_dbc_position_length_or_scaling');
       }
       appendMessageSignals(msg, issues, signals);
     });
-    return { messages: messages, signals: signals, issues: issues, format: 'dbc' };
+    return { messages: messages, signals: signals, get issues() { return issues.map(format => format()); }, format: 'dbc' };
   }
 
   /* ---------- SYM (PCAN-Explorer v3/v5/v6 + simple legacy syntax) ---------- */
@@ -887,7 +909,7 @@
       if (!spec || row.blocked || row.name !== first.name || row.section !== first.section ||
           !!row.fd !== !!first.fd || spec.startBit !== mux.startBit ||
           spec.length !== mux.length || spec.byteOrder !== mux.byteOrder) {
-        throw new Error(L10n.t('duplicate_sym_branch_or_inconsistent_selector'));
+        throw muxError('duplicate_sym_branch_or_inconsistent_selector');
       }
       return { value: spec.value, label: spec.label, dlc: row.dlc, signals: row.signals };
     });
@@ -996,14 +1018,14 @@
           current.id = parsedId;
           if (/^[0-9a-f]{8}h$/i.test(idMatch[1])) current.idExtended = true;
         }
-        if (parsedId === null) current.blocked = L10n.t('invalid_sym_id') + idMatch[1];
+        if (parsedId === null) blockMessage(current, 'invalid_sym_id', idMatch[1]);
         if (/^[^\s]+-[^\s]+$/.test(idMatch[1]) || /^ID\s*=\s*\S+\s+-\s*\S+/i.test(line)) current.idRange = true;
         if (comment && !current.comment) current.comment = comment;
         continue;
       }
 
       if (/^Mux\s*=/i.test(line)) {
-        if (current.hasMux || !(current.symMux = parseSymMux(line))) current.blocked = L10n.t('sym_exceeds_single_selector_scope');
+        if (current.hasMux || !(current.symMux = parseSymMux(line))) blockMessage(current, 'sym_exceeds_single_selector_scope');
         current.hasMux = true;
         continue;
       }
@@ -1033,7 +1055,7 @@
         var rawStart = parseInt(vm[4], 10);
         var vLen = vm[5] ? parseInt(vm[5], 10) : 1;
         var opts = parseSymFlags(vm[6] || '', enums);
-        if (opts.invalid.length) current.blocked = (L10n.t('sym_signal') + " ") + vName + (" " + L10n.t('invalid_parameter')) + opts.invalid.join(' ');
+        if (opts.invalid.length) invalidParameter(current, vName, opts.invalid.join(' '));
         // PCAN Motorola (-m) numbers bits MSB=0..LSB=7 within each byte; convert to DBC MSB bit index
         var startBit = opts.byteOrder === 'big' ? (rawStart ^ 7) : rawStart;
         current.signals.push(finalizeSymBounds({
@@ -1055,7 +1077,7 @@
         var sName = sm[1] || sm[2];
         var tmpl = sharedSignals.get(sName);
         if (tmpl) {
-          if (tmpl.invalid) current.blocked = (L10n.t('sym_signal') + " ") + sName + (" " + L10n.t('invalid_parameter')) + tmpl.invalid;
+          if (tmpl.invalid) invalidParameter(current, sName, tmpl.invalid);
           var sRawStart = parseInt(sm[3], 10);
           var sStart = tmpl.byteOrder === 'big' ? (sRawStart ^ 7) : sRawStart;
           current.signals.push(finalizeSymBounds({
@@ -1093,7 +1115,7 @@
       if (msg.id === null) {
         var previous = anchors.get(identity);
         if (!previous || (!previous.hasMux && !msg.hasMux)) {
-          if (msg.hasMux) issues.push(msg.name + L10n.t('missing_multiplexed_id'));
+          if (msg.hasMux) addIssue(issues, msg, 'missing_multiplexed_id');
           return;
         }
         msg.id = previous.rawId;
@@ -1109,11 +1131,11 @@
       msg.id = messageKey(msg.id, msg.extended || msg.idExtended || msg.id > 0x7FF);
       msg.fd = !!msg.fd;
       if (msg.hasMux && (msg.idRange || msg.dynamicLen || msg.unresolved)) {
-        msg.blocked = L10n.t('multiplexed_sym_has_id_range_variable');
+        blockMessage(msg, 'multiplexed_sym_has_id_range_variable');
       } else if (!msg.hasMux && msg.idRange) {
-        msg.blocked = L10n.t('cannot_resolve_sym_id_range_to');
+        blockMessage(msg, 'cannot_resolve_sym_id_range_to');
       } else if (!msg.hasMux && msg.unresolved) {
-        msg.blocked = L10n.t('unknown_or_missing_sym_definition');
+        blockMessage(msg, 'unknown_or_missing_sym_definition');
       }
       if (!seen.has(msg.id)) seen.set(msg.id, []);
       seen.get(msg.id).push(msg);
@@ -1122,24 +1144,24 @@
       var msg = group[0];
       if (group.some(function (v) { return v.hasMux; })) {
         try {
-          if (!msg.symMux) throw new Error(L10n.t('missing_valid_sym_selector'));
+          if (!msg.symMux) throw muxError('missing_valid_sym_selector');
           var built = normalizeSymMux(group);
           msg.signals = built.signals;
           msg.mux = built.mux;
-        } catch (e) { msg.blocked = msg.blocked || e.message; }
-      } else if (group.length !== 1) msg.blocked = L10n.t('duplicate_sym_message');
+        } catch (e) { if (!msg.blocked) blockMux(msg, e); }
+      } else if (group.length !== 1) blockMessage(msg, 'duplicate_sym_message');
       else {
         // PCAN's “Valid for all Data Lengths” omits the fixed length.
         // Keep msg.dlc unchanged: the legacy TX length policy is independent.
         msg.variableRxLength = !msg.unrecognizedLen && (!msg.explicitLen || msg.dynamicLen === true);
       }
       if (!msg.blocked && !msg.mux && msg.signals.some(function (v) { return !validSignalLayout(v, msg.dlc); })) {
-        msg.blocked = L10n.t('invalid_sym_position_length_or_scaling');
+        blockMessage(msg, 'invalid_sym_position_length_or_scaling');
       }
       appendMessageSignals(msg, issues, signals);
       validMsgs.push(msg);
     });
-    return { messages: validMsgs, signals: signals, issues: issues, format: 'sym' };
+    return { messages: validMsgs, signals: signals, get issues() { return issues.map(format => format()); }, format: 'sym' };
   }
 
   function parseDatabase(text, filename) {
@@ -1366,7 +1388,7 @@
   function buildSeries(frames, signals, live) {
     if (!signals.length) return [];
     var series = signals.map(function (sig) {
-      return { sig: sig, points: [], name: sig.label || sig.name };
+      return { sig: sig, points: [], get name() { return sig.label || sig.name; } };
     });
     var seriesByMsg = new Map();
     series.forEach(function (sr) {

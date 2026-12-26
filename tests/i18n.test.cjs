@@ -94,3 +94,49 @@ test('all script assets resolve locally and load in file order', () => {
     assert.ok(read('bridge/manager.py').includes('"'+name+'"'));
   }
 });
+
+test('retained diagnostics and generated mux labels follow the locale without translating imported enums', () => {
+  const ctx = language('zh-CN');
+  run(read('parsers.js'),ctx);
+  const P = ctx.window.Parsers;
+  const badText = 'BO_ 291 InvalidLayout: 1 Node\n SG_ Broken : 8|8@1+ (1,0) [0|255] "" Node\n';
+  const muxText = 'BO_ 291 Pair: 2 Node\n SG_ Switch M : 0|8@1+ (1,0) [0|255] "" Node\n SG_ A m1 : 8|8@1+ (1,0) [0|255] "" Node\n SG_ B m2 : 8|8@1+ (1,0) [0|255] "" Node\n';
+  const explicitEnum = muxText + 'VAL_ 291 Switch 1 "分支 1" 2 "Branch 2" ;\n';
+  const bad=P.parseDatabase(badText,'broken.dbc');
+  const mux=P.parseDatabase(muxText,'mux.dbc');
+  const opaque=P.parseDatabase(explicitEnum,'opaque.dbc');
+  const values = db => {
+   const m=db.messages[0];
+   return {labels:db.signals.map(s=>s.label||s.name),branch:Array.from(m.mux.branches.values(), b=>b.label),enum: {...m.mux.displaySelector.enum}};
+  };
+  const before = {blocked:bad.messages[0].blocked,issues:bad.issues,generated:values(mux),opaque:values(opaque)};
+  ctx.L10n.set('en');
+  const after = {blocked:bad.messages[0].blocked,issues:bad.issues,generated:values(mux),opaque:values(opaque)};
+  const fresh = {blocked:P.parseDatabase(badText,'broken.dbc').messages[0].blocked,issues:P.parseDatabase(badText,'broken.dbc').issues,generated:values(P.parseDatabase(muxText,'mux.dbc')),opaque:values(P.parseDatabase(explicitEnum,'opaque.dbc'))};
+  assert.notEqual(after.blocked, before.blocked);
+  assert.deepEqual(after,fresh,'Switching the language should refresh app-generated parse diagnostics and synthetic mux labels without reparsing or losing state; explicit imported enum names must remain opaque.');
+  assert.equal(after.opaque.enum['1'],'分支 1');
+  assert.equal(after.opaque.enum['2'],'Branch 2');
+  ctx.L10n.set('zh-CN');
+  assert.equal(bad.messages[0].blocked,before.blocked);
+  assert.deepEqual(values(mux),before.generated);
+});
+
+test('nested mux reasons and SYM parameters retain source detail across languages', () => {
+  const ctx = language('zh-CN');
+  run(read('parsers.js'), ctx);
+  const parse = ctx.window.Parsers.parseDatabase;
+  for (const [name, text] of [
+    ['a.dbc', 'BO_ 291 Pair: 2 Node\n SG_ S M : 0|8@1+ (1,0) [0|255] "" Node\n SG_ A m1 : 0|8@1+ (1,0) [0|255] "" Node\n'],
+    ['b.sym', 'FormatVersion=6.0\n{RECEIVE}\n[Pair]\nID=123h\nVar=Sensor unsigned 0,8 /f:\n']
+  ]) {
+    const db = parse(text, name);
+    const zh = db.issues;
+    assert.equal(zh.length, 1);
+    ctx.L10n.set('en');
+    assert.notDeepEqual(db.issues, zh);
+    assert.deepEqual(db.issues, parse(text, name).issues);
+    ctx.L10n.set('zh-CN');
+    assert.deepEqual(db.issues, zh);
+  }
+});

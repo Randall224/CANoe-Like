@@ -8,7 +8,7 @@ The frontend is dependency-free HTML, CSS, JavaScript and Canvas. No build step 
 
 ## Interface language
 
-Use the Language menu in the title bar to switch between English and Simplified Chinese. The initial choice follows the browser language; subsequent visits remember the user's choice where browser storage is available. Changing the interface language does not change the current CAN session, recording, playback, or transmission settings. Imported message names, signal names, units, enumerations, comments, file names and frame bytes remain unchanged. Bridge and launcher diagnostics use English; operating-system and third-party driver messages may retain their original language.
+Use the language selector (English / 简体中文) in the title bar to switch between English and Simplified Chinese. The initial choice follows the browser language; subsequent visits remember the user's choice where browser storage is available. Changing the interface language does not change the current CAN session, recording, playback, or transmission settings. Imported message names, signal names, units, enumerations, comments, file names and frame bytes remain unchanged. Bridge and launcher diagnostics use English; operating-system and third-party driver messages may retain their original language.
 
 ## Quick start
 
@@ -28,7 +28,7 @@ The workspace starts **empty**; it does not automatically load sample data.
 1. Select **Import DBC/SYM** and open a database file, such as `xxx.dbc`.
 2. Select **Import data** and open a trace, such as `xxx.asc`.
 3. Expand a message in the left pane; select signals to create cards in the middle pane and plot them in the same order. Signals can also be added or removed after importing a conventional trace.
-4. Select Playback in the persistent toolbar, then click **Play**, or choose **All Data** in the speed menu to inspect the entire trace.
+4. Select **Playback** in the persistent toolbar, then click **Play**, or choose **All data** in the speed menu to inspect the entire trace.
 5. Use **Receive** and **Transmit** in the title bar to open those views. To access a physical bus, run `CANoe-Like.bat` and select **Bus**.
 
 **Help → Sample data** loads a built-in example (1 DBC message, 4 signals and 1,501 frames). **Help → User guide** opens a searchable nine-chapter manual; drag its title bar to move it and use its chapter list or keyword search to navigate. For recording from the local page, see [Session recording](SESSION_ASC.md). The first launch of the BAT creates a CANoe Like shortcut with an icon in the same directory.
@@ -70,8 +70,8 @@ Cursor, zoom and full-screen controls belong to Graphics and only appear when th
 
 Receive has two display modes (except when Signal Filter is active):
 
-- **Overwrite by ID** (default): one row per ID; new frames update that row, including expanded signal values.
-- **Frame by frame**: display frames in time order, retaining the latest 2,000 by default. Set the capacity from 100 to 10,000. Frames are appended incrementally.
+- **By ID** (default): one row per ID; new frames update that row, including expanded signal values.
+- **Frame by frame** (clear By ID): display frames in time order, retaining the latest 2,000 by default. Set the capacity from 100 to 10,000. Frames are appended incrementally.
 
 Click the ID or Name header to cycle through ascending, descending and original order; only one sort column is active. Names use natural ordering (Frame2 before Frame10); unknown names appear last. Sorting applies offline/live and in both display modes. It changes only display order, not incoming frames, recording, or frame eviction order; ties retain original order. Automatic scroll-to-end is suspended during sorting. Signal Filter lists do not support column sorting.
 
@@ -83,13 +83,13 @@ Receive and Transmit have A− / Auto / A+ font controls. Auto adapts to window 
 
 Drag the right edge of the time or channel header to resize its column; double-click the edge to restore the default.
 
-Select **Signal Filter** in Receive to display selected signal values during live monitoring or offline replay. This changes **only Receive**, not plots, signal cards, bookmarks or ASC exports.
+Select **Filter** in Receive to display selected signal values during live monitoring or offline replay. This changes **only Receive**, not plots, signal cards, bookmarks or ASC exports.
 
 - Drag the filter window's title bar to move it, or its bottom-right corner to resize. Messages are initially collapsed. Expand a message to view signals and database comments. Hover over a signal to inspect length, start bit, byte order, factor/offset and range.
 - Search by ID, message or signal name. Matching signals open their message and are highlighted. Use `×` to clear.
 - Select signals, enter a profile name and enable the filter. Receive displays one row per signal as time, channel, and signal = value (e.g. `SON_FuelLevel_D = OFF (0)`). Clicking time still locates the plot; the Time and Channel columns are resizable.
 - Save multiple profiles. The profile menu switches and activates profiles; its `×` removes a profile. New clears selections for a new profile; overwrite/save replaces the selected profile with the current selections and name.
-- Disable the filter using its disable control or the `×` beside Signal Filter. Existing profiles remain. Profiles are scoped to the browser tab, survive reload, and are cleared when that tab is closed.
+- Disable the filter using its disable control or the `×` beside Filter. Existing profiles remain. Profiles are scoped to the browser tab, survive reload, and are cleared when that tab is closed.
 
 Additional layout and view behavior:
 
@@ -122,9 +122,9 @@ Current is the value at the cursor when present, otherwise the playback position
 
 ### Plot and playback
 
-The persistent toolbar controls playback: Play/Pause/Resume, Stop, Step, Animate, speed (0.25×–10× or All Data), Loop, and animation interval.
+The persistent toolbar controls playback: Play/Pause/Resume playback, Stop, Step, Animate, speed (0.25×–10× or All data), Loop, and animation interval.
 
-The Graphics toolbar controls plotting: single/dual cursor, box zoom, fit all, X fit, Y fit and full screen. Layout contains axis and other display options; the full-screen toolbar provides the same display options.
+The Graphics toolbar controls plotting: Cursor (single), Dual (two cursors), Box zoom, Fit, X, Y and Full screen. Layout contains axis and other display options; the full-screen toolbar provides the same display options.
 
 | Interaction | Effect |
 |---|---|
@@ -137,7 +137,7 @@ The Graphics toolbar controls plotting: single/dual cursor, box zoom, fit all, X
 | Box zoom | Select any rectangle to zoom in both time and amplitude; repeat until exiting the mode. |
 | Full screen | Fill the screen while retaining the Graphics toolbar; left panels become drawers. Press Esc to leave (first Esc closes an open menu). |
 
-The bottom time line shows `t = … s`, the actual playback position, not the pointer position. Begin, End and Div show trace bounds and tick spacing; dual cursors show Δt.
+The bottom time line shows `t = … s`, the actual playback position, not the pointer position. Start, End and Step show trace bounds and tick spacing; dual cursors show Δt.
 
 ## Controls at a glance
 
@@ -150,9 +150,9 @@ The bottom time line shows `t = … s`, the actual playback position, not the po
 | Title bar | Bus | Connection settings, channel status and disconnect. |
 | Title bar | Layout / Help / Language | Workspace and display options, converter and guide, UI language. |
 | Title bar | Offline / Live | Connection state. |
-| Receive header | Signal Filter / × | Manage or disable filters; an active filter displays its profile name. |
-| Graphics toolbar | Box Zoom / Fit All / X / Y | Plot zoom and fit. |
-| Graphics toolbar | Full Screen | Fill the display, Esc to exit. |
+| Receive header | Filter / × | Manage or disable filters; an active filter displays its profile name. |
+| Graphics toolbar | Box zoom / Fit / X / Y | Plot zoom and fit. |
+| Graphics toolbar | Full screen | Fill the display, Esc to exit. |
 
 Buttons provide tooltips. Toggle the corresponding cursor button again to clear its cursor(s).
 
@@ -195,7 +195,7 @@ Import data opens local files. Review skipped/unsupported row counts. If no vali
 ### Share the tool using only the bridge package
 
 1. Open <https://canoe-like.pages.dev/>.
-2. Choose **Help → Bridge Package** to download `bridge.zip` (includes the launcher, bridge, dependency list and x64 `PCANBasic.dll`).
+2. Choose **Help → Get bridge** to download `bridge.zip` (includes the launcher, bridge, dependency list and x64 `PCANBasic.dll`).
 3. Extract the entire ZIP to a folder. Do not run it from the archive preview.
 4. Install Python 3.9+ (3.12 x64 recommended) and select Add python.exe to PATH at installation.
 5. Run `CANoe-Like.bat`. If Python is absent it shows its download address; if python-can or websockets is absent it stops and prints copyable pip commands without installing automatically. Install missing dependencies and run the BAT again.
@@ -217,7 +217,7 @@ Cloudflare Pages configuration is outside the repository and uses static files f
 
 ## Trace format conversion
 
-Select **Help → Format Converter**, choose an input and output format, then convert and download. No bridge is required; input is neither uploaded nor overwritten. One file is limited to 48 MiB and 1,000,000 frames. This is narrower than ordinary playback: Classic CAN data frames, channels 1–16, microsecond precision. Unknown records, FD, RTR, errors and ASC records missing direction abort conversion.
+Select **Help → Convert logs**, choose an input and output format, then convert and download. No bridge is required; input is neither uploaded nor overwritten. One file is limited to 48 MiB and 1,000,000 frames. This is narrower than ordinary playback: Classic CAN data frames, channels 1–16, microsecond precision. Unknown records, FD, RTR, errors and ASC records missing direction abort conversion.
 
 - Vector-style ASC supports channel, ID, direction, d, DLC and data bytes; relative timestamps are accumulated and exported as absolute seconds. Records with extra physical-layer fields are not converted.
 - PCAN TRC auto-detects 1.0–1.3, 2.0, 2.1, 3.0 and consistent headerless 1.x layouts. 2.x/3.0 require their version and standard `$COLUMNS`; only ordinary DT frames convert. Missing bus column defaults to 1; input 1.0 requires confirmation to write Rx because true direction is unavailable.
@@ -228,7 +228,7 @@ Conversion sorts by timestamp and preserves original order for equal timestamps.
 
 ## Local session recording (software Demo trial)
 
-Extract the newer `bridge.zip`, run `CANoe-Like.bat`, connect the local page, select Recording in the left side of the persistent toolbar, and start. Pause/resume is supported. Stop ends the current recording; keep the connection active and export ASC before starting a new recording. Choose a directory and a new file name in the native Save As dialog (default Receive.asc). If canceled or disk space is insufficient, keep the connection, address the issue and retry. Wait for ASC saved before disconnecting. Later, use Recording → Export History in the same local page to copy the path and Import data to reopen it. Recording is off by default; the hosted page cannot record to disk. See [scope and limitations](SESSION_ASC.md).
+Extract the newer `bridge.zip`, run `CANoe-Like.bat`, connect the local page, select **Record** on the left side of the persistent toolbar, and start. Pause/resume is supported. Stop ends the current recording; keep the connection active and export ASC before starting a new recording. Choose a directory and a new file name in the native Save As dialog (default Receive.asc). If canceled or disk space is insufficient, keep the connection, address the issue and retry. Wait for ASC saved before disconnecting. Later, use **Record → Exports** in the same local page to copy the path and Import data to reopen it. Recording is off by default; the hosted page cannot record to disk. See [scope and limitations](SESSION_ASC.md).
 
 ## Real Bus
 
@@ -256,7 +256,7 @@ Run `CANoe-Like.bat`. The manager binds its local port before opening the browse
 
 - **Lock or files in use:** wait for another startup or close the program holding files, then retry. If the verified new package is complete and only update-journal cleanup failed, startup is allowed. A later normal startup retries confirmed journal cleanup while preserving the old backup.
 - **Damaged journal or missing backup:** an independently verified complete package may run; retain the evidence and suspend auto-update. Incomplete packages that cannot be restored safely must stop. To recover, use the fresh-folder migration below. Preserve the original directory, user data, log and backups; do not manually remove transaction files.
-- The local Help → Bridge Package downloads from production and requires the Internet. The V2 hosted page offers the corresponding preview package.
+- The local Help → Get bridge downloads from production and requires the Internet. The V2 hosted page offers the corresponding preview package.
 
 **Historical migration:** if older builds (e.g. `build-2baee5ae9ec6`, `build-e786b29e1f5c`) repeatedly reject the update because root `version.json` is missing, download the package from the hosted Help menu, fully extract to a new directory and run its BAT. Preserve the old directory; do not move manifest files manually.
 
@@ -332,7 +332,7 @@ Without manager or permission: a local page reports manager not detected and exp
 Update the page and bridge together. Capabilities (`custom_bitrate_v1`, `tx_cycle_v1`, `tx_stats_v1`) are negotiated rather than inferred from version. Older bridges cannot report the last transmission statistics window before a stop.
 
 - Receive All retains original rows across channels and indicates the channel used by the plot and cards. A selected channel applies consistently to plots, cards and cursors; disconnect retains the channel selection, and All can restore merged order.
-- Time since last Rx applies to the individual channel. If repeated receive errors meet the disconnect threshold, the affected channel is disabled and periodic transmission stops; other channels continue. A failed periodic row stops without automatic retry. Stop Cycle/Stop All Cycles must receive bridge confirmation; reconnect never resumes automatically. A failed shared push/scheduler task closes the entire connection; inspect the bridge message and reconnect. Channels are scheduled independently. Frames already delivered to a driver cannot be recalled; late results from an old task are reported separately.
+- Time since last Rx applies to the individual channel. If repeated receive errors meet the disconnect threshold, the affected channel is disabled and periodic transmission stops; other channels continue. A failed periodic row stops without automatic retry. **Stop cyclic / Stop all cyclic** must receive bridge confirmation; reconnect never resumes automatically. A failed shared push/scheduler task closes the entire connection; inspect the bridge message and reconnect. Channels are scheduled independently. Frames already delivered to a driver cannot be recalled; late results from an old task are reported separately.
 - Bridge `dropped` counts receive drops only. Tx-record loss means a display record for a confirmed send was lost, not transmission failure. Session cropping and unknown-channel rejection are separate.
 - Graphics scrolls over a 5/10/30/60 s display window and retains window + 5 s. Recent session cache trims from over 308,192 frames to 300,000. The disconnected session reports its crop count; use recording for complete capture.
 - Playback controls are disabled while live. Cursors, zoom, enumeration-axis labels and Signal Filter remain available.
