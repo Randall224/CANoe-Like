@@ -15,6 +15,7 @@ if defined CANOE_LAUNCHER_HOME goto :bootstrap_done
 set "CANOE_LAUNCHER_HOME=%~dp0"
 set "CANOE_LAUNCHER_TMP=%TEMP%\CANoe-Like-launcher-%RANDOM%%RANDOM%.bat"
 copy /y "%~f0" "%CANOE_LAUNCHER_TMP%" >nul 2>nul
+if errorlevel 1 goto :bootstrap_no_tmp
 if not exist "%CANOE_LAUNCHER_TMP%" goto :bootstrap_no_tmp
 call "%CANOE_LAUNCHER_TMP%" %*
 set "EXIT_CODE=%ERRORLEVEL%"
@@ -116,18 +117,20 @@ goto :no_python
 rem Full auto-update (page + bridge) before anything starts. The updater
 rem itself runs from a temp copy so it can replace bridge\self_update.py.
 if defined CHECK_ONLY goto :update_done
-if defined UPDATE_FLAG goto :update_done
-if defined CANOE_SKIP_UPDATE_ONCE goto :update_done
+if defined UPDATE_FLAG set "CANOE_NO_UPDATE=1"
 set "UPDATE_PY=%PY_EXE%"
 if not defined UPDATE_PY set "UPDATE_PY=%PY_FALLBACK%"
-if not defined UPDATE_PY goto :update_done
+if not defined UPDATE_PY goto :no_python
 set "UPDATE_TMP=%TEMP%\CANoe-Like-self-update-%RANDOM%%RANDOM%.py"
 copy /y "bridge\self_update.py" "%UPDATE_TMP%" >nul 2>nul
-if not exist "%UPDATE_TMP%" goto :update_done
+if errorlevel 1 goto :no_update_tmp
+if not exist "%UPDATE_TMP%" goto :no_update_tmp
 "%UPDATE_PY%" -X utf8 -B "%UPDATE_TMP%" --root "%CD%"
 set "UPDATE_CODE=%ERRORLEVEL%"
 del "%UPDATE_TMP%" >nul 2>nul
+if "%UPDATE_CODE%"=="11" goto :fail
 if "%UPDATE_CODE%"=="10" goto :reexec_updated
+if not "%UPDATE_CODE%"=="0" goto :invalid_package
 :update_done
 if not defined PY_EXE goto :deps_missing
 :py_ready
@@ -194,11 +197,15 @@ goto :fail
 :bad_dir
 echo   [ERR] Cannot open the launcher folder. Extract the archive to an accessible folder first.
 goto :fail
-:no_unzip
-echo   [ERR] Incomplete bridge package. Extract the entire archive; do not run inside a ZIP preview.
+:no_update_tmp
+echo   [ERR] Cannot stage the package check. Check TEMP space and permissions, then retry.
 goto :fail
 :no_local_page
-echo   [ERR] --local requires index.html in the app folder. Extract the full package, or launch with --online.
+echo   [ERR] --local requires index.html in the app folder.
+:no_unzip
+:invalid_package
+echo   [ERR] Incomplete or unverified package. Keep the old folder, user data and update logs.
+echo         Extract the entire official ZIP into a NEW folder and run its CANoe-Like.bat.
 goto :fail
 :no_python
 echo   [ERR] Python 3.9 or newer not found. Python 3.12 x64 is recommended.
@@ -217,7 +224,7 @@ echo     (default)      Open the bundled local page with every feature, includin
 echo     --online       Open the online page instead (recording unavailable there).
 echo     --local        Same as the default; kept for compatibility.
 echo     --no-browser   Start the manager without opening a browser.
-echo     --no-update    Skip auto-update (page and bridge); use the local copy as-is.
+echo     --no-update    Skip network updates only. Use a verified, fully extracted copy.
 echo     --check        Check files and Python only; open no browser or port.
 exit /b 0
 :fail

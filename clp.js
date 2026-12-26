@@ -162,6 +162,7 @@
       playing = false;
       cancelAnimationFrame(raf);
       $('play').textContent = '播放';
+      $('play').setAttribute('aria-pressed', 'false');
     }
     function restore() {
       if (previous) {
@@ -492,6 +493,7 @@
       if (document.hidden || !current || current.failed) return;
       playing = true;
       $('play').textContent = '暂停';
+      $('play').setAttribute('aria-pressed', 'true');
       anchor = performance.now();
       origin = atTime(current.index);
       run = {set:current, pages:[], next:current.page.end, first:origin, began:anchor, buffers:0};

@@ -522,6 +522,8 @@ class Session:
             "interface": channel.interface,
             "dir": "Rx" if is_rx else "Tx",
         }
+        if remote:
+            item["rtr"] = True
         if src:
             item["src"] = src
         bits = frame_bits(ext, dlc) if is_rx or src == "tx" else 0
@@ -807,6 +809,31 @@ async def handler(ws, *args):
     sess = Session(ws, loop)
     tasks = []
     recording = None
+    worker_failed = False
+
+    async def supervise(run):
+        nonlocal worker_failed
+        try:
+            await run()
+        except Exception as exc:
+            if worker_failed:
+                return
+            worker_failed = True
+            sess.state = "error"
+            sess.record_closed.set()
+            for ch in sess.channels:
+                ch.stop_flag.set()
+            final = sess.cycle.stats()
+            sess.cycle.clear()
+            # The pump itself may be down. Notify directly, then close even
+            # when the peer can no longer receive the status message.
+            error = {"type": "status", "state": "error", "final": final,
+                     "message": "桥接内部任务停止：%s" % exc}
+            try:
+                await asyncio.wait_for(ws.send(json.dumps(error)), timeout=0.25)
+            finally:
+                await ws.close(code=1011, reason="bridge worker stopped")
+
     origin = os.environ.get("CANOE_RECORD_ORIGIN")
     request = getattr(ws, "request", None)
     headers = request.headers if request else getattr(ws, "request_headers", {})
@@ -818,6 +845,8 @@ async def handler(ws, *args):
                                   "capabilities": [CAPABILITY, STATS_CAPABILITY, BUS_STATS_CAPABILITY, MULTI_CHANNEL_CAPABILITY, "can_frame_flags_v1", "session_owner_v1", CUSTOM_BITRATE_CAPABILITY],
                                   "tx_frame_formats": ["classic"]}))
         async for raw in ws:
+            if worker_failed:
+                continue
             try:
                 msg = json.loads(raw)
             except Exception:
@@ -845,19 +874,8 @@ async def handler(ws, *args):
                             enable(sess, os.environ.get("CANOE_ASC_PARENT"))
                         except Exception:
                             print("[ASC] OFF · console unavailable", file=sys.stderr)
-                    tasks = [asyncio.create_task(sess.pump()), asyncio.create_task(sess.cycle.run())]
-                    def _task_died(task, _sess=sess):
-                        if task.cancelled() or _sess.state != "open":
-                            return
-                        exc = task.exception()
-                        if exc is not None:
-                            _sess.state = "error"
-                            _sess._enqueue({"type": "status", "state": "error",
-                                            "message": "桥接内部任务停止：%s" % exc,
-                                            "final": _sess.cycle.stats()})
-                            _sess.cycle.clear()
-                    for _t in tasks:
-                        _t.add_done_callback(_task_died)
+                    tasks = [asyncio.create_task(supervise(sess.pump)),
+                             asyncio.create_task(supervise(sess.cycle.run))]
                     await ws.send(json.dumps({
                         "type": "status", "state": "open", "drain_on_stop": True, "local_record": local_record,
                         "interface": sess.cfg["interface"],
@@ -892,6 +910,8 @@ async def handler(ws, *args):
             if cmd == "stop":
                 sess.record_closed.set()
                 closed = await sess.close_history(tasks[0])
+                if worker_failed:
+                    break
                 await asyncio.wait_for(ws.send(json.dumps(closed)), timeout=0.25)
                 print("[bridge] closed")
                 break
@@ -904,6 +924,9 @@ async def handler(ws, *args):
                         reply["final"] = [r for r in sess.cycle.stats()
                                           if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
                     reply.update(ok=True, active=sess.cycle.command(cmd, msg))
+                    if cmd in ("tx_cycle_replace", "tx_cycle_upsert"):
+                        reply["generations"] = {r["key"]: r["generation"] for r in sess.cycle.stats()
+                                                if cmd == "tx_cycle_replace" or r["key"] == msg["row"]["key"]}
                     if cmd == "tx_cycle_replace" and sess.cycle.last_rejected:
                         reply["rejected"] = sess.cycle.last_rejected
                 except (RuntimeError, ValueError) as exc:

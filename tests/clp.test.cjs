@@ -68,7 +68,7 @@ test('CLP rejects truncation, corrupted directory or first page and cancelled wo
 test('CLP accepts PCAN Valid for all Data Lengths without padding short frames',async()=>{
   const elements={};
   const root={append(){},getElementById(id){
-    return elements[id] ??= {replaceChildren(...options){this.options=options;}};
+    return elements[id] ??= {setAttribute(k,v){this[k]=v;},replaceChildren(...options){this.options=options;}};
   }};
   const context={window:{},TextDecoder,Option:class{constructor(text){this.text=text;}},
     document:{getElementById(){return {content:{cloneNode(){}}};}}};

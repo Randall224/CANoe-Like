@@ -43,6 +43,14 @@ class FakeWs:
 
 
 class SessionStatsTests(unittest.IsolatedAsyncioTestCase):
+    async def test_dlc_zero_remote_is_distinct_from_data(self):
+        sess = can_bridge.Session(FakeWs(), asyncio.get_running_loop())
+        for remote in (False, True):
+            sess._emit(0x23, False, 0, [], remote=remote)
+        data, request = sess.queue.take_batch()
+        self.assertFalse(data.get("rtr"))
+        self.assertTrue(request.get("rtr"))
+
     async def test_emit_counts_bits_rx_and_confirmed_tx_not_echo(self):
         sess = can_bridge.Session(FakeWs(), asyncio.get_running_loop())
         sess._emit(0x123, False, 8, [0] * 8, 0, True)                    # Rx

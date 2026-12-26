@@ -155,6 +155,13 @@ function appHarness(savedTx, savedFilter) {
   if (savedFilter != null) session.set('canoeLike.rxFilters', savedFilter);
   let now = 0, nextID = 0;
   const context = {
+    LiveLink: class {
+      constructor(h) { this.h = h; this.supportsCycle = this.supportsTxStats = true; this.cycleRequestId = 0; this.commands = []; }
+      open() {}
+      sendCycle(cmd) { this.commands.push(cmd); return ++this.cycleRequestId; }
+      stop() {}
+      close() {}
+    },
     window: { addEventListener() {} }, Parsers: P, performance: { now: () => now },
     localStorage: {
       getItem: k => (storage.has(k) ? storage.get(k) : null),
@@ -195,7 +202,7 @@ function appHarness(savedTx, savedFilter) {
     '  window.filterApi = { renderReceive, syncFilterUI, loadRxFilterStore, buildFilterSigs, toggleRxSort,' +
     '    get filter() { return rxFilter; }, get render() { return rxFilterRender; }, get sort() { return rxSort; },' +
     '    setFloor: (v, src) => { rxFloor = v; rxFloorSource = src; }, setOverwrite: v => { rxOverwrite = v; } };' +
-    '  window.testApi = { updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { openLiveLink, txStopCycle, togglePick, updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, filter: context.window.filterApi, notices, storage, session, elements, step(time) {
     now = time;
@@ -2029,7 +2036,7 @@ test('Clear floor from another source does not blank Filter on an imported log',
   api.state.frames = log;
   filter.renderReceive(true);
   assert.equal(list.querySelectorAll('.rx-row-filter').length, 5);
-  assert.match(meta.textContent, /^5 个信号值 \/ 5 frames/);
+  assert.match(meta.textContent, /^5 个信号值 \/ 5 帧/);
   filter.setFloor(3, log);           // Same source: the floor still applies.
   filter.renderReceive(true);
   assert.deepEqual(list.querySelectorAll('.rx-row-filter').map(r => Number(r.dataset.fi)), [3, 4]);
@@ -2045,7 +2052,7 @@ test('playback seek backwards drops Filter rows past the new end', () => {
   api.state.stepIndex = 3;
   filter.renderReceive();
   assert.equal(list.querySelectorAll('.rx-row-filter').length, 4);
-  assert.match(meta.textContent, /^4 个信号值 \/ 4 frames/);
+  assert.match(meta.textContent, /^4 个信号值 \/ 4 帧/);
   api.state.stepIndex = 6;
   filter.renderReceive();
   assert.equal(list.querySelectorAll('.rx-row-filter').length, 7);
@@ -2099,6 +2106,7 @@ test('toggling Filter preserves the ID/Name sort buttons and their handlers', ()
   filter.filter.active = 'F1';
   filter.syncFilterUI();
   assert.ok(head.classList.contains('rx-head-filter'));
+  assert.match(head.innerHTML, /class="col-resizer" data-resize-col="rx:channel"/);
   assert.ok(!head.children.includes(idSpan));
   filter.filter.active = '';
   filter.syncFilterUI();
@@ -2196,4 +2204,173 @@ test('wide enum above 2^53 formats the exact label from raw', () => {
   const sig = def.signals[0];
   const data = P.encodeSignal(sig, '9007199254740993', Array(8).fill(0), true);
   assert.equal(P.formatValue(sig, P.decodeSignal(sig, data), P.decodeRawSignal(sig, data)), 'B (9007199254740993)');
+});
+
+test('late cycle failure cannot retire a restarted row or hide the stop control', () => {
+  const {api,elements} = appHarness();
+  api.openLiveLink('demo', {}, {});
+  const link = api.state.live.link, a = row('0x123','AB');
+  api.state.live.on = true;
+  api.state.tx.rows = [a];
+  api.txStartCycle();
+  api.txStopCycle();
+  api.txStartCycle();
+  const ack = (id, gen) => link.h.onCycleAck({ok:true, request_id:id, cmd:'tx_cycle_replace', generations:{[a.rid]:gen}});
+  const fail = gen => link.h.onCycleError({key:a.rid, message:'failed', final:[{key:a.rid,generation:gen,sent:2}]});
+  ack(1, 1);
+  fail(1);
+  link.h.onCycleAck({ok:true, request_id:2, cmd:'tx_cycle_stop'});
+  ack(3, 2);
+  fail(1);
+  assert.ok(api.state.tx.cycle.has(a) && a.enabled);
+  api.txStopCycle();
+  assert.match(elements.get('txHint').textContent,/等待桥接确认停发/);
+  link.h.onCycleAck({ok:true,request_id:4,cmd:'tx_cycle_stop',final:[{key:a.rid,generation:2,sent:5}]});
+  assert.match(api.txStatusInfo(a).text,/已停 · 已发 7 帧/);
+  api.txStartCycle();
+  ack(5,3);
+  fail(3);
+  assert.equal(api.state.tx.cycle,null);
+  assert.equal(a.enabled,false);
+  api.txStopCycle();
+  assert.deepEqual(link.commands,['replace','stop','replace','stop','replace','stop']);
+});
+
+test('a cancelled link cannot close the next attempt on the same page', () => {
+  const {api}=appHarness();
+  api.setLiveConnecting(true);
+  api.openLiveLink('demo', {}, {}, api.getConnectGen());
+  const old=api.state.live.link;
+  api.requestDisconnect();
+  api.openLiveLink('demo', {}, {}, api.getConnectGen());
+  const current=api.state.live.link;
+  assert.notEqual(current,old);
+  current.close=()=>assert.fail('stale open closed the current link');
+  old.h.onStatus({state:'open'});
+  assert.equal(api.state.live.link,current);
+  assert.equal(api.state.live.on,false);
+});
+
+test('picking after offline import builds just that signal on the current channel', () => {
+  const {api} = appHarness(), s=api.state;
+  const sig={...signal(8),messageId:291,messageDlc:1,name:'Speed'};
+  s.msgById.set(291,{id:291,signals:[sig],name:'Test'});
+  s.traceAll=true;
+  s.frames=[1,2].map(channel=>({time:1,id:291,data:[channel*5],channel}));
+  api.setView({setData(){}});
+  for (const channel of [2,1]) {
+    s.traceChannel=channel;
+    api.buildFrameIndex();
+    api.rebuildSeries();
+    api.togglePick('291|Speed');
+    assert.deepEqual(Array.from(s.activeSeries, x=>x.points[0].v),[channel*5]);
+    api.togglePick('291|Speed');
+    assert.equal(s.allSeries.length,0);
+  }
+});
+
+test('selected card hides inactive or wrong-length mux enums even with readable bits', () => {
+  const {api,elements} = appHarness(), s=api.state;
+  const msg=P.parseDatabase(['BO_ 291 Packet: 2 Node',
+    ' SG_ Sel M : 0|8@1+ (1,0) [0|255] "" Node',
+    ' SG_ A m0 : 8|8@1+ (1,0) [0|255] "" Node',
+    ' SG_ B m1 : 8|8@1+ (1,0) [0|255] "" Node',
+    'VAL_ 291 A 0 "Off" 1 "On";'].join('\n'),'mux.dbc').messages[0];
+  const sig=msg.signals.find(x=>x.name==='A');
+  s.msgById.set(msg.id,msg);
+  api.setView({setData(){}});
+  for(const data of [[1,1],[0,1,0],[2,1],[0,1]]) {
+    s.frames=[{time:0,id:291,data}];
+    api.buildFrameIndex();
+    const key='291|'+(sig.key||sig.name);
+    api.togglePick(key);
+    const html=elements.get('selSignals').innerHTML;
+    assert.match(html,data.length===2 && data[0]===0 ? /sel-sig-val">On \(1\)</ : /sel-sig-val">--</);
+    api.togglePick(key);
+  }
+});
+
+test('wide scaled edits preserve decimal digits and re-edit bytes in both byte orders', () => {
+  const {api}=appHarness();
+  for(const byteOrder of ['little','big']) for(const signed of [false,true]) {
+    const sig=signal(64,{factor:0.01,byteOrder,signed});
+    const input=(signed?'-':'')+'90071992547409.91';
+    const ref=Buffer.alloc(8);
+    ref[byteOrder==='little'?'writeBigUInt64LE':'writeBigUInt64BE'](
+      BigInt.asUintN(64,(signed?-1n:1n)*9007199254740991n));
+    const data=P.encodeSignal(sig,input,Array(8).fill(0));
+    assert.deepEqual(data,Array.from(ref));
+    assert.equal(api.txSignalText(sig,data),input);
+  }
+  const s=signal(64,{signed:true,factor:-0.1,offset:2});
+  for(const [v,n] of [['2.15',-1n],['1.85',2n],['2.16',-2n],['2e0',0n]])
+    assert.equal(P.decodeRawSignal(s,P.encodeSignal(s,v,Array(8).fill(0))),n);
+  const bytes=Array(8).fill(17);
+  assert.throws(()=>P.encodeSignal(s, '1e99999',bytes),/Data/);
+  assert.deepEqual(bytes,Array(8).fill(17));
+});
+
+test('SYM floats accept negative physical values, enforce one-sided ranges and overflow', () => {
+  const parse=flags=>P.parseDatabase('{SENDRECEIVE}\n[M]\nID=123h\nLen=4\nVar=T float 0,32 '+flags,'f.sym').signals[0];
+  assert.deepEqual(P.encodeSignal(parse(''),'-2.50',[0,0,0,0]),[0,0,32,192]);
+  assert.deepEqual(P.encodeSignal(parse('-m /max:0'),'-2.50',[0,0,0,0]),[192,32,0,0]);
+  assert.throws(()=>P.encodeSignal(parse('/min:-2'),'-2.50',[0,0,0,0]),/范围/);
+  assert.throws(()=>P.encodeSignal(parse('/max:1'),'2',[0,0,0,0]),/范围/);
+  assert.throws(()=>P.encodeSignal(parse(''),'4e38',[0,0,0,0]),/float32/);
+});
+
+test('empty SYM flags and partial DBC scale tokens block affected definitions only', () => {
+  for(const flag of ['/f:', '/o:', '/e:', '/o:""', '/f: /o:1']) {
+    const db=P.parseDatabase('{SENDRECEIVE}\n[M]\nID=123h\nLen=1\nVar=A unsigned 0,8 '+flag+
+      '\n[N]\nID=124h\nLen=1\nVar=B unsigned 0,8 /u:"m/s" /f:1e-2','a.sym');
+    assert.equal(db.issues.length,1);
+    assert.ok(db.messages[0].blocked);
+    assert.equal(db.signals[0].factor,.01);
+  }
+  const dbc=v=>P.parseDatabase('BO_ 291 M: 1 Node\n SG_ V : 0|8@1+ ('+v+',0) [0|100] "" Node','m.dbc');
+  assert.ok(dbc('0.5e').messages[0].blocked);
+  assert.equal(dbc('0.5e+1').signals[0].factor,5);
+});
+
+test('ASC conflicting bases or time modes fail both imports and conversion', async () => {
+  const prefix='base hex timestamps absolute\n1 1 123 Rx d 1 10\n';
+  for(const header of ['base dec timestamps absolute','BASE HEX TIMESTAMPS RELATIVE']) {
+    const text=prefix+header+'\n2 1 123 Rx d 1 10';
+    assert.throws(()=>P.parseTrace(text,'a.asc'),/冲突/);
+    await assert.rejects(P.parseTraceAsync(text,'a.asc',async()=>true),/冲突/);
+    await assert.rejects(P.convertTrace(text,'a.asc','log'),/冲突/);
+  }
+  assert.equal(P.parseTrace(prefix+prefix,'a.asc').frames.length,2);
+});
+
+test('live DLC0 RTR is retained and refused for frozen export, unlike a data frame', async () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{}]);
+  const f={t:0,ch:0,id:35,dlc:0,data:[],dir:'Rx',ext:false};
+  api.liveOnFrames([f,{...f,rtr:true}]);
+  assert.equal(l.session[1].rtr,true);
+  assert.match((await P.encodeClassicAsc([l.session[0]])).join(''),/023 Rx d 0/);
+  await assert.rejects(P.encodeClassicAsc(l.session),/第 2 帧.*RTR/);
+});
+
+test('DBC and SYM templates retain decimal source literals through wide edits', () => {
+  const {api}=appHarness();
+  const defs=[
+    P.parseDatabase('BO_ 291 N: 8 ECU\n SG_ V : 7|64@0+ (1e-2,9007199254740993) [0|0] "" ECU','t.dbc'),
+    P.parseDatabase('{SIGNALS}\nSig=V unsigned 64 /f:1e-2 /o:9007199254740993\n{SENDRECEIVE}\n[N]\nID=123h\nLen=8\nSig=V 0','t.sym')
+  ];
+  for(const db of defs) {
+    assert.equal(db.issues.length,0);
+    const sig=db.signals[0], text='9007199254740993.01';
+    const data=P.encodeSignal(sig,text,Array(8).fill(0));
+    assert.equal(P.decodeRawSignal(sig,data),1n);
+    assert.equal(api.txSignalText(sig,data),text);
+  }
+  const big=signal(64,{factor:0.01});
+  const max=Array(8).fill(255);
+  assert.equal(api.txSignalText(big,max),'184467440737095516.15');
+  assert.deepEqual(P.encodeSignal(big,'184467440737095516.15',Array(8).fill(0)),max);
+  assert.throws(()=>P.encodeSignal(big,'184467440737095516.16',max),/超出/);
+  assert.deepEqual(max,Array(8).fill(255));
 });

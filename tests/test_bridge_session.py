@@ -120,7 +120,8 @@ class ManagedDemoTests(unittest.TestCase):
             ws.send(json.dumps({"cmd": "tx_cycle_replace", "rows": [
                 {"key": 1, "period_ms": 50, "frame": {"id": 0x234, "ext": False, "data": [0xAB]}}
             ]}))
-            self.assertTrue(self.read_type(ws, "tx_cycle")["ok"])
+            started = self.read_type(ws, "tx_cycle")
+            self.assertTrue(started["ok"])
             ws.send(json.dumps({"cmd": "tx", "id": 0x234, "ext": False,
                                 "data": [0xCD], "key": 7}))
             ack = self.read_type(ws, "tx")
@@ -128,6 +129,7 @@ class ManagedDemoTests(unittest.TestCase):
             self.assertEqual(ack["key"], 7)
             stats = self.read_type(ws, "stats")
             self.assertEqual(stats["tx_cycle"][0]["key"], 1)
+            self.assertEqual(started["generations"]["1"], stats["tx_cycle"][0]["generation"])
             self.assertGreaterEqual(stats["tx_cycle"][0]["sent"], 1)
             end = time.monotonic() + 4
             while time.monotonic() < end:
