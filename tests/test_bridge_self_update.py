@@ -145,7 +145,7 @@ class SelfUpdateTests(unittest.TestCase):
         site = FakeSite(body, etag='"v1"')
         status, msg = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "current")
-        self.assertIn("版本 %s，已是最新" % version("v1"), msg)
+        self.assertIn("Version %s is current" % version("v1"), msg)
         # 只拉小版本文件，不查 zip、不下载
         self.assertEqual(len(site.urls), 1)
         self.assertTrue(site.urls[0].endswith("/version.json"))
@@ -154,7 +154,7 @@ class SelfUpdateTests(unittest.TestCase):
         site = FakeSite(make_zip(package_files("v2")), bad_version=True)
         status, msg = self_update.update_package(self.root, fetcher=site)
         self.assertEqual(status, "offline")
-        self.assertIn("现有版本", msg)
+        self.assertIn("existing version", msg)
         self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
                          self.old["bridge/manager.py"])
         self.assert_user_files_kept()
@@ -163,7 +163,7 @@ class SelfUpdateTests(unittest.TestCase):
         status, msg = self_update.update_package(
             self.root, fetcher=FakeSite(b"", fail=True))
         self.assertEqual(status, "offline")
-        self.assertIn("现有版本", msg)
+        self.assertIn("existing version", msg)
         self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
                          self.old["bridge/manager.py"])
         self.assert_user_files_kept()
@@ -214,7 +214,7 @@ class SelfUpdateTests(unittest.TestCase):
         finally:
             self_update.os.replace = real_replace
         self.assertEqual(status, "offline")
-        self.assertIn("回退", msg)
+        self.assertIn("rolled back", msg)
         for name, data in self.old.items():
             self.assertEqual((self.root / name).read_bytes(), data, name)
         self.assertFalse((self.root / "bridge/new_module.py").exists())
@@ -233,7 +233,7 @@ class SelfUpdateTests(unittest.TestCase):
         status, msg = self_update.update_package(
             self.root, fetcher=FakeSite(b"", fail=True))
         self.assertEqual(status, "offline")
-        self.assertIn("回退", msg)
+        self.assertIn("rolled back", msg)
         self.assertEqual((self.root / "bridge/manager.py").read_bytes(),
                          self.old["bridge/manager.py"])
         self.assertFalse((self.root / "bridge/page_sync.py").exists())
@@ -298,7 +298,7 @@ class LockAndIntegrityTests(unittest.TestCase):
         site = FakeSite(make_zip(package_files("v1")), etag='"v1"')
         status, msg = self_update.update_package(self.root, fetcher=site)
         self.assertTrue((self.root / "app/app.js").is_file())
-        self.assertIn("缺失", msg)
+        self.assertIn("missing", msg)
 
     def test_first_install_missing_scripts_and_incomplete_download(self):
         (self.root / self_update.STATE_NAME).unlink()
@@ -320,7 +320,7 @@ class LockAndIntegrityTests(unittest.TestCase):
         with patch.object(self_update.shutil, "copyfile", fault):
             status, msg = self_update.update_package(self.root, fetcher=FakeSite(make_zip(package_files("v2"))))
         self.assertEqual(status, "offline")
-        self.assertNotIn("已回退", msg)
+        self.assertNotIn("rolled back", msg)
         self.assertFalse((self.root / self_update.JOURNAL_NAME).exists())
         for name, data in self.old.items():
             self.assertEqual((self.root / name).read_bytes(), data)
@@ -337,11 +337,11 @@ class LockAndIntegrityTests(unittest.TestCase):
         with patch.object(self_update.os, "replace", fault):
             status, msg = self_update.update_package(self.root, fetcher=FakeSite(make_zip(package_files("v2"))))
             self.assertEqual(status, "blocked")
-            self.assertIn("回退失败", msg)
+            self.assertIn("rollback failed", msg)
             self.assertTrue((self.root / self_update.JOURNAL_NAME).exists())
             self.assertEqual(self_update.main(["--root", str(self.root)]), 11)
         _, msg = self_update.update_package(self.root, fetcher=FakeSite(b"",fail=True))
-        self.assertIn("已回退", msg)
+        self.assertIn("rolled back", msg)
         for name, data in self.old.items():
             self.assertEqual((self.root / name).read_bytes(), data)
 
@@ -367,7 +367,7 @@ class LockAndIntegrityTests(unittest.TestCase):
         with patch.object(self_update.os, "replace", fault):
             status, msg = self_update.update_package(self.root, fetcher=FakeSite(make_zip(package_files("v2"))))
         self.assertEqual(status, "offline")
-        self.assertIn("内容校验通过", msg)
+        self.assertIn("content verified", msg)
         self.assertTrue((self.root / self_update.JOURNAL_NAME).exists())
         self.assertEqual(self_update.update_package(self.root, local_only=True)[0], "current")
         for name, data in self.old.items():
@@ -431,7 +431,7 @@ class LockAndIntegrityTests(unittest.TestCase):
         (self.root / more).unlink()
         status, msg = self_update.update_package(self.root, fetcher=offline)
         self.assertEqual(status, "offline")
-        self.assertIn("已回退", msg)
+        self.assertIn("rolled back", msg)
         self.assertEqual((self.root / meta).read_bytes(), self.old[meta])
 
     def test_abandoned_journal_is_preserved_only_complete_build_can_start(self):
@@ -447,13 +447,13 @@ class LockAndIntegrityTests(unittest.TestCase):
                     site = FakeSite(b"", fail=True)
                     status, msg = self_update.update_package(self.root, fetcher=site, local_only=local)
                     self.assertEqual(status, "current" if complete else "blocked")
-                    self.assertIn("内容校验通过" if complete else "新目录", msg)
+                    self.assertIn("content verified" if complete else "new folder", msg)
                     self.assertEqual(site.urls, [])
                     self.assertEqual(path.read_bytes(), data)
                     self.assertEqual(app.read_bytes(), content)
                     SelfUpdateTests.assert_user_files_kept(self)
 
-    def test_main_chinese_output_survives_cp1252_stdout(self):
+    def test_main_utf8_output_survives_cp1252_stdout(self):
         # Windows CI/终端 stdout 可能是 cp1252，中文状态行不能崩掉退出码。
         (self.root / "app/app.js").write_bytes(b"mixed")
         buffer = io.BytesIO()
@@ -462,7 +462,7 @@ class LockAndIntegrityTests(unittest.TestCase):
                 patch.object(sys, "stdout", stdout):
             self.assertEqual(self_update.main(["--root", str(self.root)]), 11)
         stdout.flush()
-        self.assertIn("自动更新", buffer.getvalue().decode("utf-8"))
+        self.assertIn("Automatic update", buffer.getvalue().decode("utf-8"))
 
     def test_mixed_without_journal_does_not_pass_version_or_offline_checks(self):
         path = self.root / "app/app.js"
@@ -489,7 +489,7 @@ class LockAndIntegrityTests(unittest.TestCase):
         app.write_bytes(b"interrupted")
         status, msg = self_update.update_package(self.root, fetcher=FakeSite(b"", fail=True))
         self.assertEqual(status, "blocked")
-        self.assertIn("新目录", msg)
+        self.assertIn("new folder", msg)
         self.assertEqual(app.read_bytes(), b"interrupted")
         self.assertTrue(backup.exists() and path.exists())
 
@@ -504,7 +504,7 @@ class LockAndIntegrityTests(unittest.TestCase):
         with patch.object(Path, "unlink", locked):
             status, msg = self_update.update_package(self.root, fetcher=FakeSite(make_zip(new)))
             self.assertEqual(status, "updated")
-            self.assertIn("清理受阻", msg)
+            self.assertIn("cleanup blocked", msg.lower())
             original = path.read_bytes()
             for _ in range(2):
                 self.assertEqual(self_update.update_package(self.root, fetcher=FakeSite(b"", fail=True))[0], "current")

@@ -1112,7 +1112,7 @@
       hint.className = 'modal-hint err';
       // state 由桥接管理器给出：virtual / busy / param / error / none（老版没有 state）
       var head = (d.state && d.state !== 'none') ? (d.label + '：') : ((L10n.t('not_found') + " ") + d.label + '：');
-      hint.textContent = head + (d.reason || L10n.t('no_devices'));
+      hint.textContent = head + (L10n.diagnostic(d.reason) || L10n.t('no_devices'));
     }
   }
   function parseLiveBitrate(value) {
@@ -1141,22 +1141,7 @@
     });
     return { bitrate: found || liveLastBitrate || 250000 };
   }
-  function detectLiveDevices(settings) {
-    if (!mgrOk || state.live.on) return Promise.resolve(false);
-    var hint = $('managerHint');
-    settings = settings || liveProbeSettings();
-    if (liveDeviceProbe && liveDeviceProbe.bitrate === settings.bitrate) return liveDeviceProbe.promise;
-    var probe = { bitrate: settings.bitrate };
-    liveDeviceProbe = probe;
-    hint.className = 'modal-hint'; hint.textContent = L10n.t('detecting_hardware');
-    var waitStop = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
-    probe.promise = liveProbeTail.then(function () { return waitStop; }).then(function () {
-      // Do not overlap hardware probes configured with different bitrates.
-      return liveDeviceProbe === probe ? api('/api/devices?bitrate=' + probe.bitrate, {}, 15000) : null;
-    }).then(function (res) {
-      if (!res || liveDeviceProbe !== probe) return false;
-      if (!res.ok || !res.data.ok) throw new Error(res.data.error || L10n.t('detection_failed'));
-      liveDevices = res.data.devices || [];
+  function deviceOptions(selectConnected) {
       var sel = $('liveIface'), keep = sel.value, connectedId = '';
       sel.innerHTML = '';
       liveDevices.forEach(function (d) {
@@ -1172,11 +1157,29 @@
             suffix = '（' + (shortTag[d.state] || L10n.t('not_found')) + '）';
           }
         }
-        opt.textContent = d.label + suffix;
+        opt.textContent = L10n.diagnostic(d.label) + suffix;
         sel.appendChild(opt);
       });
-      if (connectedId) sel.value = connectedId;
+      if (selectConnected && connectedId) sel.value = connectedId;
       else if (keep) sel.value = keep;
+  }
+  function detectLiveDevices(settings) {
+    if (!mgrOk || state.live.on) return Promise.resolve(false);
+    var hint = $('managerHint');
+    settings = settings || liveProbeSettings();
+    if (liveDeviceProbe && liveDeviceProbe.bitrate === settings.bitrate) return liveDeviceProbe.promise;
+    var probe = { bitrate: settings.bitrate };
+    liveDeviceProbe = probe;
+    hint.className = 'modal-hint'; hint.textContent = L10n.t('detecting_hardware');
+    var waitStop = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
+    probe.promise = liveProbeTail.then(function () { return waitStop; }).then(function () {
+      // Do not overlap hardware probes configured with different bitrates.
+      return liveDeviceProbe === probe ? api('/api/devices?bitrate=' + probe.bitrate, {}, 15000) : null;
+    }).then(function (res) {
+      if (!res || liveDeviceProbe !== probe) return false;
+      if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error) || L10n.t('detection_failed'));
+      liveDevices = res.data.devices || [];
+      deviceOptions(true);
       updateDeviceHint();
       renderLiveChannelChoices();
       return true;
@@ -1258,7 +1261,10 @@
     }).join('') || ("<div class=\"menu-heading\">" + L10n.t('no_exports_in_this_browser') + "</div>");
   }
   var recordHint = L10n.t('run_canoe_like_bat_and_use');
-  function recordingUI(phase, message) {
+  var recordingLabel;
+  function recordingUI(phase, label) {
+    recordingLabel = label;
+    var message = typeof label === 'function' ? label() : label;
     recordState = phase;
     var main = $('recordToggle');
     main.textContent = phase === 'RECORDING' ? L10n.t('pause') : phase === 'PAUSED' ? L10n.t('resume_recording') : L10n.t('start_recording');
@@ -1279,18 +1285,19 @@
   }
   function recordUpdate(msg) {
     if (!recordReady) return;
-    var number = msg.count + (" " + L10n.t('frames'));
+    var number = () => msg.count + ' ' + L10n.t('frames');
+    var reason = () => L10n.diagnostic(msg.message, msg.code, msg.args);
     switch (msg.state) {
       case 'RX':
         if (recordState !== 'RECORDING') return;
         // fall through
-      case 'RECORDING': recordingUI('RECORDING', (L10n.t('recording_all_rx') + " ") + number); break;
-      case 'PAUSED': recordingUI('PAUSED', (L10n.t('paused_3') + " ") + number); break;
+      case 'RECORDING': recordingUI('RECORDING', () => (L10n.t('recording_all_rx') + " ") + number()); break;
+      case 'PAUSED': recordingUI('PAUSED', () => (L10n.t('paused_3') + " ") + number()); break;
       case 'STOPPED':
-        recordingUI('STOPPED', (L10n.t('stopped_2') + " ") + number + ' · ' + (msg.message || L10n.t('export_before_disconnecting_or_starting_again')));
-        if (msg.message) toast(msg.message, true);
+        recordingUI('STOPPED', () => (L10n.t('stopped_2') + " ") + number() + ' · ' + (reason() || L10n.t('export_before_disconnecting_or_starting_again')));
+        if (reason()) toast(reason(), true);
         break;
-      case 'FINALIZING': recordingUI('BUSY', (L10n.t('verifying') + " ") + number + L10n.t('stay_connected')); break;
+      case 'FINALIZING': recordingUI('BUSY', () => (L10n.t('verifying') + " ") + number() + L10n.t('stay_connected')); break;
       case 'VERIFIED':
         recordingUI('VERIFIED', '');
         exportsList.unshift({path: msg.path, time: Date.now(), count: msg.count});
@@ -1298,11 +1305,11 @@
         displayExports();
         try { localStorage.setItem(historyKey, JSON.stringify(exportsList)); }
         catch (_) { toast(L10n.t('asc_saved_history_available_on_this')); break; }
-        toast((L10n.t('asc_saved') + " ") + number + L10n.t('copy_the_path_from_exports'));
+        toast((L10n.t('asc_saved') + " ") + number() + L10n.t('copy_the_path_from_exports'));
         break;
       case 'FAILED':
-        recordingUI('FAILED', (L10n.t('recording_incomplete') + " ") + msg.message);
-        toast((L10n.t('recording_incomplete') + " ") + msg.message, true); break;
+        recordingUI('FAILED', () => (L10n.t('recording_incomplete') + " ") + reason());
+        toast((L10n.t('recording_incomplete') + " ") + reason(), true); break;
     }
   }
 
@@ -1521,7 +1528,7 @@
         }).then(function (detected) {
           if (!detected) throw new Error(L10n.t('detection_incomplete_check_bitrate_and_bridge'));
           var d = deviceById(cfg.interface);
-          if (d && d.state === 'bitrate') throw new Error(d.reason);
+          if (d && d.state === 'bitrate') throw new Error(L10n.diagnostic(d.reason));
           if (d && d.available) {
             if (!cfg.channel && d.channels.length) cfg.channel = d.channels[0];
             return true;
@@ -1555,7 +1562,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(cfg)
         }, 10000, base).then(function (res) {
-          if (!res.ok || !res.data.ok) throw new Error(res.data.error || ('HTTP ' + res.status));
+          if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error) || ('HTTP ' + res.status));
           if (!res.data.bridge || !res.data.bridge.ticket) throw new Error(L10n.t('update_the_bridge_and_retry'));
           cfg.ticket = res.data.bridge.ticket;
           if (stale()) {
@@ -1790,7 +1797,7 @@
     recordReady = false;
     $('recordToggle').disabled = true;
     if (['BUSY','STOPPED','PAUSED','RECORDING'].includes(recordState)) {
-      recordingUI('OFF', L10n.t('disconnected_recording_not_confirmed'));
+      recordingUI('OFF', () => L10n.t('disconnected_recording_not_confirmed'));
       toast(L10n.t('export_unconfirmed_do_not_use_temporary'), true);
     } else recordingUI('OFF', '');
     var requested = disconnectTimer != null;
@@ -2111,7 +2118,7 @@
     $('beginInfo').textContent = L10n.t('start_2') + view.viewStart.toFixed(3);
     $('endInfo').textContent = L10n.t('end_2') + view.viewEnd.toFixed(3);
     $('divInfo').textContent = L10n.t('step_3') + (win / 10).toFixed(3) + ' s';
-    $('statusRange').textContent = 'Window: ' + win + ' s';
+    $('statusRange').textContent = L10n.t('window_duration') + win + ' s';
   }
 
   // Short CANn display form for any channel identity: PCAN_USBBUS2 -> CAN2,
@@ -2967,7 +2974,7 @@
       var ws = state.live.link.ws;
       if (!ws || ws.readyState !== 1) return;
       ws.send(JSON.stringify({cmd:'record_' + command}));
-      recordingUI('BUSY', command === 'export' ? L10n.t('choose_a_local_save_location_stay') : L10n.t('processing_stay_connected'));
+      recordingUI('BUSY', () => command === 'export' ? L10n.t('choose_a_local_save_location_stay') : L10n.t('processing_stay_connected'));
     }
     $('recordToggle').onclick = e => recordCommand(e,
       recordState === 'RECORDING' ? 'pause' : recordState === 'PAUSED' ? 'resume' : 'start');
@@ -5980,7 +5987,11 @@
     }
     showConnection(state.live.on ? state.live.channels : []);
     recordHint = L10n.t('run_canoe_like_bat_and_use');
-    recordingUI(recordState, $('recordStatus').textContent);
+    recordingUI(recordState, recordingLabel || '');
+    if (liveDevices) deviceOptions(false);
+    if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
+      $('bridgeDownload').title = L10n.t('download_bridge_from_the_official_site');
+    }
     displayExports();
     renderMsgList();
     renderSelected();

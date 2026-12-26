@@ -1,29 +1,34 @@
-# 把当前实时会话的接收数据录成一个 ASC
+# Record received data from a live session as one ASC
 
-1. 将新版 bridge.zip 解压到新目录，双击 CANoe-Like.bat（默认打开本机页面）。在线页面不能启动本机写盘。已有依赖的 Linux 软件测试可运行 python3 bridge/manager.py --demo-only --open-browser，主目录须为本机私有 0700。
-   验证 V2 时，从 V2 在线页下载并全新解压，运行 `CANoe-Like.bat --local --no-update`，核对 `bridge/version.json`，避免自动切回正式版。旧版提示缺少 version.json 时请换新目录解压整包。
-2. 本机页面点「总线」连接，在顶栏「录制」区点「开始录制」。默认关闭，独立后台记录当前会话全部通道的 Classic Rx，列表过滤、清空、30 万帧窗口淘汰均不影响文件。
-3. 「暂停」只暂停录制，接收仍继续。「继续录制」追加到同一份，原时间轴保留暂停空档。「停止录制」结束本次，后台排空并封存。停止不生成 ASC，也不能继续追加。
-4. 保持连接，点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要本机桌面和 Python 的 Tcl/Tk。取消、重名或停录后导出写入失败，请保持连接，换新文件名或腾出空间后重试。已有文件不覆盖。请选程序和仓库之外的非共享目录，避开同步盘和链接目录，并为校验副本额外留出一份 ASC 的空间。显示「已保存 ASC」后才能开始下一次录制。断开或刷新后，回到同一本机站点，切到「录制」，在「导出记录」点条目复制路径。同一浏览器的本机站点最多保留 10 条路径、时间和帧数，不保存内容或授权。断开后点「导入数据」粘贴路径，选「日志通道 → 全部」回放。普通日志整份加载，内存随文件增大。
+English | [简体中文](SESSION_ASC.zh-CN.md)
 
-**不要在导出完成前断开、刷新或退出。** 未导出的临时段只在当前连接内有效，中断或校验失败视为未完成。网页不能指定目录。旧版源码入口 record_session_demo.bat 仍只用终端 START 加确认码和 STOP，终端 STOP 自动导出，不与按钮并用。
+1. Fully extract the current bridge.zip to a new directory and run CANoe-Like.bat (opens the local page by default). The hosted page cannot start local disk recording. For Linux software testing with dependencies installed, run `python3 bridge/manager.py --demo-only --open-browser`; the user's home directory must be private (0700).
 
-5. Windows 在桥接私有校验目录（LocalAppData 下本次 CANoe-Rx- 目录，非另存为目录）用 PowerShell 执行下列检查。只读本人这次创建的合成文件。对照界面计数、各 intervals 区间每路 end_rx 减 start_rx 的总和、页面导入总数和 1× 自然末帧。另验收重连、停录时保持接收、录制中断开后没有成品。检查新目录的所有者和受保护的 ACL，仅应向当前账户和 SYSTEM 授权。结果不符请停止使用并保留现场。
+   To test V2, download from the V2 preview, fully extract to a new directory, run `CANoe-Like.bat --local --no-update`, and check `bridge/version.json` to prevent switching to production. If a historical updater reports missing version.json, extract the complete new package into a new directory.
+2. In the local page, connect using Bus, choose Recording in the toolbar and start recording. Recording is off by default. It independently records Classic CAN Rx on all current-session channels in the background; Receive filters, clearing the list, and eviction from the 300,000-frame browser cache do not change recorded content.
+3. Pause pauses recording only; reception continues. Resume appends to the same recording and preserves the gap on the original timeline. Stop ends this recording, drains queued frames and seals the recording. Stopping does not generate an ASC; the stopped recording cannot be appended to.
+4. Stay connected and select Export ASC. In the native Save As window on the bridge computer, choose a local directory and a new name (default Receive.asc). Requires a local desktop and Python Tcl/Tk. If canceled, a name already exists, or writing the stopped recording fails, keep the connection and retry with a new file name or after freeing disk space. Existing files are never overwritten. Choose a non-shared directory outside the application and repository; avoid synchronized folders and link directories. Leave enough additional space for a verification copy of the ASC. Wait for confirmation that the ASC was saved before starting a new recording. After disconnect or reload, return to the same local origin, choose Recording and copy a path from Export History. The same browser/local origin retains up to 10 paths, timestamps and frame counts, not content or permissions. Import data can reopen the ASC by path after disconnect; choose Trace Channel → All for playback. Conventional traces load completely into memory, so memory use grows with file size.
 
-       $v = Get-Content -Raw -LiteralPath .\verify.json -ErrorAction Stop | ConvertFrom-Json
-       $h = (Get-FileHash -LiteralPath .\Receive.asc -Algorithm SHA256 -ErrorAction Stop).Hash
-       if (!$h -or $h -ne $v.sha256) { throw "ASC mismatch" }
-       # 另存为的文件也应具有相同 SHA256。
-       Get-Acl -LiteralPath . | Format-List Owner,AreAccessRulesProtected,Access
-       $v
+**Do not disconnect, reload or exit before export has completed.** Unexported temporary segments are valid only within the current connection. Interruption or verification failure means the recording is incomplete. The web page cannot choose an arbitrary directory. The historical source-only record_session_demo.bat uses terminal START with confirmation code and STOP only; console STOP exports automatically and does not operate alongside page buttons.
 
-录制导出仍生成一份 ASC。如需 PCAN TRC，打开「帮助 → 格式转换」选择这份 ASC 和目标版本，双通道或微秒时间建议用默认 2.1。已有 TRC 1.1 可直接转为 ASC 或 LOG。版本限制见页面「帮助」中的「日志转换」。
+5. On Windows, run the following PowerShell commands in the private bridge verification directory for this recording (the CANoe-Rx- directory under LocalAppData, not the Save As destination). Read only synthetic files you just created. Compare UI counts, the sum of per-channel end_rx minus start_rx across all intervals, the imported frame count, and the final frame reached at natural 1× playback. Also test reconnect, reception after recording stops, and absence of a completed export if disconnected mid-recording. Check ownership and protected ACL of the new directory: only the current account and SYSTEM should be granted access. If results do not match, stop using it and preserve the evidence.
 
-## 录到什么
+```powershell
+$v = Get-Content -Raw -LiteralPath .\verify.json -ErrorAction Stop | ConvertFrom-Json
+$h = (Get-FileHash -LiteralPath .\Receive.asc -Algorithm SHA256 -ErrorAction Stop).Hash
+if (!$h -or $h -ne $v.sha256) { throw "ASC mismatch" }
+# The Save As copy should also have the same SHA-256.
+Get-Acl -LiteralPath . | Format-List Owner,AreAccessRulesProtected,Access
+$v
+```
 
-- 本次录制除去暂停的所有区间内，按桥接接收计数进入的 Classic CAN Rx 数据帧，通道按连接顺序从 1 编号。时间是桥接会话内秒数，微秒精度，同刻按接纳顺序。保留标准与低值扩展 ID、DLC 0–8 和字节。无日历日期、原始物理接口名、Tx、驱动回显或上游丢失证明。录制期间遇到 RTR、FD、不合法帧、通道故障、接收错误或错误帧增量均拒绝完整发布。支持静默通道，合计无数据则拒绝空导出。
-- 配套桥接在接收列表标出 RTR。断开后的冻结导出也拒绝含 RTR 的缓存，包括 DLC 0。普通零字节数据帧仍可导出。旧桥接未传递此标志，历史记录无法补判。
-- 接收交接锁内定义开始和结束，快照后直接非阻塞入录制队列，显示淘汰不影响录制。磁盘和校验在后台处理。录制队列 16,384 帧，满时拒绝本次发布，不等磁盘。每批 65,536 帧排序，归并每页 512 帧，上限 4,194,304。临时空间每帧 28 字节，ASC 预算每帧 64 字节，另留 256 MiB 和 1 MiB 余量。其他进程仍可抢占空间，写入或校验失败不产生正常完成提示。
-- Windows 固定使用系统 LocalAppData 下的随机 CANoe-Rx- 目录，要求本地固定 NTFS、持久权限、无重解析点，创建时设受保护 ACL 并锁定目录，不接管已有目录。Linux 默认个人主目录须本人所有且 0700。仅 Linux 可通过终端 --private-parent 指定主目录或隔离容器 /workspace 下直接子目录，须本人所有、0700、无链接、不在仓库或静态站目录内、无可被他人写入的祖先。录制目录不要放到其他服务的共享区。
-- STATUS.txt 写在接纳帧之前。缺 Receive.asc、缺 verify.json 或摘要不符都不算完成。不要导入 .part。最后发布独占目标，发布瞬间的进程中断或目录同步失败可能已留下文件，需先核对当前内容。摘要仅用于发现意外损坏，不是身份认证或断电持久性证明。不提供异常后的分段恢复，不清理历史。信任当前操作系统及本机账户。
-- 按钮已用 Linux 本机软件 Demo 验证。Windows、实体接口及商用工具尚未验收。
+Recording exports a single ASC file. For PCAN TRC, use Help → Format Converter, select the ASC and target version. Version 2.1 (default) is recommended for two channels or microsecond timestamps. Existing TRC 1.1 files can be converted directly to ASC or LOG. Consult the in-app guide's trace-conversion section for version constraints.
+
+## What is captured
+
+- Classic CAN Rx data frames accepted by the bridge's receive counter during active recording intervals, excluding pauses, are captured across all session channels. Channels are numbered from 1 in connection order. Time is seconds within the bridge session, with microsecond precision; ties follow admission order. Standard and low-ID extended frames, DLC 0–8 and raw bytes are preserved. Calendar date, original physical interface name, TX, driver echo and proof of upstream losses are not captured. RTR, FD, invalid frames, channel faults, receive errors or increases in error frame counts during recording prevent a complete publish. Silent channels are supported; no-data exports are refused.
+- The matching bridge marks RTR in Receive. Frozen-session export after disconnect also refuses a cache containing RTR, including DLC 0. Ordinary zero-byte data frames remain exportable. Historical data without the flag from older bridges cannot be reclassified.
+- Start and end are defined under the receive handoff lock. Following the snapshot, admission to the recording queue is nonblocking; display eviction is independent of recording. Disk and verification run in the background. The recording queue holds 16,384 frames; overflow fails the current publish without waiting for disk. Batches of 65,536 frames are sorted, merged into 512-frame pages with a 4,194,304-frame maximum. Temporary storage uses 28 bytes/frame; ASC is budgeted at 64 bytes/frame, plus 256 MiB and 1 MiB spare. Other processes can still consume free space; write or verification failure cannot produce a normal completion notice.
+- Windows storage uses random CANoe-Rx- directories in system LocalAppData on local fixed NTFS with persistent permissions, no reparse points, protected ACL set at creation and a locked directory. No existing directory is taken over. Linux defaults to the user's own 0700 home directory. On Linux only, console `--private-parent` can specify home or a direct child of the isolated container's /workspace, owned by the current user, mode 0700, no links, outside repository/static root and with no ancestor writable by other users. Never put recording directories on another service's shared area.
+- STATUS.txt is written before accepting frames. Missing Receive.asc, missing verify.json or a failed digest is not completion. Do not import .part files. Final publication uses an exclusive destination. An interruption at publish or directory sync failure may leave files; verify their actual contents before taking further action. Digests detect accidental corruption; they do not authenticate identity or prove power-loss durability. No recovery of segments after unexpected interruptions and no automatic deletion of history. Trust the current OS and local account.
+- Page controls were verified using local Linux software Demo. Windows native, physical interfaces and commercial tool acceptance have not been completed.

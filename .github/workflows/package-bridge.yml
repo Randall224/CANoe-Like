@@ -15,6 +15,7 @@ on:
       - "parsers.js"
       - "clp.js"
       - "SESSION_ASC.md"
+      - "SESSION_ASC.zh-CN.md"
       - "CANoe-Like.bat"
       - "tools/package_bridge.py"
       - ".gitattributes"

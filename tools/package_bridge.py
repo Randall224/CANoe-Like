@@ -24,6 +24,7 @@ FILES = (
     ("clp.js", "app/clp.js"),
     ("@icon", "app/CANoe-Like.ico"),  # generated below, no binary in repo
     ("SESSION_ASC.md", "docs/SESSION_ASC.md"),
+    ("SESSION_ASC.zh-CN.md", "docs/SESSION_ASC.zh-CN.md"),
     ("bridge/record_console.py", "bridge/record_console.py"),
     ("bridge/asc_record.py", "bridge/asc_record.py"),
     ("bridge/win_record_store.py", "bridge/win_record_store.py"),

@@ -38,26 +38,26 @@ def classify_open_error(detail):
         "could not open port", "cannot open port",
     )
     if codes & BUSY_CODES or any(w in low for w in busy_words):
-        return "busy", "通道被其它程序占用（同一个通道同一时间只能被一个程序打开）"
+        return "busy", "Channel in use by another application. Only one application can open it at a time"
 
     param_words = ("error in parameter", "invalid parameter", "value out of range",
                    "not supported", "unsupported", "not implemented")
     if codes & PARAM_CODES or any(w in low for w in param_words):
-        return "param", "该通道不接受这组参数（Kvaser 虚拟通道等非真实硬件常见）"
+        return "param", "Channel rejected these parameters (common with virtual Kvaser channels)"
 
     missing_words = ("no such", "not found", "notfound", "does not exist",
                      "no device", "device not found")
     if codes & MISSING_CODES or any(w in low for w in missing_words):
-        return "notfound", "找不到这个通道（设备可能没插、已被拔出，或通道号不对）"
+        return "notfound", "Channel not found. Check the device and channel number"
 
     hw_words = ("hardware", "device is not responding", "not responding")
     if codes & HW_CODES or any(w in low for w in hw_words):
-        return "hw", "驱动报告硬件错误（检查设备供电、USB 线缆与指示灯）"
+        return "hw", "Driver reported a hardware fault. Check power, USB and indicators"
 
     driver_words = ("not initialized", "notinitialized", "no module named",
                     "cannot import", "dll load failed")
     if codes & DRIVER_CODES or any(w in low for w in driver_words):
-        return "driver", "厂商驱动/库没准备好（安装对应驱动，或把 DLL 放到 bridge 目录）"
+        return "driver", "Driver or library unavailable. Install the driver or place its DLL in the bridge directory"
 
     return "unknown", ""
 

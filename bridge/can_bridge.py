@@ -140,14 +140,14 @@ def normalize_channels(cfg):
             "demo_rate": cfg.get("demo_rate"),
         }]
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CHANNELS:
-        raise ValueError("通道列表必须包含 1 至 %d 条通道" % MAX_CHANNELS)
+        raise ValueError("Select 1 to %d channels" % MAX_CHANNELS)
     channels, keys, buses = [], set(), set()
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
-            raise ValueError("通道配置无效")
+            raise ValueError("Invalid channel configuration")
         if entry.get("fd", False) is not False or entry.get("brs", False) is not False \
                 or entry.get("data_bitrate") is not None:
-            raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
+            raise ValueError("CAN FD initialization is unavailable. Use Classic CAN.")
         iface = str(entry.get("interface") or "demo").lower()
         channel = entry.get("channel")
         channel = "" if channel is None else str(channel)
@@ -156,10 +156,10 @@ def normalize_channels(cfg):
         key = entry.get("key") or entry.get("channel_key") or "%s|%s" % (iface, channel)
         key = str(key)
         if not 1 <= len(key) <= 96:
-            raise ValueError("通道标识无效")
+            raise ValueError("Invalid channel identifier")
         bus_id = (iface, channel)
         if key in keys or bus_id in buses:
-            raise ValueError("通道重复：%s %s" % (iface, channel))
+            raise ValueError("Duplicate channel: %s %s" % (iface, channel))
         keys.add(key)
         buses.add(bus_id)
         channels.append({
@@ -400,10 +400,10 @@ class Session:
         else:
             found = next((ch for ch in self.channels if ch.key == str(ref)), None)
         if found is None:
-            raise ValueError("通道未连接：%s（已连接：%s）" % (
-                ref, "、".join(ch.key for ch in self.channels) or "无"))
+            raise ValueError("Channel not connected: %s (connected: %s)" % (
+                ref, "、".join(ch.key for ch in self.channels) or "none"))
         if required_open and (found.state != "open" or found.stop_flag.is_set()):
-            raise RuntimeError("通道未连接或已断开：%s %s" % (found.interface, found.channel))
+            raise RuntimeError("Channel unavailable or disconnected: %s %s" % (found.interface, found.channel))
         return found
 
     # ---------- 线程 → 事件循环 ----------
@@ -495,7 +495,7 @@ class Session:
                 if consecutive_errors >= MAX_RECV_ERRORS:
                     ch.stop_flag.set()
                     ch.state = "error"
-                    ch.error = "接收处理失败：%s" % exc
+                    ch.error = "Receive processing failed: %s" % exc
                     self.loop.call_soon_threadsafe(self._channel_failed, ch)
                     return
                 time.sleep(0.05)
@@ -562,7 +562,7 @@ class Session:
             ch.thread = threading.Thread(target=self._demo_loop, args=(ch, rate), daemon=True)
             return
         if can is None:
-            raise RuntimeError("未安装 python-can，无法打开真实硬件：pip install python-can")
+            raise RuntimeError("Hardware requires python-can. Run pip install python-can.")
         kwargs = {"interface": ch.interface}
         if ch.channel not in (None, ""):
             kwargs["channel"] = int(ch.channel) if str(ch.channel).isdigit() else ch.channel
@@ -583,7 +583,7 @@ class Session:
             kind, text = classify_open_error(str(exc))
             detail = "%s %s：%s" % (ch.interface, ch.channel, exc)
             if text:
-                raise RuntimeError("%s。原始错误：%s" % (text, detail))
+                raise RuntimeError("%s. Driver detail: %s" % (text, detail))
             raise RuntimeError(detail)
         ch.thread = threading.Thread(target=self._bus_loop, args=(ch,), daemon=True)
 
@@ -591,7 +591,7 @@ class Session:
     async def start(self, cfg):
         await self.stop()
         if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
-            raise ValueError("CAN FD 通道初始化尚未开放；请使用经典 CAN")
+            raise ValueError("CAN FD initialization is unavailable. Use Classic CAN.")
         channel_cfgs = normalize_channels(cfg)
         self._draining = False
         self._cfg = dict(cfg)
@@ -644,14 +644,14 @@ class Session:
     # ---------- 发送 ----------
     async def tx(self, msg, current=None):
         if self.state != "open":
-            raise RuntimeError("请先连接总线再发送")
+            raise RuntimeError("Connect to the bus before transmitting")
         frame = checked_frame(msg)
         ref = frame.get("channel_key", msg.get("channel_key", msg.get("channel")))
         ch = self._channel_for(ref)
         if ch.state != "open" or ch.stop_flag.is_set():
             if current is not None:
                 return "cancelled"
-            raise RuntimeError("通道未连接或已断开：%s %s" % (ch.interface, ch.channel))
+            raise RuntimeError("Channel unavailable or disconnected: %s %s" % (ch.interface, ch.channel))
         can_id, ext, data = frame["id"], frame["ext"], frame["data"]
         if ch.interface == "demo":
             if current is not None and not current():
@@ -660,7 +660,7 @@ class Session:
                        count=False, src="tx", channel=ch)
             return "demo"
         if can is None:
-            raise RuntimeError("未安装 python-can，无法发送真实报文")
+            raise RuntimeError("Hardware transmission requires python-can")
 
         def do_send():
             with ch.tx_lock:
@@ -669,7 +669,7 @@ class Session:
                 if current is not None and ch.stop_flag.is_set():
                     return "cancelled"
                 if ch.bus is None or ch.stop_flag.is_set():
-                    raise RuntimeError("通道未连接，无法发送：%s %s" % (ch.interface, ch.channel))
+                    raise RuntimeError("Cannot transmit on disconnected channel: %s %s" % (ch.interface, ch.channel))
                 message = can.Message(arbitration_id=can_id, is_extended_id=ext,
                                       dlc=len(data), data=bytes(data), check=True,
                                       channel=ch.channel)
@@ -828,7 +828,8 @@ async def handler(ws, *args):
             # The pump itself may be down. Notify directly, then close even
             # when the peer can no longer receive the status message.
             error = {"type": "status", "state": "error", "final": final,
-                     "message": "桥接内部任务停止：%s" % exc}
+                     "code": "bridge_worker_stopped", "args": [str(exc)],
+                     "message": "Bridge worker stopped: %s" % exc}
             try:
                 await asyncio.wait_for(ws.send(json.dumps(error)), timeout=0.25)
             finally:
@@ -857,11 +858,11 @@ async def handler(ws, *args):
             if cmd == "start":
                 try:
                     if _OWNER is not None:
-                        raise RuntimeError("总线已被一个会话占用，请先断开")
+                        raise RuntimeError("Bus already in use. Disconnect the other session first.")
                     ticket = msg.get("ticket")
                     if _MANAGED_TICKET and (not isinstance(ticket, str) or not
                                            hmac.compare_digest(ticket.encode(), _MANAGED_TICKET.encode())):
-                        raise RuntimeError("连接凭据无效，请从 Real Bus 重新连接")
+                        raise RuntimeError("Invalid session ticket. Reconnect from the bus dialog.")
                     _OWNER = sess
                     if _MANAGED_CONFIG:
                         msg.update(_MANAGED_CONFIG)
@@ -919,7 +920,7 @@ async def handler(ws, *args):
                 reply = {"type": "tx_cycle", "cmd": cmd, "request_id": msg.get("request_id")}
                 try:
                     if cmd not in ("tx_cycle_stop", "tx_cycle_remove") and sess.state != "open":
-                        raise RuntimeError("请先连接总线再发送")
+                        raise RuntimeError("Connect to the bus before transmitting")
                     if cmd in ("tx_cycle_stop", "tx_cycle_remove", "tx_cycle_replace"):
                         reply["final"] = [r for r in sess.cycle.stats()
                                           if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
@@ -1005,9 +1006,9 @@ async def main_async(args):
         origins = [None, "https://canoe-like.pages.dev", "http://127.0.0.1:8766", "http://localhost:8766", *args.allow_origin]
     async with ws_serve(handler, args.host, args.port, origins=origins, max_queue=64, ping_interval=5, ping_timeout=5):
         print(f"[bridge] listening on ws://{args.host}:{args.port}")
-        print(f"[bridge] python-can: {'可用' if can else '未安装（只有 demo 接口可用）'}")
+        print(f"[bridge] python-can: {'available' if can else 'not installed (Demo only)'}")
         if args.interface:
-            print(f"[bridge] 默认接口: {args.interface} {args.channel or ''} {args.bitrate or ''}")
+            print(f"[bridge] Default interface: {args.interface} {args.channel or ''} {args.bitrate or ''}")
         await _STOP_EVENT.wait()
         # Exiting the server closes each socket; the owning handler releases the bus.
 
@@ -1024,14 +1025,14 @@ def _configure_stdio():
 
 def main():
     _configure_stdio()
-    ap = argparse.ArgumentParser(description="CANoe Like CAN→WebSocket 桥接服务")
+    ap = argparse.ArgumentParser(description="CANoe Like CAN to WebSocket bridge")
     ap.add_argument("--host", default="127.0.0.1")
     ap.add_argument("--port", type=int, default=8765)
-    ap.add_argument("--allow-origin", action="append", default=[], help="额外允许的浏览器页面来源（独立运行时）")
+    ap.add_argument("--allow-origin", action="append", default=[], help="Additional allowed browser origin (standalone)")
     ap.add_argument("--interface", default="", help="pcan / kvaser / slcan / vector / socketcan / demo")
     ap.add_argument("--channel", default="", help="PCAN_USBBUS1 / 0 / COM3 / can0")
-    ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE, help="经典 CAN 波特率（bit/s，默认 250000）")
-    ap.add_argument("--channels-json", default="", help="多通道配置 JSON 列表（管理器下发）")
+    ap.add_argument("--bitrate", type=int, default=DEFAULT_BITRATE, help="Classic CAN bitrate (bit/s, default 250000)")
+    ap.add_argument("--channels-json", default="", help="Channel configuration JSON array from the manager")
     args = ap.parse_args()
     try:
         asyncio.run(main_async(args))

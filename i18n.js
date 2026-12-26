@@ -9,6 +9,35 @@ var L10n = (function () {
   const preferred = saved || (window.navigator && window.navigator.language) || 'en';
   let locale = /^zh/i.test(preferred) && packs['zh-CN'] ? 'zh-CN' : 'en';
   function t(key) { return packs[locale].text[key] ?? packs.en.text[key] ?? key; }
+  // Wire codes take precedence. Legacy messages are translated only at
+  // display boundaries. Neither the locale nor the text drives a command.
+  function diagnostic(raw, code, args) {
+    if (!raw || typeof raw !== 'string') return raw;
+    const dict = packs[locale].diagnostics;
+    if (code && Object.hasOwn(dict, code) && Array.isArray(args)) {
+      return dict[code].replace(/\{arg(\d+)\}/g, (_, i) => diagnostic(args[i]));
+    }
+    for (const pack of Object.values(packs)) {
+      if (pack === packs[locale]) continue;
+      for (const [key, pattern] of Object.entries(pack.diagnostics)) {
+        if (pattern === raw) return dict[key] ?? raw;
+        const parts = pattern.split('{arg0}');
+        if (parts.length !== 2 || !dict[key]) continue;
+        const [left, right] = parts;
+        if (!left && !right || !raw.startsWith(left)) continue;
+        const rest = raw.slice(left.length);
+        if (right.includes('{arg1}')) {
+          const [middle, suffix] = right.split('{arg1}');
+          const idx = rest.indexOf(middle);
+          if (idx < 0 || !rest.endsWith(suffix)) continue;
+          const first = rest.slice(0,idx), second = rest.slice(idx+middle.length,rest.length-suffix.length);
+          return dict[key].replace(/\{arg(\d+)\}/g, (_, i) => i === '0' ? diagnostic(first) : second);
+        }
+        if (rest.endsWith(right)) return dict[key].replace('{arg0}', () => rest.slice(0,rest.length-right.length));
+      }
+    }
+    return raw;
+  }
   function guide() { return (packs[locale].guide || packs.en.guide).map(entry => ({...entry})); }
   function onChange(fn) { listeners.push(fn); }
   function bind(root) {
@@ -47,5 +76,5 @@ var L10n = (function () {
     onChange(sync);
     menu.onchange = () => set(menu.value);
   }
-  return {t, guide, bind, init, set, onChange, get locale() { return locale; }};
+  return {t, diagnostic, guide, bind, init, set, onChange, get locale() { return locale; }};
 })();

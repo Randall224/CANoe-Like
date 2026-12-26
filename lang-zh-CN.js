@@ -932,7 +932,9 @@ window.CANLanguages["zh-CN"] = {
     "sample_0": "车身状态帧（示例）",
     "sample_1": "车速（滤波后）",
     "sample_2": "障碍物距离",
-    "language": "语言"
+    "language": "语言",
+    "window_duration": "窗口：",
+    "trace": "逐帧列表"
   },
   "guide": [
     {
@@ -944,7 +946,8 @@ window.CANLanguages["zh-CN"] = {
     {
       "cat": "快速上手",
       "title": "选对入口",
-      "body": "<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>CANoe-Like.bat</code>，它打开本机页面，实时收发和录制都能用。默认检查正式版，离线时核验本机包。验证 V2 时从 V2 在线页下载，解压到新目录，运行 <code>CANoe-Like.bat --local --no-update</code>，只跳过联网，不跳过本机校验。保留桥接窗口，在线页面不能启动写盘。"
+      "body": "<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>CANoe-Like.bat</code>，它打开本机页面，实时收发和录制都能用。默认检查正式版，离线时核验本机包。验证 V2 时从 V2 在线页下载，解压到新目录，运行 <code>CANoe-Like.bat --local --no-update</code>，只跳过联网，不跳过本机校验。保留桥接窗口，在线页面不能启动写盘。",
+      "keys": ""
     },
     {
       "cat": "文件与数据库",
@@ -955,7 +958,8 @@ window.CANLanguages["zh-CN"] = {
     {
       "cat": "文件与数据库",
       "title": "确认日志内容与通道",
-      "body": "普通回放支持 Vector 风格 ASC、PCAN TRC 1.0–1.3、2.0、2.1、3.0 的常见 CAN 数据行，以及带数值时间戳的 candump LOG。TRC 1.0 和缺方向的 LOG 默认显示 Rx。请核对导入提示中的跳过数和未支持数，勿将缺失事件当作零值。"
+      "body": "普通回放支持 Vector 风格 ASC、PCAN TRC 1.0–1.3、2.0、2.1、3.0 的常见 CAN 数据行，以及带数值时间戳的 candump LOG。TRC 1.0 和缺方向的 LOG 默认显示 Rx。请核对导入提示中的跳过数和未支持数，勿将缺失事件当作零值。",
+      "keys": ""
     },
     {
       "cat": "文件与数据库",
@@ -1020,7 +1024,8 @@ window.CANLanguages["zh-CN"] = {
     {
       "cat": "日志转换",
       "title": "核对时间和方向",
-      "body": "相对时间增量累加到微秒，按时间排序，同刻保持原序。日期、注释不转存，TRC 使用 1970 年作零点。LOG 的 can0 对应通道 1，缺方向按 Rx，输出 R/T 可能被其他读取器忽略。"
+      "body": "相对时间增量累加到微秒，按时间排序，同刻保持原序。日期、注释不转存，TRC 使用 1970 年作零点。LOG 的 can0 对应通道 1，缺方向按 Rx，输出 R/T 可能被其他读取器忽略。",
+      "keys": ""
     },
     {
       "cat": "工作台布局",
@@ -1052,5 +1057,74 @@ window.CANLanguages["zh-CN"] = {
       "keys": "限制 安全 Windows",
       "body": "本手册面向 Classic CAN（每帧最多 8 字节）。日志、数据库在浏览器本地处理，普通日志整份载入，较大文件会占用更多内存。后台录制由本机桥接写入私有目录，网页不能指定写入位置。<br>普通回放与实时 Demo 在 Windows / Edge 验证过；本机写盘录制（Windows 私有目录与 ACL 校验）、实体 CAN 总线与商业工具互通尚未验收。"
     }
-  ]
+  ],
+  "diagnostics": {
+    "bitrate_must_be_an_integer_from": "波特率必须是 1 至 1000000 bit/s 的整数",
+    "bridge_exited_code_s_s": "桥接进程已退出（code {arg0}）{arg1}",
+    "bridge_startup_failed_s": "启动桥接失败：{arg0}",
+    "bridge_startup_timed_out_6_s": "桥接启动超时（6 s）{arg0}",
+    "bus_already_in_use_disconnect_the": "总线已被一个会话占用，请先断开",
+    "can_fd_initialization_is_unavailable_use": "CAN FD 通道初始化尚未开放；请使用经典 CAN",
+    "cannot_load_pcanbasic_dll_install_peak": "缺少或无法加载 PCANBasic.dll（请安装 PEAK PCAN-Basic API 并将 64 位 PCANBasic.dll 放入 C:\\Windows\\System32）：{arg0}",
+    "cannot_open_channel": "通道打不开",
+    "cannot_open_save_as_check_python": "无法打开另存为，请检查 Python 的 Tcl/Tk 和本机桌面",
+    "cannot_transmit_on_disconnected_channel_s": "通道未连接，无法发送：{arg0} {arg1}",
+    "channel_in_use_by_another_application": "通道被其它程序占用（同一个通道同一时间只能被一个程序打开）",
+    "channel_interrupted_or_receive_count_mismatch": "通道中断或接收计数异常",
+    "channel_not_connected_s_connected_s": "通道未连接：{arg0}（已连接：{arg1}）",
+    "channel_not_found_check_the_device": "找不到这个通道（设备可能没插、已被拔出，或通道号不对）",
+    "channel_rejected_these_parameters_common_with": "该通道不接受这组参数（Kvaser 虚拟通道等非真实硬件常见）",
+    "channel_unavailable_or_disconnected_s_s": "通道未连接或已断开：{arg0} {arg1}",
+    "choose_a_fixed_local_disk": "请选择本机固定磁盘",
+    "choose_a_local_asc_filename": "请选择本机 .asc 文件名",
+    "choose_a_local_folder_outside_the": "请选择程序、仓库和链接目录之外的本机目录",
+    "classic_can_data_must_contain_0": "经典 CAN Data 必须包含 0 至 8 个有效字节",
+    "classic_can_transmission_only_can_fd": "当前只支持经典 CAN 发送，不能发送 CAN FD / BRS",
+    "connect_to_the_bus_before_transmitting": "请先连接总线再发送",
+    "demo_no_hardware": "演示信号（无硬件）",
+    "detection_failed": "检测失败：{arg0}",
+    "disconnected_or_copy_verification_failed": "连接已断开或副本校验失败",
+    "driver_or_library_unavailable_install_the": "厂商驱动/库没准备好（安装对应驱动，或把 DLL 放到 bridge 目录）",
+    "driver_reported_a_hardware_fault_check": "驱动报告硬件错误（检查设备供电、USB 线缆与指示灯）",
+    "duplicate_channel_s_s": "通道重复：{arg0} {arg1}",
+    "duplicate_cyclic_row_identifier": "周期配置中的报文编号重复",
+    "duplicate_or_invalid_channel": "通道重复或标识无效：{arg0}",
+    "export_canceled": "已取消，仍可导出",
+    "export_failed": "导出失败，请保持连接，排除故障后重试：{arg0}",
+    "file_already_exists_choose_another_name": "文件已存在，请另取新名称",
+    "hardware_requires_python_can_run_pip": "未安装 python-can，无法打开真实硬件：pip install python-can",
+    "hardware_transmission_requires_python_can": "未安装 python-can，无法发送真实报文",
+    "invalid_can_frame": "无效的 CAN 报文",
+    "invalid_can_id_or_frame_type": "CAN ID 或帧类型无效",
+    "invalid_channel_configuration": "通道配置无效",
+    "invalid_channel_identifier": "通道标识无效",
+    "invalid_cyclic_configuration": "无效的周期配置",
+    "invalid_cyclic_row_identifier": "无效的周期报文编号",
+    "invalid_request": "无效的请求",
+    "invalid_session_ticket_reconnect_from_the": "连接凭据无效，请从 Real Bus 重新连接",
+    "invalid_tx_channel": "发送通道无效",
+    "limit_of_256_cyclic_rows_reached": "周期报文已达 256 条",
+    "no_device_detected_check_the_connection": "未检测到设备（可能未连接或驱动未安装）",
+    "no_frames_to_export": "没有收到可导出的报文",
+    "no_serial_devices_found_install_pyserial": "未检测到串口设备（安装 pyserial 可扫描 USB-CAN）",
+    "none": "无",
+    "only_the_owning_page_can_stop": "只有持有连接的页面才能停止桥接",
+    "only_virtual_channels_found_s_connect": "只找到虚拟通道（{arg0}），没有物理设备：插上设备后再检测，或改用演示信号",
+    "period_must_be_an_integer_from": "周期必须为 50 ms 至 2147483647 ms 的整数",
+    "port_d_is_busy_close_any": "端口 {arg0} 已被占用（可能有残留的 can_bridge 进程），请先关闭残留进程后重试",
+    "python_can_is_not_installed": "未安装 python-can",
+    "receive_processing_failed_s": "接收处理失败：{arg0}",
+    "s_driver_detail_s": "{arg0}。原始错误：{arg1}",
+    "select_1_to_256_cyclic_rows": "周期配置必须有 1 至 256 条报文",
+    "select_1_to_8_channels": "通道列表必须包含 1 至 8 条通道",
+    "select_1_to_d_channels": "通道列表必须包含 1 至 {arg0} 条通道",
+    "the_bridge_is_in_use_disconnect": "另一个页面已占用桥接，请在原页面断开后重试",
+    "the_pcan_driver_cannot_use_exactly": "当前 PCAN 驱动不能精确使用 {arg0} bit/s；未连接，也未改用其他速率",
+    "unknown_interface": "未知接口：{arg0}",
+    "unsupported_cyclic_command": "不支持的周期命令",
+    "untrusted_page_origin": "页面来源不受信任",
+    "usb_can_slcan_serial": "USB-CAN / SLCAN（串口）",
+    "bridge_worker_stopped": "桥接内部任务停止：{arg0}",
+    "unsupported_rtr": "不支持远程帧 (RTR)"
+  }
 };

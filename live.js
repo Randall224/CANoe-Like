@@ -37,6 +37,10 @@
     ws.onmessage = function (ev) {
       var msg;
       try { msg = JSON.parse(ev.data); } catch (e) { return; }
+      if (msg.message && msg.type !== 'record') msg.message = L10n.diagnostic(msg.message, msg.code, msg.args);
+      if (msg.type === 'tx_cycle' && Array.isArray(msg.rejected)) {
+        for (const row of msg.rejected) row.message = L10n.diagnostic(row.message);
+      }
       if (msg.type === 'record' && self.ws === ws && self.h.onRecord) self.h.onRecord(msg);
       else if (msg.type === 'frames' && self.h.onFrames) self.h.onFrames(msg.items);
       else if (msg.type === 'status' && self.h.onStatus) self.h.onStatus(msg);
