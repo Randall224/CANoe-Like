@@ -329,3 +329,49 @@ class FaultTests(unittest.IsolatedAsyncioTestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+class WorkerFailureTests(unittest.IsolatedAsyncioTestCase):
+    async def test_pump_failure_stops_readers_notifies_and_releases_owner(self):
+        from unittest.mock import patch
+        class Client(FakeWs):
+            async def __aiter__(self):
+                yield json.dumps({"cmd":"start","interface":"demo"})
+                self.session = can_bridge._OWNER
+                await self.closed.wait()
+
+            async def close(self, **kwargs):
+                self.closed.set()
+
+        ws = Client()
+        ws.closed = asyncio.Event()
+        with patch.object(can_bridge.FrameQueue, 'take_batch', side_effect=RuntimeError('pump fault')):
+            await asyncio.wait_for(can_bridge.handler(ws), 1.5)
+        self.assertEqual(ws.sent[-1]['state'],'error')
+        self.assertIn('pump fault',ws.sent[-1]['message'])
+        self.assertTrue(all(ch.stop_flag.is_set() and ch.thread is None for ch in ws.session.channels))
+        self.assertTrue(ws.session.record_closed.is_set())
+        self.assertIsNone(can_bridge._OWNER)
+
+    async def test_broken_transport_still_closes_when_error_send_fails(self):
+        class Broken(FakeWs):
+            async def __aiter__(self):
+                yield json.dumps({"cmd":"start","interface":"demo"})
+                self.session = can_bridge._OWNER
+                await self.closed.wait()
+
+            async def send(self, text):
+                message = json.loads(text)
+                if message["type"] == "frames" or message.get("state") == "error":
+                    raise OSError("transport failed")
+                await super().send(text)
+
+            async def close(self, **kwargs):
+                self.code = kwargs["code"]
+                self.closed.set()
+
+        ws = Broken()
+        ws.closed = asyncio.Event()
+        await asyncio.wait_for(can_bridge.handler(ws), 1.5)
+        self.assertEqual(ws.code,1011)
+        self.assertIsNone(can_bridge._OWNER)
+        self.assertTrue(ws.session.stop_flag.is_set())
