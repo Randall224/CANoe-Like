@@ -504,7 +504,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         if not self._allowed_request(require_origin=True):
-            self._send(403, {"ok": False, "error": "Untrusted page origin"})
+            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
             return
         self.send_response(204)
         self._cors()
@@ -524,7 +524,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if not self._allowed_request():
-            self._send(403, {"ok": False, "error": "Untrusted page origin"})
+            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
             return
         mgr = self.server.mgr
         if path == "/api/ping":
@@ -559,13 +559,13 @@ class ManagerHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._allowed_request(require_origin=True):
             self.close_connection = True
-            self._send(403, {"ok": False, "error": "Untrusted page origin"})
+            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
             return
         mgr = self.server.mgr
         data = self._body()
         if data is None:
             self.close_connection = True
-            self._send(400, {"ok": False, "error": "Invalid request"})
+            self._send(400, {"ok": False, "code": "invalid_request", "error": "Invalid request"})
             return
         if path == "/api/bridge/start":
             allowed = [key for key, _ in INTERFACES] + ["demo"]
@@ -623,7 +623,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 channels = [{"interface": "demo", "channel": first_channel or "demo1", "bitrate": bitrate}]
             with mgr.lock:
                 if mgr.status()["running"]:
-                    self._send(409, {"ok": False, "error": "The bridge is in use. Disconnect the original page and retry."})
+                    self._send(409, {"ok": False, "code": "bridge_busy", "error": "The bridge is in use. Disconnect the original page and retry."})
                     return
                 origin = self.headers.get("Origin")
                 local = "http://" + self.headers["Host"]
@@ -633,7 +633,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
         elif path == "/api/bridge/stop":
             stopped = mgr.stop_client(data.get("ticket"))
             if stopped is None:
-                self._send(403, {"ok": False, "error": "Only the owning page can stop the bridge"})
+                self._send(403, {"ok": False, "code": "owner_required", "error": "Only the owning page can stop the bridge"})
             else:
                 self._send(200, {"ok": True, "stopped": stopped})
         else:

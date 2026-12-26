@@ -829,12 +829,15 @@ async def handler(ws, *args):
                 continue
             cmd = msg.get("cmd")
             if cmd == "start":
+                code = None
                 try:
                     if _OWNER is not None:
+                        code = "bus_busy"
                         raise RuntimeError("Bus already in use. Disconnect the other session first.")
                     ticket = msg.get("ticket")
                     if _MANAGED_TICKET and (not isinstance(ticket, str) or not
                                            hmac.compare_digest(ticket.encode(), _MANAGED_TICKET.encode())):
+                        code = "invalid_ticket"
                         raise RuntimeError("Invalid session ticket. Reconnect from the bus dialog.")
                     _OWNER = sess
                     if _MANAGED_CONFIG:
@@ -862,7 +865,7 @@ async def handler(ws, *args):
                         for c in sess.public_channels()))
                 except Exception as exc:
                     await ws.send(json.dumps({"type": "status", "state": "error",
-                                              "message": str(exc)}))
+                                              "code": code, "message": str(exc)}))
                     print(f"[bridge] open failed: {exc}")
                     if _OWNER is sess and not tasks:
                         break

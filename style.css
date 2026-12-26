@@ -1225,6 +1225,8 @@ dialog button:disabled { opacity: .55; cursor: default; }
   .titlebar .view-switch { padding-inline: 5px; }
 }
 @media (max-width: 830px) {
-  html:lang(en) .titlebar .view-switch svg { display: none; }
+  .titlebar .file-chips { flex-basis: calc(100% - 306px); }
+  .titlebar .title-actions { order: 2; }
   html:lang(en) .titlebar :is(.dd-btn, .top-btn) { padding-inline: 4px; }
 }
+html:lang(en) #convertDialog :is(label, div) { grid-template-columns: 106px minmax(0,1fr); }

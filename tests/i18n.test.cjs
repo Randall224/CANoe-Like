@@ -56,6 +56,7 @@ test('browser preference, explicit choice, English fallback and denied storage',
 test('new wire codes, legacy messages and opaque driver details', () => {
   const {L10n} = language('zh');
   assert.equal(L10n.diagnostic('fallback','export_canceled',[]),'已取消，仍可导出');
+  assert.equal(L10n.diagnostic('fallback','origin_denied'),'页面来源不受信任');
   const raw = '接口 A / 设备 Δ / $&';
   assert.ok(L10n.diagnostic('fallback','export_failed',[raw]).endsWith(raw));
   assert.equal(L10n.diagnostic('Invalid Tx channel'),'发送通道无效');

@@ -112,8 +112,8 @@
       txCycle: L10n.t('repeat_each_enabled_row_at_its'),
       txStopCycle: L10n.t('stop_cyclic_transmission')
     };
-      Object.keys(TIPS).forEach(function (id) { var el = $(id); if (el) el.dataset.tip = TIPS[id]; });
-      $('btnRealBus').dataset.tip = L10n.t('detect_hardware_start_the_bridge_and');
+    Object.keys(TIPS).forEach(function (id) { var el = $(id); if (el) el.dataset.tip = TIPS[id]; });
+    $('btnRealBus').dataset.tip = L10n.t('detect_hardware_start_the_bridge_and');
   }
   function bindTooltips() {
     applyTips();
@@ -604,6 +604,9 @@
     showingAll = false;
     paused = !!pause;
     state.playing = on;
+    renderPlaybackControls(on, paused);
+  }
+  function renderPlaybackControls(on, pause) {
     $('statusPlay').textContent = on ? (state.mode === 'animate' ? L10n.t('animating') : L10n.t('playing_3')) : (pause ? L10n.t('paused_2') : L10n.t('stopped'));
     $('statusPlay').className = on ? 'running' : '';
     var main = $('btnStart');
@@ -1182,7 +1185,7 @@
       return liveDeviceProbe === probe ? api('/api/devices?bitrate=' + probe.bitrate, {}, 15000) : null;
     }).then(function (res) {
       if (!res || liveDeviceProbe !== probe) return false;
-      if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error) || L10n.t('detection_failed'));
+      if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error, res.data.code, res.data.args) || L10n.t('detection_failed'));
       liveDevices = res.data.devices || [];
       deviceOptions(true);
       updateDeviceHint();
@@ -1271,6 +1274,9 @@
     recordingLabel = label;
     var message = typeof label === 'function' ? label() : label;
     recordState = phase;
+    renderRecording(phase, message);
+  }
+  function renderRecording(phase, message) {
     var main = $('recordToggle');
     main.textContent = phase === 'RECORDING' ? L10n.t('pause') : phase === 'PAUSED' ? L10n.t('resume_recording') : L10n.t('start_recording');
     main.title = recordReady ? main.textContent : recordHint;
@@ -1567,7 +1573,7 @@
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(cfg)
         }, 10000, base).then(function (res) {
-          if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error) || ('HTTP ' + res.status));
+          if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error, res.data.code, res.data.args) || ('HTTP ' + res.status));
           if (!res.data.bridge || !res.data.bridge.ticket) throw new Error(L10n.t('update_the_bridge_and_retry'));
           cfg.ticket = res.data.bridge.ticket;
           if (stale()) {
@@ -3890,6 +3896,9 @@
       renderReceive(true);
       if (rxSort || !$('rxFollow').checked) $('rxBody').scrollTop = 0;
     }
+    renderRxSort();
+  }
+  function renderRxSort() {
     [['Id', 'ID'], ['Name', L10n.t('name')]].forEach(function (pair) {
       var button = $('rxSort' + pair[0]), key = pair[0].toLowerCase();
       var asc = rxSort === key + '-asc', desc = rxSort === key + '-desc';
@@ -6026,16 +6035,12 @@
     } else {
       $('statusMode').textContent = L10n.t('offline');
       if (state.frames.length) frameLabels(state.frames);
-      var allVisible = showingAll;
-      setPlayingUI(state.playing, paused);
-      if (allVisible) {
-        showingAll = true;
-        $('statusPlay').textContent = L10n.t('all_data');
-      }
+      renderPlaybackControls(state.playing, paused);
+      if (showingAll) $('statusPlay').textContent = L10n.t('all_data');
     }
     showConnection(state.live.on ? state.live.channels : []);
     recordHint = L10n.t('run_canoe_like_bat_and_use');
-    recordingUI(recordState, recordingLabel || '');
+    renderRecording(recordState, typeof recordingLabel === 'function' ? recordingLabel() : recordingLabel || '');
     if (liveDevices && liveDevices.length) {
       deviceOptions(false);
       updateLiveChannelSummary();
@@ -6047,6 +6052,7 @@
     renderMsgList();
     renderSelected();
     syncFilterUI();
+    if (!rxFilter.active) renderRxSort();
     $('rxList').dataset.mode = '';
     renderReceive(true);
     renderTx(true);

@@ -11,11 +11,11 @@ var L10n = (function () {
   function t(key) { return packs[locale].text[key] ?? packs.en.text[key] ?? key; }
   // Wire codes take precedence. Legacy messages are translated only at
   // display boundaries. Neither the locale nor the text drives a command.
-  function diagnostic(raw, code, args) {
+  function diagnostic(raw, code, args = []) {
     if (!raw || typeof raw !== 'string') return raw;
     const dict = packs[locale].diagnostics;
-    if (code && Object.hasOwn(dict, code) && Array.isArray(args)) {
-      return dict[code].replace(/\{arg(\d+)\}/g, (_, i) => diagnostic(args[i]));
+    if (code && Object.hasOwn(dict, code) && Array.isArray(args) && (args.length || !dict[code].includes('{arg'))) {
+      return dict[code].replace(/\{arg(\d+)\}/g, (_, i) => code === 'export_failed' ? diagnostic(args[i]) : args[i]);
     }
     for (const pack of Object.values(packs)) {
       if (pack === packs[locale]) continue;
