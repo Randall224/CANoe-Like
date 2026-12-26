@@ -207,7 +207,7 @@
             '起始位 ' + sig.startBit + ' · ' +
             (sig.byteOrder === 'little' ? 'Intel' : 'Motorola') + (sig.signed ? ' 有符号' : ' 无符号') + ' · ' +
             '因子 ' + sig.factor + ' / 偏移 ' + sig.offset + '\n' +
-            '范围 ' + sig.min + ' ~ ' + sig.max + (sig.unit ? ' ' + sig.unit : '') +
+            '范围 ' + (Number.isFinite(sig.min) ? sig.min : '--') + ' ~ ' + (Number.isFinite(sig.max) ? sig.max : '--') + (sig.unit ? ' ' + sig.unit : '') +
             (sig.comment ? '\n注释：' + sig.comment : '');
           var tipAttr = on ? ' data-tip="' + escapeHtml(tip) + '" data-tipkey="' + escapeHtml(key) + '"' : '';
           html.push('<div class="sig-pick-row' + (on ? '' : ' off') + '">' +
@@ -303,6 +303,11 @@
     if (!f || !Parsers.signalActive(sig, f.data, f.fd || f.bus === 'CAN FD')) return NaN;
     return Parsers.decodeSignal(sig, f.data);
   }
+  function cardValue(sig, f) {
+    var value = frameValue(sig, f);
+    if (!Number.isFinite(value)) return '--';
+    return Parsers.formatValue(sig, value, sig.enum ? Parsers.decodeRawSignal(sig, f.data) : null);
+  }
   function renderSelected() {
     var box = $('selSignals');
     if (!state.selectedSigs.size) {
@@ -315,7 +320,6 @@
     var html = [], idx = 0, t = valueTime();
     state.selectedSigs.forEach(function (item) {
       var f = frameForMsg(item.msg.id, t);
-      var v = frameValue(item.sig, f);
       var stats = seriesStats(item);
       var color = PALETTE[idx++ % PALETTE.length];
       html.push('<div class="sel-sig-card' + (item.visible ? '' : ' off') + '" data-key="' + escapeHtml(item.key) + '">' +
@@ -323,7 +327,7 @@
         '<button class="eye-btn" data-eye="' + escapeHtml(item.key) + '">' + (item.visible ? '显示' : '隐藏') + '</button>' +
         '<button class="del-btn" data-del="' + escapeHtml(item.key) + '" title="删除该信号（等同于在左栏取消勾选）" aria-label="删除信号 ' + escapeHtml(signalLabel(item.sig)) + '">×</button></div>' +
         '<div class="sel-sig-src">来自 ' + hexId(item.msg.id) + ' · ' + escapeHtml(item.msg.name) + '</div>' +
-        '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(f ? Parsers.formatValue(item.sig, v, Parsers.decodeRawSignal(item.sig, f.data)) : '--') + '</b></span>' +
+        '<div class="sel-sig-stats"><span>当前 <b class="sel-sig-val">' + escapeHtml(cardValue(item.sig, f)) + '</b></span>' +
         '<span>Min <b>' + escapeHtml(stats.min) + '</b></span><span>Max <b>' + escapeHtml(stats.max) + '</b></span></div></div>');
     });
     box.innerHTML = html.join('');
@@ -350,7 +354,7 @@
       var item = state.selectedSigs.get(el.dataset.key);
       if (!item) return;
       var f = frameForMsg(item.msg.id, t);
-      el.querySelector('.sel-sig-val').textContent = f ? Parsers.formatValue(item.sig, frameValue(item.sig, f), Parsers.decodeRawSignal(item.sig, f.data)) : '--';
+      el.querySelector('.sel-sig-val').textContent = cardValue(item.sig, f);
     });
     updateFoot();
   }
@@ -2057,6 +2061,7 @@
         busLabel: txBusFullLabel(chan),
         dir: f.dir || 'Rx', dlc: f.dlc, bus: f.fd ? 'CAN FD' : 'CAN', fd: !!f.fd, brs: !!f.brs, data: f.data
       };
+      if (f.rtr) { fr.rtr = true; fr.data = []; }
       // Readers timestamp before enqueueing. Keep arrival order but never rewind the display.
       if (Number.isFinite(f.t) && f.t > state.live.latestTime) state.live.latestTime = f.t;
       arr.push(fr);
@@ -2320,7 +2325,7 @@
     { cat: '快速上手', title: '选对入口', body:
       '<b>查看文件</b>　在线页面就能用，读本机文件无需桥接。<br><b>实时收发</b>　从「帮助 → 桥接程序」下载 bridge.zip，完整解压，准备 Python 3 和窗口提示的依赖。运行 <code>CANoe-Like.bat</code>，它打开本机页面，实时收发和录制都能用。启动时会自动更新到最新版（页面和桥接程序），不用重新下载；离线时用本地版。保留桥接窗口，在线页面不能启动写盘。' },
     { cat: '文件与数据库', title: '导入 DBC / SYM 和日志', keys: '打开 文件 导入数据 数据库 db', body:
-      '在 <b>导入 DBC/SYM</b> 直接选择数据库，SYM 无需转换。再用 <b>导入数据</b> 打开 ASC、TRC 或 LOG。只有日志也能看原始帧。<br>普通工作台顶栏的「DBC」「数据」显示当前文件。点击切换或移除已载入的文件，不会删除磁盘原件。' },
+      '在 <b>导入 DBC/SYM</b> 直接选择数据库，SYM 无需转换。若缩放或枚举定义有误，请先修正对应报文。再用 <b>导入数据</b> 打开 ASC、TRC 或 LOG。只有日志也能看原始帧。<br>普通工作台顶栏的「DBC」「数据」显示当前文件。点击切换或移除已载入的文件，不会删除磁盘原件。' },
     { cat: '文件与数据库', title: '确认日志内容与通道', body:
       '普通回放支持 Vector 风格 ASC、PCAN TRC 1.0–1.3、2.0、2.1、3.0 的常见 CAN 数据行，以及带数值时间戳的 candump LOG。TRC 1.0 和缺方向的 LOG 默认显示 Rx。请核对导入提示中的跳过数和未支持数，勿将缺失事件当作零值。' },
     { cat: '文件与数据库', title: '只读 CLP 分页回放', keys: '分页 大文件', body:
@@ -2328,7 +2333,7 @@
     { cat: '回放与分析', title: '控制播放进度', keys: '暂停 倍速 replay 控制栏 模式 动画', body:
       '控制栏左端可切换「录制」和「回放」。连接时默认显示录制，导入或断开后显示回放。手动切换只换控件，点旁边的状态可回到运行中的任务。<br>选择「速度」，点「播放」。同一按钮变为「暂停」，再点「继续播放」从原处接着看。「停止」回到起点。「动画」按设定间隔推进。用「单步」逐帧细查；速度选「全部数据」可一次呈现整段（普通回放没有进度滑块）。选择「日志通道」时留意曲线使用哪一路，同一 ID 在不同通道可能含义不同。' },
     { cat: '回放与分析', title: '看波形与游标', keys: 'graphics 缩放 曲线 光标', body:
-      '普通日志导入前后都可勾选信号，波形按已选列表排列。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
+      '普通日志导入前后都可勾选信号，波形按已选列表排列。信号不在当前复用分支或帧长不符时，信号卡显示 --。用「单游标」查看一个时刻，用「双游标」比较两点；再次点击相同工具可清除。用「框选」放大区域，「全域」恢复全图，X / Y 单独适应一轴。「布局」中的显示选项可切换网格和枚举纵轴。全屏时按 Esc 返回。' },
     { cat: '回放与分析', title: '从接收列表定位原始帧', keys: 'trace receive 跳转 书签', body:
       '即使没有启动录制，正常断开后也可回放当前会话最近最多 30 万帧的临时缓存，刷新页面即丢失。<br>检查单次变化时用逐帧列表，查看各 ID 最新值时用按 ID 覆盖。「布局 → 列表跟随播放」控制滚动。普通离线日志或断开后的冻结记录可从逐帧行定位波形，用书签回到具体记录。「A → 逐帧」定位信号通道上不晚于游标 A 的最后一帧。切换数据源后书签不沿用。' },
     { cat: '回放与分析', title: '用 Filter 只看指定信号的值', keys: 'filter 过滤 筛选 方案 信号值 receive', body:
@@ -2341,13 +2346,13 @@
     { cat: '总线与收发', title: '连接双通道，检查接收', keys: 'live 实时 RX demo', body:
       '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。断开后可在本页重新连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
-      '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。点「停止周期」或底栏「停止全部周期」，等桥接确认停发。单行发送失败时其他行继续。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
+      '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。点「停止周期」或底栏「停止全部周期」，等桥接确认停发。单行发送失败时其他行继续。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。<br>宽整数可输入十进制物理值。若提示超出安全精度，请核对并直接编辑十六进制 Data。' },
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
       '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后，在常驻栏左端切到「录制」再点「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
     { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
-      '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖，取消后保持连接可重试。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
+      '点「导出 ASC」，在桥接电脑的另存为窗口选择本机目录和新文件名（默认 Receive.asc）。需要桌面和 Python 自带的 Tcl/Tk。已有文件不会覆盖，取消后保持连接可重试。<br>看到「已保存 ASC」后可开始新录制。点「导出记录」查看最近 10 次的文件名、时间和帧数，点条目复制路径。路径等信息仅保存在当前浏览器的本机站点内。断开后用「导入数据」打开成品。<br>后台写盘覆盖本次录制区间内所有通道的 Classic CAN 接收数据帧，不含发送。浏览器只保留最近 30 万帧，冻结导出受此限制。新版桥接会标出 RTR 远程帧，含 RTR 的缓存不能导出 ASC。后台独立，最多 4,194,304 帧，仍受磁盘与队列限制。' },
     { cat: '日志转换', title: '互转 ASC、PCAN TRC 与 candump LOG', keys: '格式转换 转档 convert', body:
-      '打开 <b>帮助 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。自动识别 TRC 1.0–1.3、2.0、2.1、3.0 及列结构明确的旧版。无总线列按通道 1，1.0 缺方向需确认按 Rx 写出。<br>选择 PCAN TRC 后可切换输出版本（默认 2.1）。1.1 和 2.0 只能保存通道 1，1.1 要求时间为 0.1 毫秒的整数倍。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。' },
+      '打开 <b>帮助 → 格式转换</b>，选择源文件和目标格式，点「转换并下载」。自动识别 TRC 1.0–1.3、2.0、2.1、3.0 及列结构明确的旧版。无总线列按通道 1，1.0 缺方向需确认按 Rx 写出。<br>选择 PCAN TRC 后可切换输出版本（默认 2.1）。1.1 和 2.0 只能保存通道 1，1.1 要求时间为 0.1 毫秒的整数倍。无需连接总线，不改变当前回放。仅支持 Classic CAN 数据帧，通道 1–16，最多 48 MiB、100 万帧。遇到 FD、RTR 或未知记录会停止。若 ASC 文件头的进制或时间基准冲突，请先拆分文件。' },
     { cat: '日志转换', title: '核对时间和方向', body:
       '相对时间增量累加到微秒，按时间排序，同刻保持原序。日期、注释不转存，TRC 使用 1970 年作零点。LOG 的 can0 对应通道 1，缺方向按 Rx，输出 R/T 可能被其他读取器忽略。' },
     { cat: '工作台布局', title: '切换视图与布局', keys: '排列 上下 左右 分屏 窗口', body:
@@ -2551,7 +2556,12 @@
       }
       if (/\.asc$/i.test(name) && text.length >= 256 * 1024)
         parseLargeAsc(text, name, cb);
-      else cb(Parsers.parseTrace(text, name), name);
+      else {
+        var parsed;
+        try { parsed = Parsers.parseTrace(text, name); }
+        catch (err) { toast('日志解析失败：' + err.message, true); return; }
+        cb(parsed, name);
+      }
     });
     reader.onloadend = function () {
       if (pendingTraceRead === reader) pendingTraceRead = null;
@@ -3822,6 +3832,7 @@
     }).join('');
   }
   function rxFrameName(msg, f) {
+    if (f.rtr) return 'RTR · DLC ' + f.dlc;
     if (!msg) return f.fd ? 'CAN FD' : '';
     if (msg.blocked) return msg.name + ' ⚠';
     var fd = !!(f.fd || f.bus === 'CAN FD');
@@ -4637,9 +4648,10 @@
   }
   function txSignalText(sig, data) {
     if (!data) return '';
-    if (sig.enum || (!sig.float && sig.length > 32 && sig.factor === 1 && sig.offset === 0)) {
+    if (sig.enum || (!sig.float && sig.length > 32)) {
       var raw = Parsers.decodeRawSignal(sig, data);
-      return raw === null ? '' : String(raw);
+      if (raw === null) return '';
+      return sig.enum ? String(raw) : Parsers.wideSignalText(sig, raw);
     }
     var value = Parsers.decodeSignal(sig, data);
     // Do not prefill a rounded, unsafe wide value that could be sent back to the ECU.

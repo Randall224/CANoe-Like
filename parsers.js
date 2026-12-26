@@ -297,8 +297,17 @@
     var trcVersion, assumedRx = false;
     var hasCanInterface;
     var start = 0, lines = 0;
-    var decimal = fmt === 'asc' && /^\s*base\s+dec\b/im.test(text);
-    var relative = fmt === 'asc' && /^\s*base\s+(?:hex|dec)\s+timestamps\s+relative\b/im.test(text);
+    var decimal = false, relative = false;
+    if (fmt === 'asc') {
+      var bases = /^[ \t\uFEFF]*base[ \t]+(hex|dec)\b(?:[ \t]+timestamps[ \t]+(relative|absolute)\b)?/gim, header, seen = false;
+      while ((header = bases.exec(text))) {
+        var dec = /^dec$/i.test(header[1]), rel = /^relative$/i.test(header[2]);
+        if (seen && (dec !== decimal || rel !== relative)) throw new Error('ASC 文件头冲突，请按进制和时间基准拆分文件。');
+        seen = true;
+        decimal = dec;
+        relative = rel;
+      }
+    }
     var elapsed = 0, compensation = 0;
     var frames = [], skipped = 0, headers = 0, unsupported = 0;
     while (start <= text.length) {
@@ -419,7 +428,8 @@
     }
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i];
-      if (!f || f.fd || f.brs || f.rtr || f.remote || f.error || (f.bus != null && f.bus !== 'CAN'))
+      if (f && (f.rtr || f.remote)) invalid(i, '是 RTR 远程帧');
+      if (!f || f.fd || f.brs || f.error || (f.bus != null && f.bus !== 'CAN'))
         invalid(i, '不是 Classic CAN 数据帧');
       if (!Number.isFinite(f.time) || f.time < 0 || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
           (i && f.time < frames[i - 1].time)) invalid(i, '时间戳无效或逆序');
@@ -702,8 +712,9 @@
           length: parseInt(m[4], 10),
           byteOrder: m[5] === '1' ? 'little' : 'big',
           signed: m[6] === '-',
-          factor: parseFloat(m[7]),
-          offset: parseFloat(m[8]),
+          factor: Number(m[7]),
+          offset: Number(m[8]),
+          scaleText: [m[7], m[8]],
           min: parseFloat(bounds[0]),
           max: parseFloat(bounds[1]),
           unit: m[10] || '',
@@ -821,10 +832,15 @@
       enum: null,
       invalid: []
     };
-    var re = /\/([a-zA-Z]+):(?:"([^"]*)"|(\S+))/g, m;
+    var re = /\/([a-zA-Z]+):(?:"([^"]*)"|(\S*))/g, m;
     while ((m = re.exec(optStr)) !== null) {
       var k = m[1].toLowerCase();
       var v = m[2] !== undefined ? m[2] : m[3];
+      if (!v.trim() && /^(f|o|e|min|max)$/.test(k)) { out.invalid.push('/' + k + ':'); continue; }
+      if (k === 'f' || k === 'o') {
+        if (!out.scaleText) out.scaleText = ['1', '0'];
+        out.scaleText[k === 'f' ? 0 : 1] = v;
+      }
       if (k === 'u') out.unit = v;
       else if (k === 'f') { var fv = Number(v); if (isFinite(fv) && fv !== 0) out.factor = fv; else out.invalid.push('/f:' + v); }
       else if (k === 'o') { var ov = Number(v); if (isFinite(ov)) out.offset = ov; else out.invalid.push('/o:' + v); }
@@ -836,10 +852,16 @@
   }
 
   function finalizeSymBounds(sig) {
+    if (sig.float) {
+      if (!Number.isFinite(sig.min)) sig.min = -Infinity;
+      if (!Number.isFinite(sig.max)) sig.max = Infinity;
+      return sig;
+    }
     var f = isFinite(sig.factor) ? sig.factor : 1;
     var o = isFinite(sig.offset) ? sig.offset : 0;
     var rawMin = sig.signed ? -Math.pow(2, sig.length - 1) : 0;
     var rawMax = sig.signed ? Math.pow(2, sig.length - 1) - 1 : Math.pow(2, sig.length) - 1;
+    if (f < 0) { var swap = rawMin; rawMin = rawMax; rawMax = swap; }
     if (!isFinite(sig.min)) sig.min = Math.round((rawMin * f + o) * 1e9) / 1e9;
     if (!isFinite(sig.max)) sig.max = Math.round((rawMax * f + o) * 1e9) / 1e9;
     return sig;
@@ -952,7 +974,7 @@
             float: gType === 'float' ? 1 : (gType === 'double' ? 2 : 0),
             unsupported: gType === 'raw' || gType === 'string',
             factor: gOpts.factor,
-            offset: gOpts.offset,
+            offset: gOpts.offset, scaleText: gOpts.scaleText,
             min: gOpts.min,
             max: gOpts.max,
             unit: gOpts.unit,
@@ -1018,7 +1040,7 @@
           byteOrder: opts.byteOrder, signed: vType === 'signed',
           float: vType === 'float' ? 1 : (vType === 'double' ? 2 : 0),
           unsupported: vType === 'raw' || vType === 'string',
-          factor: opts.factor, offset: opts.offset,
+          factor: opts.factor, offset: opts.offset, scaleText: opts.scaleText,
           min: opts.min, max: opts.max, unit: opts.unit,
           messageId: current.id, messageName: current.name,
           comment: comment || '', enum: opts.enum
@@ -1038,7 +1060,7 @@
           current.signals.push(finalizeSymBounds({
             name: tmpl.name, startBit: sStart, length: tmpl.length,
             byteOrder: tmpl.byteOrder, signed: tmpl.signed, float: tmpl.float, unsupported: tmpl.unsupported,
-            factor: tmpl.factor, offset: tmpl.offset,
+            factor: tmpl.factor, offset: tmpl.offset, scaleText: tmpl.scaleText,
             min: tmpl.min, max: tmpl.max, unit: tmpl.unit,
             messageId: current.id, messageName: current.name,
             comment: comment || tmpl.comment || '', enum: tmpl.enum
@@ -1203,6 +1225,44 @@
     return keys.sort(function (a, b) { return a < b ? -1 : a > b ? 1 : 0; });
   }
 
+  // Align source decimal literals on an integer grid. This is only used
+  // by the wide integer editor, never by streaming decode or plotting.
+  function wideScale(sig, input) {
+    var values = sig.scaleText || [sig.factor ?? 1, sig.offset ?? 0];
+    var parts = values.concat(input).map(function (text) {
+      var m = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(text));
+      if (!m || !(m[2] || m[3]) || m[0].length > 128 || Math.abs(Number(m[4] || 0)) > 400)
+        throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+      var fraction = m[3] || '';
+      return { n: BigInt(m[1] + m[2] + fraction), places: fraction.length - Number(m[4] || 0) };
+    });
+    var places = Math.max(0, parts[0].places, parts[1].places, parts[2].places);
+    var ints = parts.map(function (p) { return p.n * 10n ** BigInt(places - p.places); });
+    return { factor: ints[0], offset: ints[1], value: ints[2], places: places };
+  }
+
+  function wideSignalText(sig, raw) {
+    var scale;
+    try { scale = wideScale(sig, '0'); } catch (_) { return ''; }
+    var n = raw * scale.factor + scale.offset;
+    if (!scale.places) return String(n);
+    var digits = String(n < 0n ? -n : n).padStart(scale.places + 1, '0');
+    return (n < 0n ? '-' : '') + digits.slice(0, -scale.places) +
+      ('.' + digits.slice(-scale.places)).replace(/0+$/, '').replace(/\.$/, '');
+  }
+
+  function wideRaw(sig, input) {
+    var s = wideScale(sig, input);
+    var n = s.value - s.offset, d = s.factor;
+    if (d < 0n) { n = -n; d = -d; }
+    // Match Math.round, including ties towards positive infinity.
+    var q = n / d, twice = (n % d) * 2n;
+    var rounded = q + (twice >= d ? 1n : twice < -d ? -1n : 0n);
+    if (twice && (rounded > BigInt(Number.MAX_SAFE_INTEGER) || rounded < BigInt(Number.MIN_SAFE_INTEGER)))
+      throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+    return rounded;
+  }
+
   // Only mutate existing payload bytes after validating the complete edit.
   function encodeSignal(sig, value, data, asEnum) {
     if (!Array.isArray(data)) throw new TypeError('无效的报文数据');
@@ -1256,6 +1316,10 @@
         view.setFloat64(0, unscaled);
         raw = view.getBigUint64(0);
       }
+    } else if (sig.length > 32) {
+      if (typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER)
+        throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+      raw = wideRaw(sig, input);
     } else if (factor === 1 && offset === 0 && /^[+-]?\d+$/.test(input) &&
         (typeof value !== 'number' || Number.isSafeInteger(value))) {
       raw = BigInt(input);
@@ -1352,6 +1416,7 @@
     decodeRawSignal: decodeRawSignal,
     bitfieldKeys: bitfieldKeys,
     encodeSignal: encodeSignal,
+    wideSignalText: wideSignalText,
     formatValue: formatValue,
     buildSeries: buildSeries
   };

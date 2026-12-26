@@ -522,6 +522,8 @@ class Session:
             "interface": channel.interface,
             "dir": "Rx" if is_rx else "Tx",
         }
+        if remote:
+            item["rtr"] = True
         if src:
             item["src"] = src
         bits = frame_bits(ext, dlc) if is_rx or src == "tx" else 0

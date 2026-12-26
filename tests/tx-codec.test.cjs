@@ -2267,3 +2267,109 @@ test('picking after offline import builds just that signal on the current channe
     assert.equal(s.allSeries.length,0);
   }
 });
+
+test('selected card hides inactive or wrong-length mux enums even with readable bits', () => {
+  const {api,elements} = appHarness(), s=api.state;
+  const msg=P.parseDatabase(['BO_ 291 Packet: 2 Node',
+    ' SG_ Sel M : 0|8@1+ (1,0) [0|255] "" Node',
+    ' SG_ A m0 : 8|8@1+ (1,0) [0|255] "" Node',
+    ' SG_ B m1 : 8|8@1+ (1,0) [0|255] "" Node',
+    'VAL_ 291 A 0 "Off" 1 "On";'].join('\n'),'mux.dbc').messages[0];
+  const sig=msg.signals.find(x=>x.name==='A');
+  s.msgById.set(msg.id,msg);
+  api.setView({setData(){}});
+  for(const data of [[1,1],[0,1,0],[2,1],[0,1]]) {
+    s.frames=[{time:0,id:291,data}];
+    api.buildFrameIndex();
+    const key='291|'+(sig.key||sig.name);
+    api.togglePick(key);
+    const html=elements.get('selSignals').innerHTML;
+    assert.match(html,data.length===2 && data[0]===0 ? /sel-sig-val">On \(1\)</ : /sel-sig-val">--</);
+    api.togglePick(key);
+  }
+});
+
+test('wide scaled edits preserve decimal digits and re-edit bytes in both byte orders', () => {
+  const {api}=appHarness();
+  for(const byteOrder of ['little','big']) for(const signed of [false,true]) {
+    const sig=signal(64,{factor:0.01,byteOrder,signed});
+    const input=(signed?'-':'')+'90071992547409.91';
+    const ref=Buffer.alloc(8);
+    ref[byteOrder==='little'?'writeBigUInt64LE':'writeBigUInt64BE'](
+      BigInt.asUintN(64,(signed?-1n:1n)*9007199254740991n));
+    const data=P.encodeSignal(sig,input,Array(8).fill(0));
+    assert.deepEqual(data,Array.from(ref));
+    assert.equal(api.txSignalText(sig,data),input);
+  }
+  const s=signal(64,{signed:true,factor:-0.1,offset:2});
+  for(const [v,n] of [['2.15',-1n],['1.85',2n],['2.16',-2n],['2e0',0n]])
+    assert.equal(P.decodeRawSignal(s,P.encodeSignal(s,v,Array(8).fill(0))),n);
+  const bytes=Array(8).fill(17);
+  assert.throws(()=>P.encodeSignal(s, '1e99999',bytes),/Data/);
+  assert.deepEqual(bytes,Array(8).fill(17));
+});
+
+test('SYM floats accept negative physical values, enforce one-sided ranges and overflow', () => {
+  const parse=flags=>P.parseDatabase('{SENDRECEIVE}\n[M]\nID=123h\nLen=4\nVar=T float 0,32 '+flags,'f.sym').signals[0];
+  assert.deepEqual(P.encodeSignal(parse(''),'-2.50',[0,0,0,0]),[0,0,32,192]);
+  assert.deepEqual(P.encodeSignal(parse('-m /max:0'),'-2.50',[0,0,0,0]),[192,32,0,0]);
+  assert.throws(()=>P.encodeSignal(parse('/min:-2'),'-2.50',[0,0,0,0]),/范围/);
+  assert.throws(()=>P.encodeSignal(parse('/max:1'),'2',[0,0,0,0]),/范围/);
+  assert.throws(()=>P.encodeSignal(parse(''),'4e38',[0,0,0,0]),/float32/);
+});
+
+test('empty SYM flags and partial DBC scale tokens block affected definitions only', () => {
+  for(const flag of ['/f:', '/o:', '/e:', '/o:""', '/f: /o:1']) {
+    const db=P.parseDatabase('{SENDRECEIVE}\n[M]\nID=123h\nLen=1\nVar=A unsigned 0,8 '+flag+
+      '\n[N]\nID=124h\nLen=1\nVar=B unsigned 0,8 /u:"m/s" /f:1e-2','a.sym');
+    assert.equal(db.issues.length,1);
+    assert.ok(db.messages[0].blocked);
+    assert.equal(db.signals[0].factor,.01);
+  }
+  const dbc=v=>P.parseDatabase('BO_ 291 M: 1 Node\n SG_ V : 0|8@1+ ('+v+',0) [0|100] "" Node','m.dbc');
+  assert.ok(dbc('0.5e').messages[0].blocked);
+  assert.equal(dbc('0.5e+1').signals[0].factor,5);
+});
+
+test('ASC conflicting bases or time modes fail both imports and conversion', async () => {
+  const prefix='base hex timestamps absolute\n1 1 123 Rx d 1 10\n';
+  for(const header of ['base dec timestamps absolute','BASE HEX TIMESTAMPS RELATIVE']) {
+    const text=prefix+header+'\n2 1 123 Rx d 1 10';
+    assert.throws(()=>P.parseTrace(text,'a.asc'),/冲突/);
+    await assert.rejects(P.parseTraceAsync(text,'a.asc',async()=>true),/冲突/);
+    await assert.rejects(P.convertTrace(text,'a.asc','log'),/冲突/);
+  }
+  assert.equal(P.parseTrace(prefix+prefix,'a.asc').frames.length,2);
+});
+
+test('live DLC0 RTR is retained and refused for frozen export, unlike a data frame', async () => {
+  const {api}=appHarness(), l=api.state.live;
+  l.on=true;
+  l.channels=api.normalizeLiveChannels([{}]);
+  const f={t:0,ch:0,id:35,dlc:0,data:[],dir:'Rx',ext:false};
+  api.liveOnFrames([f,{...f,rtr:true}]);
+  assert.equal(l.session[1].rtr,true);
+  assert.match((await P.encodeClassicAsc([l.session[0]])).join(''),/023 Rx d 0/);
+  await assert.rejects(P.encodeClassicAsc(l.session),/第 2 帧.*RTR/);
+});
+
+test('DBC and SYM templates retain decimal source literals through wide edits', () => {
+  const {api}=appHarness();
+  const defs=[
+    P.parseDatabase('BO_ 291 N: 8 ECU\n SG_ V : 7|64@0+ (1e-2,9007199254740993) [0|0] "" ECU','t.dbc'),
+    P.parseDatabase('{SIGNALS}\nSig=V unsigned 64 /f:1e-2 /o:9007199254740993\n{SENDRECEIVE}\n[N]\nID=123h\nLen=8\nSig=V 0','t.sym')
+  ];
+  for(const db of defs) {
+    assert.equal(db.issues.length,0);
+    const sig=db.signals[0], text='9007199254740993.01';
+    const data=P.encodeSignal(sig,text,Array(8).fill(0));
+    assert.equal(P.decodeRawSignal(sig,data),1n);
+    assert.equal(api.txSignalText(sig,data),text);
+  }
+  const big=signal(64,{factor:0.01});
+  const max=Array(8).fill(255);
+  assert.equal(api.txSignalText(big,max),'184467440737095516.15');
+  assert.deepEqual(P.encodeSignal(big,'184467440737095516.15',Array(8).fill(0)),max);
+  assert.throws(()=>P.encodeSignal(big,'184467440737095516.16',max),/超出/);
+  assert.deepEqual(max,Array(8).fill(255));
+});
