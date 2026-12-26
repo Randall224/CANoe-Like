@@ -5,6 +5,7 @@ import itertools
 import json
 import os
 import queue
+import secrets
 import shutil
 import struct
 import tempfile
@@ -84,17 +85,12 @@ def file_digest(path):
     return result.hexdigest()
 
 
-def publish(root, stage):
-    final = root / 'Receive.asc'
+def publish(stage, final):
     if os.name == 'nt':
         from win_record_store import publish_new
         publish_new(stage, final)
     else:
         os.link(stage, final, follow_symlinks=False)
-        stage.unlink()
-        # destination() keeps this private directory fd open through publication.
-        os.fsync(int(root.name))
-    return final
 
 
 class Recorder:
@@ -110,6 +106,7 @@ class Recorder:
         self.accepted = [0] * channels
         self.runs = []
         self.intervals = []
+        self._published = None
         self.writer = threading.Thread(target=self._write, daemon=True)
         exclusive(root/'STATUS.txt', b'INCOMPLETE unless Receive.asc exists AND matches verify.json.\r\n'
                   b'Never import .part files. A digest checks content, not power-loss durability.\r\n')
@@ -199,39 +196,69 @@ class Recorder:
     def export(self, baseline):
         if not self.closing.is_set() or self.writer.is_alive() or self.error:
             raise RuntimeError('recording not sealed')
+        final = self.root / 'Receive.asc'
+        receipt = self.root / 'verify.json'
+        if self._published is None:
+            stage = self.root / ('Receive-' + secrets.token_hex(12) + '.part')
+            out = create(stage)
+            try:
+                with out:
+                    manifest = self._write_asc(out, baseline)
+                if file_digest(stage) != json.loads(manifest)['sha256']:
+                    raise ValueError('ASC readback failed')
+                need(self.root, len(manifest) + 4096)
+                if not receipt.exists():
+                    tmp = stage.with_suffix('.verify.part')
+                    f = create(tmp)
+                    try:
+                        with f:
+                            put_bytes(f, manifest)
+                            sync(f)
+                        publish(tmp, receipt)
+                    finally:
+                        tmp.unlink(missing_ok=True)
+                if receipt.read_bytes() != manifest:
+                    raise ValueError('recording receipt mismatch')
+                publish(stage, final)
+                self._published = manifest
+            finally:
+                stage.unlink(missing_ok=True)
+        else:
+            # A prior link succeeded, but cleanup or directory sync failed.
+            if (receipt.read_bytes() != self._published or
+                    file_digest(final) != json.loads(self._published)['sha256']):
+                raise ValueError('published ASC or receipt changed')
+        if os.name != 'nt':
+            os.fsync(int(self.root.name))
+        return final
+
+    def _write_asc(self, f, baseline):
         total = sum(self.accepted)
         need(self.root, 64 * total + len(HEADER))
         ordered = heapq.merge(*(chunks(*run) for run in self.runs))
-        stage = self.root / 'Receive.part'
         digest = hashlib.sha256()
         written = [0] * len(self.accepted)
         previous = None
-        with create(stage) as f:
-            put_bytes(f, HEADER)
-            digest.update(HEADER)
-            for start in range(0, total, PAGE):
-                rows = list(itertools.islice(ordered, PAGE))
-                if len(rows) != min(PAGE, total-start):
-                    raise ValueError('incomplete sort run')
-                for r in rows:
-                    if previous is not None and r[:2] <= previous:
-                        raise ValueError('unordered sort run')
-                    previous = r[:2]
-                    written[r[3]-1] += 1
-                data = b''.join(map(asc_line, rows))
-                need(self.root, len(data))
-                put_bytes(f, data)
-                digest.update(data)
-            if next(ordered, None) is not None or written != self.accepted:
-                raise ValueError('count mismatch')
-            sync(f)
-        if file_digest(stage) != digest.hexdigest():
-            raise ValueError('ASC readback failed')
+        put_bytes(f, HEADER)
+        digest.update(HEADER)
+        for start in range(0, total, PAGE):
+            rows = list(itertools.islice(ordered, PAGE))
+            if len(rows) != min(PAGE, total-start):
+                raise ValueError('incomplete sort run')
+            for r in rows:
+                if previous is not None and r[:2] <= previous:
+                    raise ValueError('unordered sort run')
+                previous = r[:2]
+                written[r[3]-1] += 1
+            data = b''.join(map(asc_line, rows))
+            need(self.root, len(data))
+            put_bytes(f, data)
+            digest.update(data)
+        if next(ordered, None) is not None or written != self.accepted:
+            raise ValueError('count mismatch')
+        sync(f)
         receipt = dict(frames=total, rx=written, sha256=digest.hexdigest(),
                        start_rx=baseline, end_rx=[a+b for a,b in zip(baseline,written)])
         if self.intervals:
             receipt.update(intervals=self.intervals, end_rx=self.intervals[-1]['end_rx'])
-        manifest = json.dumps(receipt).encode('ascii')
-        need(self.root, len(manifest) + 4096)
-        exclusive(self.root/'verify.json', manifest)
-        return publish(self.root, stage)
+        return json.dumps(receipt).encode('ascii')

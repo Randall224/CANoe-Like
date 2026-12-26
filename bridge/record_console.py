@@ -297,9 +297,8 @@ def collect(session, controls, report):
                             verified = rec.export(rec.intervals[0]['start_rx'])
                         save_copy(verified, target, session.record_closed)
                     except (OSError, RuntimeError, ValueError) as exc:
-                        # Sealed data stays put and export can be retried;
-                        # tell the user where the sealed recording lives.
-                        report('STOPPED', total, message='导出失败可重试：%s（封存目录 %s）' % (exc, rec.root))
+                        # Runs are available only while this session remains open.
+                        report('STOPPED', total, message='导出失败，请保持连接，排除故障后重试：%s' % exc)
                         continue
                     report('VERIFIED', total, target)
                     return
@@ -349,8 +348,7 @@ async def record_local(session, controls):
             if result['state'] in ('VERIFIED', 'FAILED'):
                 return
     except asyncio.CancelledError:
-        # Disconnect must not hang on the export worker thread: the
-        # sealed recording stays on disk, the bridge process can exit.
+        # Do not wait for the export worker during disconnect.
         controls.put_nowait('record_stop') if not controls.full() else None
         raise
 

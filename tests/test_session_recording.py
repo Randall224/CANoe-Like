@@ -243,3 +243,42 @@ class Recording(unittest.TestCase):
             self.assertEqual(existing.read_bytes(), b'unchanged')
         self.assertEqual(stages,['RECORDING','PAUSED','RECORDING','STOPPED','STOPPED',
                                 'FINALIZING','STOPPED','FINALIZING','VERIFIED'])
+
+    def test_retry_sealed_export_after_partial_data_and_receipt(self):
+        self.feed()
+        self.rec.seal()
+        self.addCleanup(self.rec.close)
+        original = asc.put_bytes
+        for receipt in (False, True):
+            def interrupt(f, data):
+                if data != asc.HEADER and data.startswith(b'{') == receipt:
+                    original(f, data[:3])
+                    raise OSError(errno.ENOSPC, 'partial write')
+                original(f, data)
+            with patch.object(asc,'put_bytes',interrupt), self.assertRaisesRegex(OSError,'partial write'):
+                self.rec.export([0,0])
+            self.assertFalse((self.root/'Receive.asc').exists())
+        out=self.rec.export([0,0])
+        self.assertEqual(len(out.read_bytes().splitlines()),5)
+        self.assertEqual(json.loads((self.root/'verify.json').read_bytes())['sha256'],asc.file_digest(out))
+
+    def test_retry_after_directory_sync_rechecks_prior_result(self):
+        import stat
+        self.feed()
+        self.rec.seal()
+        self.addCleanup(self.rec.close)
+        original = os.fsync
+        def fail_directory(fd):
+            if stat.S_ISDIR(os.fstat(fd).st_mode):
+                raise OSError(errno.EIO, 'sync failed')
+            return original(fd)
+        with patch.object(asc.os,'fsync',fail_directory), self.assertRaisesRegex(OSError,'sync failed'):
+            self.rec.export([0,0])
+        target = self.root/'Receive.asc'
+        prior=target.read_bytes()
+        target.write_bytes(b'bad')
+        with self.assertRaises(ValueError):
+            self.rec.export([0,0])
+        self.assertEqual(target.read_bytes(),b'bad')
+        target.write_bytes(prior)
+        self.assertEqual(self.rec.export([0,0]),target)
