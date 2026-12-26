@@ -20,7 +20,7 @@ jobs:
           node-version: '22'
       - name: JavaScript syntax and CAN regressions
         run: |
-          for f in app.js parsers.js graphics.js live.js clp.js; do node --check "$f"; done
+          for f in lang-en.js lang-zh-CN.js i18n.js app.js parsers.js graphics.js live.js clp.js; do node --check "$f"; done
           node --test tests/*.test.cjs
       - uses: actions/setup-python@v5
         with:

@@ -2,7 +2,7 @@
 const assert = require('node:assert/strict');
 const test = require('node:test');
 const window = {};
-require('node:vm').runInNewContext(require('node:fs').readFileSync(require('node:path').join(__dirname,'../parsers.js'),'utf8'),{window});
+require('./language.cjs').run(require('node:fs').readFileSync(require('node:path').join(__dirname,'../parsers.js'),'utf8'),{window});
 const parse = window.Parsers.parseTrace;
 function rows(text, name) {
   return Array.from(parse(text,name).frames,f=>[Math.round(f.time*1e6),f.channel,f.id,f.extended,f.dir,f.dlc,...f.data]);

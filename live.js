@@ -21,7 +21,7 @@
     var ws;
     try { ws = new WebSocket(url); }
     catch (e) {
-      if (this.h.onError) this.h.onError('地址无效：' + url);
+      if (this.h.onError) this.h.onError(L10n.t('invalid_address') + url);
       return this;
     }
     this.ws = ws;
@@ -32,7 +32,7 @@
       if (self.h.onOpen) self.h.onOpen();
     };
     this.helloTimer = setTimeout(function () {
-      if (self.ws === ws && self.h.onError) self.h.onError('桥接未响应，请确认桥接程序已启动');
+      if (self.ws === ws && self.h.onError) self.h.onError(L10n.t('bridge_not_responding_start_the_bridge'));
     }, 10000);
     ws.onmessage = function (ev) {
       var msg;
@@ -49,13 +49,13 @@
         clearTimeout(self.helloTimer);
         self.helloTimer = null;
         if (!Array.isArray(msg.capabilities) || !msg.capabilities.includes('session_owner_v1')) {
-          if (self.h.onError) self.h.onError('桥接版本过旧，请重新下载 bridge.zip 并重启');
+          if (self.h.onError) self.h.onError(L10n.t('outdated_bridge_download_bridge_zip_and'));
           return;
         }
         var wantsCustom = self.cfg && (self.cfg.customBitrate ||
           (Array.isArray(self.cfg.channels) && self.cfg.channels.some(function (c) { return c.customBitrate; })));
         if (wantsCustom && !msg.capabilities.includes('custom_bitrate_v1')) {
-          if (self.h.onError) self.h.onError('自定义波特率需要新版 bridge.zip，请更新并重启桥接');
+          if (self.h.onError) self.h.onError(L10n.t('custom_bitrate_requires_an_updated_bridge'));
           return;
         }
         self.supportsCycle = msg.capabilities.includes('tx_cycle_v1');
@@ -67,7 +67,7 @@
       }
     };
     ws.onerror = function () {
-      if (self.h.onError) self.h.onError('连不上桥接服务：' + url + '（先运行 bridge/can_bridge.py）');
+      if (self.h.onError) self.h.onError(L10n.t('cannot_reach_bridge') + url + L10n.t('run_bridge_can_bridge_py_first'));
     };
     ws.onclose = function () {
       clearTimeout(self.helloTimer);
@@ -100,7 +100,7 @@
           msg.channel = channels[0].channel;
           msg.bitrate = channels[0].bitrate;
           if (this.h.onNotice) {
-            this.h.onNotice('桥接版本旧，不支持多通道：已退化为单通道（仅连接第一条），请重新下载 bridge.zip 并重启桥接');
+            this.h.onNotice(L10n.t('legacy_bridge_connected_to_the_first'));
           }
         }
       }

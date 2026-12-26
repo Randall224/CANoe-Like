@@ -1207,3 +1207,25 @@ dialog .play-btn { min-height: 26px; border-radius: 4px; }
 :is(#filterApply,#bookmarkSave,#convertSave,#ascSave,#summaryCopy):enabled:hover { background: #085b9c; }
 dialog button:disabled { opacity: .55; cursor: default; }
 #historyButton:enabled { cursor: pointer; }
+
+/* Same density as the other title-bar controls in either language. */
+#language {
+  height: 28px; padding: 0 4px; font: inherit; color: var(--heading);
+  background: white; border: 1px solid var(--line); border-radius: 5px;
+}
+#language:hover { border-color: var(--accent); }
+#language:focus-visible { outline: 2px solid var(--accent); outline-offset: 1px; }
+#btnZoomSelect { width: auto; min-width: 44px; white-space: nowrap; }
+@media (min-width: 1131px) and (max-width: 1439px) {
+  html:lang(en) .titlebar { gap: 5px; }
+  html:lang(en) .titlebar .tb-sep { display: none; }
+  html:lang(en) .titlebar :is(.view-switch, .top-btn, .dd-btn) { padding-inline: 5px; }
+}
+@media (max-width: 990px) {
+  .titlebar .brand, .titlebar .tb-sep { display: none; }
+  .titlebar .view-switch { padding-inline: 5px; }
+}
+@media (max-width: 830px) {
+  html:lang(en) .titlebar :is(.view-switch svg, .status-dot) { display: none; }
+  html:lang(en) .titlebar :is(.dd-btn, .top-btn) { padding-inline: 4px; }
+}

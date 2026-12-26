@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # purpose -- app/ page, bridge/ service, docs/ notes, one launcher at top.
 FILES = (
     ("index.html", "app/index.html"),
+    ("lang-en.js", "app/lang-en.js"),
+    ("lang-zh-CN.js", "app/lang-zh-CN.js"),
+    ("i18n.js", "app/i18n.js"),
     ("app.js", "app/app.js"),
     ("live.js", "app/live.js"),
     ("style.css", "app/style.css"),

@@ -6,6 +6,8 @@ on:
     paths:
       - "bridge/**"
       - "index.html"
+      - "lang-*.js"
+      - "i18n.js"
       - "app.js"
       - "live.js"
       - "style.css"

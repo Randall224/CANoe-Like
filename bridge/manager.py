@@ -650,6 +650,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
     def _static(self, path):
         rel = unquote(path).lstrip("/") or "index.html"
         if self.server.mgr.record_console and rel not in {
+                "lang-en.js", "lang-zh-CN.js", "i18n.js",
                 "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
             self._send(404, {"ok": False, "error": "not found"})
             return

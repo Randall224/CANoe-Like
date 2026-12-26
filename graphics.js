@@ -373,9 +373,9 @@
     if (!this.series.length) {
       ctx.fillStyle = '#9a9a9a'; ctx.font = '13px ' + getComputedStyle(document.body).fontFamily;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(this.emptyText || '请先导入数据，或在 About ▾ 里点「示例数据」开始', W / 2, H / 2 - 8);
+      ctx.fillText(this.emptyText || L10n.t('import_a_log_or_choose_help'), W / 2, H / 2 - 8);
       ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
-      ctx.fillText('支持 .asc / .trc / .log / .txt 日志与 .dbc / .sym 数据库', W / 2, H / 2 + 14);
+      ctx.fillText(L10n.t('logs_asc_trc_log_txt_databases'), W / 2, H / 2 + 14);
       return;
     }
 
@@ -425,7 +425,7 @@
         ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText(sr.name, L + 6, y0 + 3);
         ctx.fillStyle = '#bcbcbc'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('该信号在当前日志中无数据', L + PW / 2, y0 + laneH / 2 + 6);
+        ctx.fillText(L10n.t('no_samples_in_this_log'), L + PW / 2, y0 + laneH / 2 + 6);
         return;
       }
 

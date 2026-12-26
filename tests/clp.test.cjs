@@ -4,7 +4,7 @@ const {createHash, webcrypto} = require('node:crypto');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const window = {isSecureContext:true, crypto:webcrypto};
-vm.runInNewContext(fs.readFileSync(require.resolve('../clp.js'),'utf8'),
+require('./language.cjs').run(fs.readFileSync(require.resolve('../clp.js'),'utf8'),
   {window, crypto:webcrypto, TextDecoder});
 const {prepare} = window.ClpPlayback;
 const hash = data => createHash('sha256').update(data).digest();
@@ -72,9 +72,9 @@ test('CLP accepts PCAN Valid for all Data Lengths without padding short frames',
   }};
   const context={window:{},TextDecoder,Option:class{constructor(text){this.text=text;}},
     document:{getElementById(){return {content:{cloneNode(){}}};}}};
-  vm.runInNewContext(fs.readFileSync(require.resolve('../parsers.js'),'utf8'),context);
+  require('./language.cjs').run(fs.readFileSync(require.resolve('../parsers.js'),'utf8'),context);
   const P=context.Parsers=context.window.Parsers;
-  vm.runInNewContext(fs.readFileSync(require.resolve('../clp.js'),'utf8'),context);
+  require('./language.cjs').run(fs.readFileSync(require.resolve('../clp.js'),'utf8'),context);
   context.window.ClpPlayback.create({attachShadow:()=>root});
   const sym='{RECEIVE}\n[Pair]\nID=123h\nVar=Inside unsigned 40,8\nVar=Outside unsigned 48,8\n';
   const load=async text=>{
