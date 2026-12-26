@@ -155,6 +155,13 @@ function appHarness(savedTx, savedFilter) {
   if (savedFilter != null) session.set('canoeLike.rxFilters', savedFilter);
   let now = 0, nextID = 0;
   const context = {
+    LiveLink: class {
+      constructor(h) { this.h = h; this.supportsCycle = this.supportsTxStats = true; this.cycleRequestId = 0; this.commands = []; }
+      open() {}
+      sendCycle(cmd) { this.commands.push(cmd); return ++this.cycleRequestId; }
+      stop() {}
+      close() {}
+    },
     window: { addEventListener() {} }, Parsers: P, performance: { now: () => now },
     localStorage: {
       getItem: k => (storage.has(k) ? storage.get(k) : null),
@@ -195,7 +202,7 @@ function appHarness(savedTx, savedFilter) {
     '  window.filterApi = { renderReceive, syncFilterUI, loadRxFilterStore, buildFilterSigs, toggleRxSort,' +
     '    get filter() { return rxFilter; }, get render() { return rxFilterRender; }, get sort() { return rxSort; },' +
     '    setFloor: (v, src) => { rxFloor = v; rxFloorSource = src; }, setOverwrite: v => { rxOverwrite = v; } };' +
-    '  window.testApi = { updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
+    '  window.testApi = { openLiveLink, txStopCycle, updatePlot, historyStatus, currentAscTrace, rxDisplayKeys, traceBookmarks, saveBookmark, bookmarkTarget, liveTick, traceMatch, traceAt, sessionSummary, connectionLabel, trimLiveWindow, requestDisconnect, state, txFrame, txSignalText, txStartCycle, txSendOnce, txHandleTxAck, txHandleCycleStats, txStatusInfo, txBusLabel, txBusFullLabel, rxChannelLabel, shortChannelLabel, saveColWidth, loadColWidths, txPauseForEdit, txCancelCycle, txSetRowEnabled, txCommitSignal, txSignalText, txChooseMux, txSaveNow, txConfigObject, txParseConfigText, txApplyConfigRows, txExpanded, setTraceChannels, rebuildSeries, buildFrameIndex, frameForMsg, tick, stepPlayback, rxFrameEnd, parseLiveBitrate, rxIdOrderStyle, rxRowOrderStyle, nextRxSort, buildMsgMap, invalidateTxForDatabase, updateLiveStatsBar, liveOnFrames, normalizeLiveChannels, txChannelOptions, txSelectAllState, txToggleSelectAll, clampLiveDialogSize, readTraceFile, setLiveConnecting, getConnectGen: () => liveConnectGen, txFrame, setView: v => view=v }; })();',
     context, { filename: 'app.js' });
   return { api: context.window.testApi, cache:context.window.rxCache, filter: context.window.filterApi, notices, storage, session, elements, step(time) {
     now = time;
@@ -2196,4 +2203,34 @@ test('wide enum above 2^53 formats the exact label from raw', () => {
   const sig = def.signals[0];
   const data = P.encodeSignal(sig, '9007199254740993', Array(8).fill(0), true);
   assert.equal(P.formatValue(sig, P.decodeSignal(sig, data), P.decodeRawSignal(sig, data)), 'B (9007199254740993)');
+});
+
+test('late cycle failure cannot retire a restarted row or hide the stop control', () => {
+  const {api,elements} = appHarness();
+  api.openLiveLink('demo', {}, {});
+  const link = api.state.live.link, a = row('0x123','AB');
+  api.state.live.on = true;
+  api.state.tx.rows = [a];
+  api.txStartCycle();
+  api.txStopCycle();
+  api.txStartCycle();
+  const ack = (id, gen) => link.h.onCycleAck({ok:true, request_id:id, cmd:'tx_cycle_replace', generations:{[a.rid]:gen}});
+  const fail = gen => link.h.onCycleError({key:a.rid, message:'failed', final:[{key:a.rid,generation:gen,sent:2}]});
+  ack(1, 1);
+  fail(1);
+  link.h.onCycleAck({ok:true, request_id:2, cmd:'tx_cycle_stop'});
+  ack(3, 2);
+  fail(1);
+  assert.ok(api.state.tx.cycle.has(a) && a.enabled);
+  api.txStopCycle();
+  assert.match(elements.get('txHint').textContent,/等待桥接确认停发/);
+  link.h.onCycleAck({ok:true,request_id:4,cmd:'tx_cycle_stop',final:[{key:a.rid,generation:2,sent:5}]});
+  assert.match(api.txStatusInfo(a).text,/已停 · 已发 7 帧/);
+  api.txStartCycle();
+  ack(5,3);
+  fail(3);
+  assert.equal(api.state.tx.cycle,null);
+  assert.equal(a.enabled,false);
+  api.txStopCycle();
+  assert.deepEqual(link.commands,['replace','stop','replace','stop','replace','stop']);
 });

@@ -904,6 +904,9 @@ async def handler(ws, *args):
                         reply["final"] = [r for r in sess.cycle.stats()
                                           if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
                     reply.update(ok=True, active=sess.cycle.command(cmd, msg))
+                    if cmd in ("tx_cycle_replace", "tx_cycle_upsert"):
+                        reply["generations"] = {r["key"]: r["generation"] for r in sess.cycle.stats()
+                                                if cmd == "tx_cycle_replace" or r["key"] == msg["row"]["key"]}
                     if cmd == "tx_cycle_replace" and sess.cycle.last_rejected:
                         reply["rejected"] = sess.cycle.last_rejected
                 except (RuntimeError, ValueError) as exc:

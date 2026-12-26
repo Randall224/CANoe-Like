@@ -1343,11 +1343,26 @@
         },
         onCycleAck: function (ack) {
           txHandleCycleStats(ack.final, true, ack.request_id);
-          if (!ack.ok && ack.key != null) {
-            txRetireRow(txRowByRid(ack.key), ack.message);
+          // The bridge acknowledges a configuration before reporting its
+          // failures. An older reply may arrive after another local start.
+          var cycle = state.tx.cycle, accepted = false;
+          var rejected = ack.rejected || [];
+          if (!ack.ok && ack.key != null) rejected = [ack];
+          if (cycle) cycle.forEach(function (entry, row) {
+            if (entry.pendingRequest !== ack.request_id) return;
+            var failure = rejected.find(function (r) { return r.key === row.rid; });
+            if (failure) {
+              txRetireRow(row, failure.message || '周期配置无效');
+            } else if (ack.ok) {
+              entry.pendingRequest = null;
+              entry.generation = ack.generations && ack.generations[row.rid];
+              accepted = true;
+            }
+          });
+          if (rejected.length) {
             txRefreshTxHint();
             renderTx();
-            toast(ack.message, true);
+            toast(ack.message || rejected.length + ' 行周期配置被拒绝', true);
             return;
           }
           if (!ack.ok) {
@@ -1355,25 +1370,27 @@
             txCycleConnectionLost('桥接拒绝周期配置：' + (ack.message || '未知错误'));
             return;
           }
-          if (Array.isArray(ack.rejected) && ack.rejected.length) {
-            ack.rejected.forEach(function (rej) {
-              txRetireRow(txRowByRid(rej.key), rej.message || '周期配置无效');
-            });
-            txRefreshTxHint();
-            renderTx();
-            toast(ack.rejected.length + ' 行周期配置被拒绝，其余行继续发送', true);
-          }
-          if (ack.cmd === 'tx_cycle_replace' && state.tx.cycle) {
-            state.tx.cycle.forEach(function (entry, row) { txStat(row).error = ''; txRefreshRowStatus(row); });
+          if (ack.cmd === 'tx_cycle_replace' && accepted) {
             toast('桥接已启动周期发送（' + (state.live.channels || []).map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + '）');
           }
-          if (ack.cmd === 'tx_cycle_stop' && !state.tx.cycle) toast('桥接已确认停止周期发送');
+          if (ack.cmd === 'tx_cycle_stop' && state.live.link.pendingStop === ack.request_id) {
+            state.live.link.pendingStop = null;
+            txRefreshTxHint();
+            if (!state.tx.cycle) toast('桥接已确认停止周期发送');
+          }
         },
         onCycleError: function (event) {
           txHandleCycleStats(event.final, true);
-          if (event.key != null && txRowByRid(event.key)) {
+          if (event.key != null) {
+            var row = txRowByRid(event.key), entry = state.tx.cycle && state.tx.cycle.get(row);
+            var failed = (event.final || []).find(function (r) { return r.key === event.key; });
+            if (!entry || entry.pendingRequest != null ||
+                (entry.generation != null && failed && failed.generation !== entry.generation)) {
+              toast('旧周期任务发送失败：' + event.message, true);
+              return;
+            }
             // Only the failing row stops; other rows keep cycling.
-            txRetireRow(txRowByRid(event.key), event.message || '发送失败');
+            txRetireRow(row, event.message || '发送失败');
             txRefreshTxHint();
             renderTx();
             toast('周期行发送失败已停止该行，其余行继续：' + (event.message || '发送失败'), true);
@@ -2321,7 +2338,7 @@
     { cat: '总线与收发', title: '连接双通道，检查接收', keys: 'live 实时 RX demo', body:
       '点「总线」，先选软件 Demo 练习。选择接口和需要的两路通道，确认参数后点连接。打开「接收」，先看全部通道，再按 CAN1 / CAN2 检查各路。<br>结合通道统计看接收和软件丢弃。静默不一定是掉线，适配器没有提供的丢失量仍属未知。' },
     { cat: '总线与收发', title: '发送一次与周期发送', keys: 'transmit TX 定时 循环 停发', body:
-      '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。用「停止周期」停止，也可点底栏「停止全部周期」。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
+      '<ol><li>在软件 Demo 下打开「发送」，点「添加」，核对通道、ID 和数据。低值扩展 ID 写作 <code>0x123x</code>。</li><li>勾选目标行，点「发送一次」。周期为 0 的行只参与单次发送，周期发送最短 50 ms。</li><li>点「周期发送」。取消勾选可停单行，运行中重新勾选可恢复。点「停止周期」或底栏「停止全部周期」，等桥接确认停发。单行发送失败时其他行继续。</li></ol>直接编辑 ID、Data、周期或增删行会暂停周期发送。断开后重连不会自动续发。' },
     { cat: '长时间录制', title: '在本机开始、暂停与停止录制', keys: 'record 录像 保存 长录制', body:
       '<ol><li>运行 <code>CANoe-Like.bat</code>，在它打开的页面连接总线。确认通道后，在常驻栏左端切到「录制」再点「开始录制」。</li><li>点「暂停」期间收发照常，点「继续录制」接着写同一份，保留时间空档。</li><li>点「停止录制」结束本次。等待后台排空，保持页面和连接打开。</li></ol><b>停止后不能追加。导出完成前不要断开、刷新或关闭桥接。</b>' },
     { cat: '长时间录制', title: '导出 ASC，开始新录制', keys: '下载 路径 存盘 另存为 导出记录 取消 重试', body:
@@ -4510,6 +4527,7 @@
         txCycleConnectionLost('无法把新值提交给桥接，连接已断开');
         throw new Error('无法更新周期报文');
       }
+      updated.pendingRequest = state.live.link.cycleRequestId;
       state.tx.cycle.set(row, updated);
     }
     row.dataText = dataText;
@@ -4915,7 +4933,8 @@
   }
   function txRefreshTxHint() {
     var stop = $('quickStop');
-    if (stop) stop.classList.toggle('hidden', !(state.live.on && state.tx.cycle));
+    var stopping = state.live.link && state.live.link.pendingStop != null;
+    if (stop) stop.classList.toggle('hidden', !(state.live.on && (state.tx.cycle || stopping)));
     var hint = $('txHint');
     if (!hint) return;
     if (!state.live.on) {
@@ -4933,7 +4952,7 @@
         text += '（桥接版本旧，无帧数统计，更新 bridge.zip 后可见）';
       }
     } else {
-      text += ' · 未周期发送';
+      text += stopping ? ' · 等待桥接确认停发' : ' · 未周期发送';
     }
     hint.textContent = text;
     hint.title = failed ? text : text + '\n' + (state.live.channels || []).map(function (c) { return txBusFullLabel(c); }).join('；');
@@ -5063,13 +5082,15 @@
       if (item.last_sent_at) st.lastAt = item.last_sent_at * 1000;
       if (final) {
         // Credit an earlier run without confirming a later stop for the same row.
-        if (requestId == null || st.stopRequest == null || requestId === st.stopRequest) {
+        if (st.stopRequest == null || requestId === st.stopRequest) {
           st.awaitingFinal = false;
           st.stopRequest = null;
         }
         txRefreshRowStatus(row);
         return;
       }
+      // A pending restart can still receive the previous run's counts.
+      if (state.tx.cycle.get(row).pendingRequest != null) return;
       st.bridgeSent = sent;
       st.mode = 'cycle';
       st.error = '';
@@ -5377,7 +5398,9 @@
     }
     state.tx.cycle = new Map(rows.map(function (r) { return [r.row, r]; }));
     rows.forEach(function (r) {
+      r.pendingRequest = state.live.link.cycleRequestId;
       var st = txStat(r.row);
+      st.stopRequest = null;
       st.awaitingFinal = false;
       st.bridgeSent = null;   // first bridge stats report credits from zero
       st.mode = 'cycle';
@@ -5402,6 +5425,7 @@
           txCycleConnectionLost('无法更新周期报文，连接已断开');
           return false;
         }
+        entry.pendingRequest = state.live.link.cycleRequestId;
         cycle.set(row, entry);
         var st = txStat(row);
         st.awaitingFinal = false;
@@ -5449,9 +5473,12 @@
       });
       txRefreshTxHint();
     }
-    if (!running || notifyBridge === false || !state.live.on) return true;
+    // Explicit Stop All must reach the bridge even if our local map is empty.
+    if (notifyBridge === false || !state.live.on || (!running && notifyBridge !== true)) return true;
     if (txBridgeCycle('stop', {})) {
-      running.forEach(function (entry, row) {
+      state.live.link.pendingStop = state.live.link.cycleRequestId;
+      txRefreshTxHint();
+      if (running) running.forEach(function (entry, row) {
         txStat(row).stopRequest = state.live.link.cycleRequestId;
       });
       return true;
@@ -5466,7 +5493,8 @@
     toast('发送列表已更改，已请求桥接停止周期发送');
   }
   function txStopCycle() {
-    var accepted = txCancelCycle();
+    if (!state.live.on || !state.live.link || !state.live.link.supportsCycle) return;
+    var accepted = txCancelCycle(true);
     renderTx();
     if (accepted) toast('已请求桥接停止周期发送');
   }
