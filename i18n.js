@@ -11,6 +11,18 @@ var L10n = (function () {
   function t(key) { return packs[locale].text[key] ?? packs.en.text[key] ?? key; }
   // Wire codes take precedence. Legacy messages are translated only at
   // display boundaries. Neither the locale nor the text drives a command.
+  // Nested bridge-generated sentences (driver classification, export cause)
+  // translate only on an exact catalog match; user data stays literal.
+  function nested(value) {
+    if (typeof value !== 'string') return value;
+    for (const pack of Object.values(packs)) {
+      if (pack === packs[locale]) continue;
+      for (const [key, pattern] of Object.entries(pack.diagnostics)) {
+        if (pattern === value && packs[locale].diagnostics[key]) return packs[locale].diagnostics[key];
+      }
+    }
+    return value;
+  }
   function diagnostic(raw, code, args = []) {
     if (!raw || typeof raw !== 'string') return raw;
     const dict = packs[locale].diagnostics;
@@ -18,7 +30,8 @@ var L10n = (function () {
       if (!Object.hasOwn(dict, code) || !Array.isArray(args)) return raw;
       const template = dict[code];
       if ([...template.matchAll(/\{arg(\d+)\}/g)].some(m => args[m[1]] == null)) return raw;
-      return template.replace(/\{arg(\d+)\}/g, (_, i) => args[i]);
+      return template.replace(/\{arg(\d+)\}/g, (_, i) =>
+        code === 'export_failed' && i === '0' ? nested(args[i]) : args[i]);
     }
     for (const pack of Object.values(packs)) {
       if (pack === packs[locale]) continue;
@@ -34,7 +47,7 @@ var L10n = (function () {
           const idx = rest.indexOf(middle);
           if (idx < 0 || !rest.endsWith(suffix)) continue;
           const first = rest.slice(0,idx), second = rest.slice(idx+middle.length,rest.length-suffix.length);
-          return dict[key].replace(/\{arg(\d+)\}/g, (_, i) => i === '0' ? first : second);
+          return dict[key].replace(/\{arg(\d+)\}/g, (_, i) => i === '0' && key === 's_driver_detail_s' ? nested(first) : i === '0' ? first : second);
         }
         if (rest.endsWith(right)) return dict[key].replace('{arg0}', () => rest.slice(0,rest.length-right.length));
       }

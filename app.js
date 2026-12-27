@@ -1218,6 +1218,7 @@
     }).catch(function (e) {
       if (liveDeviceProbe === probe) {
         liveDevices = null;
+        renderLiveChannelChoices();
         hint.className = 'modal-hint err';
         L10n.notice(hint, () => L10n.t('detection_failed_2') + L10n.errorText(e));
       }
@@ -6110,6 +6111,8 @@
     if (liveDevices && liveDevices.length) {
       deviceOptions(false);
       updateLiveChannelSummary();
+    } else if (!liveDevices) {
+      renderLiveChannelChoices();
     }
     if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
       $('bridgeDownload').title = L10n.t('download_bridge_from_the_official_site');

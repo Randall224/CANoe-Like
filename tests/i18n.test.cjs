@@ -160,11 +160,29 @@ test('retained notices reformat only application text, including repeated change
   assert.equal(L10n.punct(';'), ';');
 });
 
-test('wire args are literal even when identical to other diagnostics, incomplete payloads stay raw', () => {
+test('wire args are literal except nested bridge sentences, incomplete payloads stay raw', () => {
   const {L10n} = language('en');
   const text = '已取消，仍可导出';
-  assert.ok(L10n.diagnostic('fallback','export_failed',[text]).endsWith(text));
+  assert.ok(L10n.diagnostic('fallback','duplicate_or_invalid_channel',[text]).endsWith(text));
+  // Nested bridge-generated causes translate on exact catalog match only.
+  assert.ok(L10n.diagnostic('fallback','export_failed',['文件已存在，请另取新名称'])
+    .endsWith('File already exists. Choose another name.'));
+  assert.ok(L10n.diagnostic('fallback','export_failed',['客户文件.asc 已存在'])
+    .endsWith('客户文件.asc 已存在'));
+  L10n.set('zh-CN');
+  assert.equal(
+    L10n.diagnostic('Channel not found. Check the device and channel number. Driver detail: PCAN_USBBUS1 not found'),
+    '找不到这个通道（设备可能没插、已被拔出，或通道号不对）。原始错误：PCAN_USBBUS1 not found');
+  assert.ok(L10n.diagnostic('fallback','export_failed',['File already exists. Choose another name.'])
+    .endsWith('文件已存在，请另取新名称'));
+  L10n.set('en');
   assert.equal(L10n.diagnostic(text,'unrecognized',[]),text);
   assert.equal(L10n.diagnostic('raw','duplicate_channel_s_s',['X']), 'raw');
   assert.equal(L10n.diagnostic('通道重复：未连接（试验） 1'), 'Duplicate channel: 未连接（试验） 1');
+});
+
+test('language refresh and failed probe clear stale channel summary', () => {
+  const app = read('app.js');
+  assert.match(app, /else if \(!liveDevices\) \{\s*renderLiveChannelChoices\(\);/);
+  assert.match(app, /liveDevices = null;\s*renderLiveChannelChoices\(\);/);
 });
