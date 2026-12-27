@@ -9,34 +9,38 @@ var L10n = (function () {
   const preferred = saved || (window.navigator && window.navigator.language) || 'en';
   let locale = /^zh/i.test(preferred) && packs['zh-CN'] ? 'zh-CN' : 'en';
   function t(key) { return packs[locale].text[key] ?? packs.en.text[key] ?? key; }
-  // Wire codes take precedence. Legacy messages are translated only at
-  // display boundaries. Neither the locale nor the text drives a command.
-  // Nested bridge-generated sentences (driver classification, export cause)
-  // translate only on an exact catalog match; user data stays literal.
-  function nested(value) {
-    if (typeof value !== 'string') return value;
-    for (const pack of Object.values(packs)) {
-      if (pack === packs[locale]) continue;
-      for (const [key, pattern] of Object.entries(pack.diagnostics)) {
-        if (pattern === value && packs[locale].diagnostics[key]) return packs[locale].diagnostics[key];
-      }
-    }
-    return value;
-  }
-  function diagnostic(raw, code, args = []) {
-    if (!raw || typeof raw !== 'string') return raw;
+  // Old bridges emitted a single sentence. Only their known driver headers
+  // have a meaningful first field. Never parse a new argument as a sentence.
+  const driverHeaders = ['cannot_open_channel', 'channel_in_use_by_another_application',
+    'channel_rejected_these_parameters_common_with', 'channel_not_found_check_the_device',
+    'driver_reported_a_hardware_fault_check', 'driver_or_library_unavailable_install_the'];
+  function formatCode(code, args, cause) {
     const dict = packs[locale].diagnostics;
-    if (code) {
-      if (!Object.hasOwn(dict, code) || !Array.isArray(args)) return raw;
-      const template = dict[code];
-      if ([...template.matchAll(/\{arg(\d+)\}/g)].some(m => args[m[1]] == null)) return raw;
-      return template.replace(/\{arg(\d+)\}/g, (_, i) =>
-        code === 'export_failed' && i === '0' ? nested(args[i]) : args[i]);
+    if (!Object.hasOwn(dict, code) || !Array.isArray(args)) return null;
+    const values = args.slice();
+    // New bridges retain literal args for older pages and tag a known cause
+    // separately. A typed first argument is also valid for local formatters.
+    const nested = cause || values[0];
+    if (values[0] != null && nested && typeof nested === 'object' &&
+        ['export_failed','s_driver_detail_s','detection_failed'].includes(code)) {
+      values[0] = formatCode(nested.code, nested.args ?? []) ?? values[0];
     }
+    const template = dict[code];
+    if ([...template.matchAll(/\{arg(\d+)\}/g)].some(m =>
+      !['string','number'].includes(typeof values[m[1]]))) return null;
+    return template.replace(/\{arg(\d+)\}/g, (_, i) => values[i]);
+  }
+  function wire(event, field = 'message') {
+    return diagnostic(event[field], event.code, event.args, event.cause);
+  }
+  function diagnostic(raw, code, args = [], cause) {
+    if (!raw || typeof raw !== 'string') return raw;
+    if (code) return formatCode(code, args, cause) ?? raw;
+    const dict = packs[locale].diagnostics;
     for (const pack of Object.values(packs)) {
       if (pack === packs[locale]) continue;
       for (const [key, pattern] of Object.entries(pack.diagnostics)) {
-        if (pattern === raw) return dict[key] ?? raw;
+        if (pattern === raw && !pattern.includes('{arg0}')) return dict[key] ?? raw;
         const parts = pattern.split('{arg0}');
         if (parts.length !== 2 || !dict[key]) continue;
         const [left, right] = parts;
@@ -47,7 +51,12 @@ var L10n = (function () {
           const idx = rest.indexOf(middle);
           if (idx < 0 || !rest.endsWith(suffix)) continue;
           const first = rest.slice(0,idx), second = rest.slice(idx+middle.length,rest.length-suffix.length);
-          return dict[key].replace(/\{arg(\d+)\}/g, (_, i) => i === '0' && key === 's_driver_detail_s' ? nested(first) : i === '0' ? first : second);
+          if (key === 's_driver_detail_s') {
+            const header = driverHeaders.find(k => pack.diagnostics[k] === first);
+            if (!header) continue;
+            return formatCode(key, [dict[header], second]);
+          }
+          return formatCode(key, [first, second]);
         }
         if (rest.endsWith(right)) return dict[key].replace('{arg0}', () => rest.slice(0,rest.length-right.length));
       }
@@ -113,5 +122,5 @@ var L10n = (function () {
     onChange(sync);
     menu.onchange = () => set(menu.value);
   }
-  return {t, diagnostic, notice, refreshNotice, error, errorText, punct, guide, bind, init, set, onChange, get locale() { return locale; }};
+  return {t, diagnostic, wire, notice, refreshNotice, error, errorText, punct, guide, bind, init, set, onChange, get locale() { return locale; }};
 })();

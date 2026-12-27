@@ -237,6 +237,7 @@ window.CANLanguages["en"] = {
     "demo_signals_no_hardware": "Demo signals (no hardware)",
     "detect_devices": "Detect devices",
     "choose_one_or_more_channels_to": "Choose one or more channels to connect",
+    "scan_retry": "Detection failed. Retry or enter a channel manually.",
     "detecting_channels": "Detecting channels…",
     "detecting_channels_select_one_or_more": "Detecting channels… Select one or more channels.",
     "if_none_selected_use_the_specified": "If none selected, use the specified interface, channel and bitrate.",
@@ -1042,8 +1043,8 @@ window.CANLanguages["en"] = {
     {
       "cat": "Troubleshooting",
       "title": "Cannot connect or record",
-      "keys": "permissions startup bridge",
-      "body": "Wait for any other update to finish. If contents verify but the journal is damaged, you can continue. To restore updates, resolve failed verification or fix missing version.json, keep the original folder, data, journal and backups. Download the full ZIP from the website and run the new BAT in a fresh folder.<br>Keep the bridge running. Disconnect other pages. Allow local network access. Use the local page for recording. If storage, connection or verification fails, keep diagnostics. Temporary files are not completed exports."
+      "keys": "permissions startup bridge detection language driver",
+      "body": "Wait for any other update to finish. If contents verify but the journal is damaged, you can continue. To restore updates, resolve failed verification or fix missing version.json, keep the original folder, data, journal and backups. Download the full ZIP from the website and run the new BAT in a fresh folder.<br>Keep the bridge running. Disconnect other pages. Allow local network access. Use the local page for recording. If storage, connection or verification fails, keep diagnostics. Temporary files are not completed exports.<br>If detection fails, retry or enter a channel manually. Bridge explanations follow the interface language. Driver details and paths stay as received."
     },
     {
       "cat": "Troubleshooting",
@@ -1125,6 +1126,22 @@ window.CANLanguages["en"] = {
     "origin_denied": "Untrusted page origin",
     "usb_can_slcan_serial": "USB-CAN / SLCAN (serial)",
     "bridge_worker_stopped": "Bridge worker stopped: {arg0}",
+    "record_space": "insufficient space including 256 MiB reserve",
+    "record_write": "short write",
+    "record_queue": "recording queue full",
+    "record_limit": "frame limit",
+    "record_channel": "channel mismatch",
+    "record_frame": "expected Classic Rx data frame",
+    "record_changed": "published ASC or receipt changed",
+    "record_readback": "ASC readback failed",
+    "record_receipt": "recording receipt mismatch",
+    "record_directory": "unsupported mount",
+    "record_session": "session unavailable",
+    "record_interval": "aborted, disconnected, no Rx data or count mismatch",
+    "record_order": "unordered sort run",
+    "record_sort": "incomplete sort run",
+    "record_sort_changed": "sort run changed",
+    "record_count": "count mismatch",
     "unsupported_rtr": "RTR not supported"
   }
 };

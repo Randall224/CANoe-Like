@@ -1,11 +1,11 @@
 'use strict';
 (() => {
   const PAGE = 512;
-  const requireThat = (ok, message) => { if (!ok) throw Error(message); };
+  const requireThat = (ok, key) => { if (!ok) throw L10n.error(() => L10n.t(key)); };
   const hex = n => n.toString(16).padStart(2, '0');
   const seconds = us => Math.floor(us / 1e6) + '.' + String(us % 1e6).padStart(6, '0');
   function check(job) {
-    if (job.cancelled) throw Error(L10n.t('canceled'));
+    if (job.cancelled) throw L10n.error(() => L10n.t('canceled'));
   }
   // CLPAGE01: one descriptor per page, no resident per-frame time or order table.
   const ROW = 28, DESC = 56;
@@ -17,24 +17,24 @@
     check(job);
     const bytes = new Uint8Array(await file.slice(at,at+length).arrayBuffer());
     check(job);
-    requireThat(bytes.length === length, L10n.t('truncated_file'));
+    requireThat(bytes.length === length, 'truncated_file');
     return bytes;
   }
   async function verify(bytes, hash, job) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     check(job);
-    requireThat(digest.every((v,i)=>v===hash[i]), L10n.t('checksum_mismatch'));
+    requireThat(digest.every((v,i)=>v===hash[i]), 'checksum_mismatch');
   }
   async function single(file, job) {
     const header = await slice(file,0,16,job);
-    requireThat(new TextDecoder().decode(header.slice(0,8))==='CLPAGE01',L10n.t('unrecognized_single_file'));
+    requireThat(new TextDecoder().decode(header.slice(0,8))==='CLPAGE01','unrecognized_single_file');
     const view = new DataView(header.buffer);
     const n = view.getUint32(8,true), count = view.getUint32(12,true);
     const offset = 48 + count*DESC;
     requireThat(n && count <= 8192 && count === Math.ceil(n/PAGE) &&
-      file.size === offset + n*ROW, L10n.t('invalid_size_or_page_count'));
+      file.size === offset + n*ROW, 'invalid_size_or_page_count');
     const bytes = await slice(file,0,offset,job);
-    requireThat(header.every((v,i)=>v===bytes[i]), L10n.t('file_changed'));
+    requireThat(header.every((v,i)=>v===bytes[i]), 'file_changed');
     await verify(bytes.subarray(0,offset-32),bytes.subarray(offset-32),job);
     const directory = new DataView(bytes.buffer,16);
     const blocks = [];
@@ -43,7 +43,7 @@
       const first = key(directory,at), last = key(directory,at+12);
       requireThat([first,last].every(([t,s])=>t<2**52 && s>=1 && s<=n) &&
         (i*PAGE===n-1 ? !compare(first,last) : compare(first,last)<0) &&
-        (!i || compare(blocks[i-1].last,first)<0), L10n.t('index_out_of_order'));
+        (!i || compare(blocks[i-1].last,first)<0), 'index_out_of_order');
       blocks.push({first,last,hash:bytes.subarray(40+at,72+at)});
     }
     return {file,source:file.name,n,offset,blocks,verified:0};
@@ -63,12 +63,12 @@
       requireThat((prev ? compare(prev,pair)<0 : !compare(block.first,pair)) &&
         seq>=1 && seq<=set.n && us<2**52 && (channel===1 || channel===2) &&
         flags<8 && id<(extended?2**29:2048) && dlc<=8 && !bytes[at+19] &&
-        !bytes.subarray(at+20+len,at+ROW).some(Boolean), L10n.t('invalid_frame_or_page_order'));
+        !bytes.subarray(at+20+len,at+ROW).some(Boolean), 'invalid_frame_or_page_order');
       rows.push({us,seq,id,channel,extended,rtr,dlc,dir:flags&4?'Tx':'Rx',
         data:Array.from(bytes.subarray(at+20,at+20+len))});
       prev = pair;
     }
-    requireThat(!compare(prev,block.last),L10n.t('last_frame_differs_from_index'));
+    requireThat(!compare(prev,block.last),'last_frame_differs_from_index');
     if (!block.ok) { block.ok=true; set.verified++; }
     return {start,end,rows};
   }
@@ -79,7 +79,7 @@
   // File identity, never filename, owns every block and cursor. Validate the
   // directory and first page off-screen before touching the active workspace.
   async function prepare(file,job) {
-    requireThat(window.isSecureContext && window.crypto?.subtle, L10n.t('secure_digest_unavailable'));
+    requireThat(window.isSecureContext && window.crypto?.subtle, 'secure_digest_unavailable');
     const set=await single(file,job);
     set.page=await page(set,0,job);
     check(job);
@@ -89,7 +89,7 @@
     const root=host.attachShadow({mode:'open'});
     root.append(document.getElementById('clpTemplate').content.cloneNode(true));
     const $=id=>root.getElementById(id);
-    let dbName, current, previous, pending, playing=false, raf, anchor, origin;
+    let current, previous, pending, playing=false, raf, anchor, origin;
     let statusLabel;
     function status(label,error=false) {
       statusLabel = label;
@@ -115,7 +115,7 @@
         const k=p.rows.findIndex(f=>f.seq===seq);
         if (k>=0) return p.start+k;
       }
-      throw Error(L10n.t('original_sequence_not_found'));
+      throw L10n.error(() => L10n.t('original_sequence_not_found'));
     }
     // At most 16 future pages (8192 rows).
     // Its private queue belongs to a single play generation. Cancelled readers
@@ -139,7 +139,7 @@
             if (!r.cancelled && run === r && !pending && r.set.file) {
               pause();
               restore();
-              status(() => (L10n.t('prefetch_failed') + " ")+error.message+(current.failed?L10n.t('stopped_only_read_pages_retained'):L10n.t('current_playback_retained')),true);
+              status(() => (L10n.t('prefetch_failed') + " ")+L10n.errorText(error)+(current.failed?L10n.t('stopped_only_read_pages_retained'):L10n.t('current_playback_retained')),true);
               return;
             }
             slot.error = error;
@@ -209,12 +209,12 @@
           }
           const slot = auto.pages.shift();
           if (slot.error) throw slot.error;
-          requireThat(slot.index === index && auto === run && set === auto.set, L10n.t('incorrect_playback_order'));
+          requireThat(slot.index === index && auto === run && set === auto.set, 'incorrect_playback_order');
           staged = slot.ready;
         } else staged = await page(set, index, job);
         check(job);
-        requireThat(set===current, L10n.t('source_changed'));
-        if (hit) requireThat(staged.rows[index-staged.start].seq===hit.seq, L10n.t('sample_sequence_mismatch'));
+        requireThat(set===current, 'source_changed');
+        if (hit) requireThat(staged.rows[index-staged.start].seq===hit.seq, 'sample_sequence_mismatch');
         current.page = staged;
         $('seek').max = current.n - 1;
         $('seq').max = current.n;
@@ -238,7 +238,7 @@
         if (job!==pending) return;
         if (auto) pause();
         if (!job.cancelled) restore();
-        status(() => (job.cancelled && document.hidden ? L10n.t('page_hidden_playback_paused_resume_manually') : job.cancelled ? L10n.t('canceled') : (L10n.t('load_failed') + " ") + e.message) + (current?.failed ? L10n.t('stopped_only_read_pages_retained') : current ? L10n.t('current_playback_retained') : ''), true);
+        status(() => (job.cancelled && document.hidden ? L10n.t('page_hidden_playback_paused_resume_manually') : job.cancelled ? L10n.t('canceled') : (L10n.t('load_failed') + " ") + L10n.errorText(e)) + (current?.failed ? L10n.t('stopped_only_read_pages_retained') : current ? L10n.t('current_playback_retained') : ''), true);
         $('seek').value = current?.index || 0;
       } finally {
         if (job!==pending) return;
@@ -273,29 +273,29 @@
       if (/\.sym$/i.test(name)) {
         for (const line of text.split(/\r?\n/)) {
           if (/^\s*Type\s*=/i.test(line))
-            requireThat(/^\s*Type\s*=\s*(Standard|Extended)\s*(?:\/\/.*)?$/i.test(line), L10n.t('unsupported_sym_frame_type'));
+            requireThat(/^\s*Type\s*=\s*(Standard|Extended)\s*(?:\/\/.*)?$/i.test(line), 'unsupported_sym_frame_type');
           if (!/^\s*(?:Var|Sig)\s*=/i.test(line)) continue;
           for (const m of line.split('//')[0].matchAll(/\s\/[fo]:("[^"]*"|\S*)/ig)) {
             const number = m[1].replace(/^"|"$/g,'');
             requireThat(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(number) &&
-              Number.isFinite(Number(number)), L10n.t('invalid_sym_scaling'));
+              Number.isFinite(Number(number)), 'invalid_sym_scaling');
           }
         }
       }
       const db = Parsers.parseDatabase(text, name);
-      requireThat(!db.issues?.length, db.issues?.[0]);
-      requireThat(db.signals.length > 0 && db.signals.length <= 5000, L10n.t('expected_1_5_000_recognized_signals'));
+      if (db.issues?.length) throw L10n.error(() => db.issues[0]);
+      requireThat(db.signals.length > 0 && db.signals.length <= 5000, 'expected_1_5_000_recognized_signals');
       for (const m of db.messages) {
-        requireThat(!m.fd && !m.frameFormatUnknown && m.dlc <= 8, L10n.t('an_explicit_classic_can_format_is'));
+        requireThat(!m.fd && !m.frameFormatUnknown && m.dlc <= 8, 'an_explicit_classic_can_format_is');
         requireThat(!m.idRange && !m.unresolved && !m.unrecognizedLen &&
           (!m.variableRxLength || (db.format === 'sym' && !m.mux)),
-          L10n.t('requires_one_id_resolved_references_and'));
+          'requires_one_id_resolved_references_and');
         const names = new Set();
         for (const s of m.signals) {
           const key = s.key || s.name;
-          requireThat(!names.has(key), L10n.t('duplicate_signal_name'));
+          requireThat(!names.has(key), 'duplicate_signal_name');
           names.add(key);
-          requireThat(s.float || s.length <= 53, L10n.t('integers_over_53_bits_cannot_be'));
+          requireThat(s.float || s.length <= 53, 'integers_over_53_bits_cannot_be');
         }
       }
       return db;
@@ -307,7 +307,7 @@
       if (!file) return;
       const job = ++dbJob;
       try {
-        requireThat(/\.(dbc|sym)$/i.test(file.name) && file.size <= 2*1024*1024, L10n.t('choose_a_dbc_or_sym_up'));
+        requireThat(/\.(dbc|sym)$/i.test(file.name) && file.size <= 2*1024*1024, 'choose_a_dbc_or_sym_up');
         const bytes = await file.arrayBuffer();
         if (job !== dbJob) return;
         let text;
@@ -317,13 +317,13 @@
         const options = db.signals.map((s,i) => new Option(
           Parsers.idText(s.messageId) + ' · ' + s.messageName + ' · ' + (s.label || s.name), i));
         $('signal').replaceChildren(new Option(L10n.t('choose_a_signal'),''), ...options);
-        dbName = file.name;
+        const dbName = file.name;
         signals = db.signals;
         $('signal').value = '0';
-        $('dbInfo').textContent = file.name + ' · ' + signals.length + (" " + L10n.t('signals'));
+        L10n.notice($('dbInfo'), () => dbName + ' · ' + signals.length + ' ' + L10n.t('signals'));
         chooseSignal();
       } catch (err) {
-        if (job === dbJob) $('dbInfo').textContent = (L10n.t('kept_current_definitions') + " ") + err.message;
+        if (job === dbJob) L10n.notice($('dbInfo'), () => L10n.t('kept_current_definitions') + ' ' + L10n.errorText(err));
       }
     };
     function chooseSignal() {
@@ -621,7 +621,7 @@
       current=previous=selected=statusLabel=null;
       signals=[];
       $('signal').replaceChildren(new Option(L10n.t('choose_a_signal'),''));
-      $('dbInfo').textContent=L10n.t('no_database');
+      L10n.notice($('dbInfo'), () => L10n.t('no_database'));
       $('rows').replaceChildren();
     }
     if (root.querySelectorAll) {
@@ -630,7 +630,7 @@
         if (!current) return;
         $('play').textContent = playing ? L10n.t('pause') : L10n.t('play');
         $('signal').options[0].text = L10n.t('choose_a_signal');
-        if (signals.length && dbName) $('dbInfo').textContent = dbName + ' · ' + signals.length + ' ' + L10n.t('signals');
+        L10n.refreshNotice($('dbInfo'));
         if (statusLabel) $('status').textContent=statusLabel();
         pageLabel();
         show(current.index);

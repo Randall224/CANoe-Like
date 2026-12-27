@@ -11,6 +11,11 @@ import struct
 import tempfile
 import threading
 
+if __package__:
+    from .driver_errors import Diagnostic, reason_text
+else:
+    from driver_errors import Diagnostic, reason_text
+
 # Same ordered run format and ASC spelling as the verified offline export.
 ROW = struct.Struct('<QII4B8s')
 RUN, PAGE, MAX = 65536, 512, 4194304
@@ -25,12 +30,12 @@ def need(root, size):
     else:
         free = shutil.disk_usage(root).free
     if free < RESERVE + size + (1 << 20):
-        raise OSError('insufficient space including 256 MiB reserve')
+        raise OSError(Diagnostic("record_space", 'insufficient space including 256 MiB reserve'))
 
 
 def put_bytes(f, data):
     if f.write(data) != len(data):
-        raise OSError('short write')
+        raise OSError(Diagnostic("record_write", 'short write'))
 
 
 def sync(f):
@@ -56,7 +61,7 @@ def row(seq, item):
             or item['fd'] or item.get('brs') or item.get('rtr') or item.get('_rtr')
             or not 0 <= ch < 8 or not 0 <= ident <= (0x1fffffff if ext else 0x7ff)
             or not 0 <= stamp < 2**52 or dlc != len(data) or dlc > 8):
-        raise ValueError('expected Classic Rx data frame')
+        raise ValueError(Diagnostic("record_frame", 'expected Classic Rx data frame'))
     return stamp, seq, ident, ch+1, int(ext), dlc, 0, data
 
 
@@ -74,7 +79,7 @@ def chunks(f, digest):
         actual.update(data)
         yield ROW.unpack(data)
     if actual.digest() != digest:
-        raise ValueError('sort run changed')
+        raise ValueError(Diagnostic("record_sort_changed", 'sort run changed'))
 
 
 def file_digest(path):
@@ -121,16 +126,16 @@ class Recorder:
             try:
                 seq = sum(self.accepted) + 1
                 if seq > MAX:
-                    raise ValueError('frame limit')
+                    raise ValueError(Diagnostic("record_limit", 'frame limit'))
                 if not 0 <= ch < len(self.accepted) or ch != item['ch']:
-                    raise ValueError('channel mismatch')
+                    raise ValueError(Diagnostic("record_channel", 'channel mismatch'))
                 self.queue.put_nowait(row(seq, item))
                 self.accepted[ch] += 1
                 return True
             except queue.Full:
-                self.error = 'recording queue full'
+                self.error = Diagnostic("record_queue", 'recording queue full')
             except Exception as exc:
-                self.error = str(exc) or 'bad frame'
+                self.error = reason_text(exc) or 'bad frame'
             return False
 
     def _spill(self, batch):
@@ -164,7 +169,7 @@ class Recorder:
                 elif len(batch) % 4096 == 0 and batch:
                     need(self.root, ROW.size * len(batch) + 64 * sum(self.accepted))
         except Exception as exc:
-            self.error = str(exc) or 'writer failed'
+            self.error = reason_text(exc) or 'writer failed'
 
     def seal(self):
         """Detach first. Join the writer and flush every run before reporting STOPPED."""
@@ -188,7 +193,7 @@ class Recorder:
         try:
             self.seal()
             if not normal or not any(bridge) or bridge != self.accepted or len(start) != len(bridge):
-                raise RuntimeError('aborted, disconnected, no Rx data or count mismatch')
+                raise RuntimeError(Diagnostic("record_interval", 'aborted, disconnected, no Rx data or count mismatch'))
             return self.export(start)
         finally:
             self.close()
@@ -205,7 +210,7 @@ class Recorder:
                 with out:
                     manifest = self._write_asc(out, baseline)
                 if file_digest(stage) != json.loads(manifest)['sha256']:
-                    raise ValueError('ASC readback failed')
+                    raise ValueError(Diagnostic("record_readback", 'ASC readback failed'))
                 need(self.root, len(manifest) + 4096)
                 if not receipt.exists():
                     tmp = stage.with_suffix('.verify.part')
@@ -218,7 +223,7 @@ class Recorder:
                     finally:
                         tmp.unlink(missing_ok=True)
                 if receipt.read_bytes() != manifest:
-                    raise ValueError('recording receipt mismatch')
+                    raise ValueError(Diagnostic("record_receipt", 'recording receipt mismatch'))
                 publish(stage, final)
                 self._published = manifest
             finally:
@@ -227,7 +232,7 @@ class Recorder:
             # A prior link succeeded, but cleanup or directory sync failed.
             if (receipt.read_bytes() != self._published or
                     file_digest(final) != json.loads(self._published)['sha256']):
-                raise ValueError('published ASC or receipt changed')
+                raise ValueError(Diagnostic("record_changed", 'published ASC or receipt changed'))
         if os.name != 'nt':
             os.fsync(int(self.root.name))
         return final
@@ -244,10 +249,10 @@ class Recorder:
         for start in range(0, total, PAGE):
             rows = list(itertools.islice(ordered, PAGE))
             if len(rows) != min(PAGE, total-start):
-                raise ValueError('incomplete sort run')
+                raise ValueError(Diagnostic("record_sort", 'incomplete sort run'))
             for r in rows:
                 if previous is not None and r[:2] <= previous:
-                    raise ValueError('unordered sort run')
+                    raise ValueError(Diagnostic("record_order", 'unordered sort run'))
                 previous = r[:2]
                 written[r[3]-1] += 1
             data = b''.join(map(asc_line, rows))
@@ -255,7 +260,7 @@ class Recorder:
             put_bytes(f, data)
             digest.update(data)
         if next(ordered, None) is not None or written != self.accepted:
-            raise ValueError('count mismatch')
+            raise ValueError(Diagnostic("record_count", 'count mismatch'))
         sync(f)
         receipt = dict(frames=total, rx=written, sha256=digest.hexdigest(),
                        start_rx=baseline, end_rx=[a+b for a,b in zip(baseline,written)])

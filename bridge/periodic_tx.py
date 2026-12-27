@@ -3,6 +3,11 @@ import asyncio
 from dataclasses import dataclass
 import time
 
+if __package__:
+    from .driver_errors import Diagnostic, reason_text, wire
+else:
+    from driver_errors import Diagnostic, reason_text, wire
+
 CAPABILITY = "tx_cycle_v1"
 STATS_CAPABILITY = "tx_stats_v1"
 MAX_ROWS = 256
@@ -11,28 +16,28 @@ COMMANDS = {"tx_cycle_replace", "tx_cycle_upsert", "tx_cycle_remove", "tx_cycle_
 
 def checked_frame(payload):
     if not isinstance(payload, dict):
-        raise ValueError("Invalid CAN frame")
+        raise ValueError(Diagnostic("invalid_can_frame", "Invalid CAN frame"))
     # Reserve frame-format flags without advertising or silently emulating FD.
     fd, brs = payload.get("fd", False), payload.get("brs", False)
     if type(fd) is not bool or type(brs) is not bool or fd or brs:
-        raise ValueError("Classic CAN transmission only. CAN FD / BRS is unsupported.")
+        raise ValueError(Diagnostic("classic_can_transmission_only_can_fd", "Classic CAN transmission only. CAN FD / BRS is unsupported."))
     can_id, ext, data = payload.get("id"), payload.get("ext"), payload.get("data")
     if type(ext) is not bool or type(can_id) is not int or not 0 <= can_id <= (0x1FFFFFFF if ext else 0x7FF):
-        raise ValueError("Invalid CAN ID or frame type")
+        raise ValueError(Diagnostic("invalid_can_id_or_frame_type", "Invalid CAN ID or frame type"))
     if not isinstance(data, list) or len(data) > 8 or any(type(b) is not int or not 0 <= b <= 255 for b in data):
-        raise ValueError("Classic CAN Data must contain 0 to 8 valid bytes")
+        raise ValueError(Diagnostic("classic_can_data_must_contain_0", "Classic CAN Data must contain 0 to 8 valid bytes"))
     frame = {"id": can_id, "ext": ext, "data": data.copy()}
     # Multi-channel routing rides inside the frame so periodic entries keep
     # their destination across upserts; old single-bus frames omit it.
     channel_key = payload.get("channel_key")
     if channel_key is not None:
         if not isinstance(channel_key, str) or not 1 <= len(channel_key) <= 96:
-            raise ValueError("Invalid Tx channel")
+            raise ValueError(Diagnostic("invalid_tx_channel", "Invalid Tx channel"))
         frame["channel_key"] = channel_key
     channel = payload.get("channel")
     if channel is not None:
         if type(channel) is not int or not 0 <= channel <= 63:
-            raise ValueError("Invalid Tx channel")
+            raise ValueError(Diagnostic("invalid_tx_channel", "Invalid Tx channel"))
         frame["channel"] = channel
     return frame
 
@@ -75,16 +80,16 @@ class PeriodicTx:
     @staticmethod
     def _key(value):
         if type(value) is not int or not 1 <= value <= 0x7FFFFFFF:
-            raise ValueError("Invalid cyclic row identifier")
+            raise ValueError(Diagnostic("invalid_cyclic_row_identifier", "Invalid cyclic row identifier"))
         return value
 
     def _prepare(self, row, now, previous=None):
         if not isinstance(row, dict):
-            raise ValueError("Invalid cyclic configuration")
+            raise ValueError(Diagnostic("invalid_cyclic_configuration", "Invalid cyclic configuration"))
         key = self._key(row.get("key"))
         ms = row.get("period_ms")
         if type(ms) is not int or not 50 <= ms <= 0x7FFFFFFF:
-            raise ValueError("Period must be an integer from 50 to 2147483647 ms")
+            raise ValueError(Diagnostic("period_must_be_an_integer_from", "Period must be an integer from 50 to 2147483647 ms"))
         period = ms * 1_000_000
         due = previous.due_ns if previous and previous.period_ns == period else now + period
         frame = checked_frame(row.get("frame"))
@@ -130,7 +135,7 @@ class PeriodicTx:
         elif command == "tx_cycle_replace":
             rows = payload.get("rows")
             if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
-                raise ValueError("Select 1 to 256 cyclic rows")
+                raise ValueError(Diagnostic("select_1_to_256_cyclic_rows", "Select 1 to 256 cyclic rows"))
             # Per-row grading: valid rows start, invalid rows are rejected
             # individually instead of vetoing the whole batch.
             now = self._clock()
@@ -140,11 +145,11 @@ class PeriodicTx:
                 try:
                     k, entry = self._prepare(row, now)
                     if k in prepared:
-                        raise ValueError("Duplicate cyclic row identifier")
+                        raise ValueError(Diagnostic("duplicate_cyclic_row_identifier", "Duplicate cyclic row identifier"))
                     prepared[k] = entry
                 except (ValueError, RuntimeError) as exc:
                     rejected.append({"key": key if type(key) is int else None,
-                                     "message": str(exc)})
+                                     **wire(exc)})
             self._rows = prepared
             self.last_rejected = rejected
         elif command == "tx_cycle_upsert":
@@ -153,10 +158,10 @@ class PeriodicTx:
             old = self._rows.get(key) if type(key) is int else None
             key, entry = self._prepare(row, self._clock(), old)
             if old is None and len(self._rows) >= MAX_ROWS:
-                raise ValueError("Limit of 256 cyclic rows reached")
+                raise ValueError(Diagnostic("limit_of_256_cyclic_rows_reached", "Limit of 256 cyclic rows reached"))
             self._rows[key] = entry
         else:
-            raise ValueError("Unsupported cyclic command")
+            raise ValueError(Diagnostic("unsupported_cyclic_command", "Unsupported cyclic command"))
         self._changed.set()
         return len(self._rows)
 
@@ -181,9 +186,9 @@ class PeriodicTx:
                     self.failed_stats = [r for r in self.stats() if r["key"] == key]
                     self._rows.pop(key, None)
                     self._changed.set()
-                    await self._on_error(str(exc), key)
+                    await self._on_error(reason_text(exc), key)
                 elif self._on_late:
-                    await self._on_late(key, entry, str(exc))
+                    await self._on_late(key, entry, reason_text(exc))
                 return
             if not same_run():
                 if result != "cancelled" and self._on_late:

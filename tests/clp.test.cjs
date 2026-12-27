@@ -92,6 +92,14 @@ test('CLP accepts PCAN Valid for all Data Lengths without padding short frames',
     assert.deepEqual(Array.from(db.signals,s=>P.signalActive(s,bytes,false) ?
       P.decodeSignal(s,bytes) : null),[6,n===6?NaN:7]);
   }
-  assert.match(await load(sym.replace('40,8','64,8')),/未替换/);
+  const failure=await load(sym.replace('40,8','64,8'));
+  assert.match(failure,/未替换/);
+  const {L10n}=context;
+  L10n.set('en');
+  L10n.refreshNotice(elements.dbInfo);
+  assert.match(elements.dbInfo.textContent,/Kept current definitions .*Pair:Invalid SYM/);
+  L10n.set('zh-CN');
+  L10n.refreshNotice(elements.dbInfo);
+  assert.equal(elements.dbInfo.textContent,failure);
   assert.match(await load(sym.replace('ID=123h','ID=123h\nLen=oops')),/未替换/);
 });

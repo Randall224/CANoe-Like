@@ -8,7 +8,7 @@ The frontend is dependency-free HTML, CSS, JavaScript and Canvas. No build step 
 
 ## Interface language
 
-Use the language selector (English / 简体中文) in the title bar to switch between English and Simplified Chinese. The initial choice follows the browser language; subsequent visits remember the user's choice where browser storage is available. Changing the interface language does not change the current CAN session, recording, playback, or transmission settings. Imported message names, signal names, units, enumerations, comments, file names and frame bytes remain unchanged. Bridge and launcher diagnostics use English; operating-system and third-party driver messages may retain their original language.
+Use the language selector (English / 简体中文) in the title bar to switch between English and Simplified Chinese. The initial choice follows the browser language; subsequent visits remember the user's choice where browser storage is available. Changing the interface language does not change the current CAN session, recording, playback, or transmission settings. Imported message names, signal names, units, enumerations, comments, file names and frame bytes remain unchanged. The page translates known bridge errors. Terminal diagnostics use English. Paths, operating-system messages and third-party driver details retain their original text. If detection fails, retry or enter a channel manually.
 
 ## Quick start
 
@@ -425,6 +425,8 @@ FD is reserved by protocol fields `fd`, `brs`, future `data_bitrate` and adverti
 ### Language resources and contributions
 
 Run `node --test tests/i18n.test.cjs` for catalog and key checks. The regression workflow runs this test in the full Node suite. Static elements use `data-i18n` keys and dynamic labels use `L10n.t(key)`. For persistent notices use `L10n.notice(element, () => ...)` with the original arguments. Never translate substrings or punctuation in rendered text.
+
+Use fixed state and error codes for decisions. For bridge errors use `Diagnostic(code, english_template, *args)` and `wire()`. Retain the English fallback and literal positional arguments for older pages. A known first-argument cause carries its own `cause: {code, args}`. Render via `L10n.wire(event, field)`. Only code-less legacy envelopes use the legacy decoder. Use `raw` for external text, even when it happens to match a translation.
 
 English is the canonical development and fallback language. Keep Simplified Chinese translations in the corresponding language pack, not business logic. Add matching keys and named placeholders for both languages whenever controls, status, help or error messages change. Keep identifiers, protocol values, file-format syntax and imported values language-independent. Maintain both versions of this README and the in-app manual together. Check both language layouts, script loading via file:// and local/hosted pages, and language resources in the release package. Never convert imported file content because of the chosen UI language.
 

@@ -237,6 +237,7 @@ window.CANLanguages["zh-CN"] = {
     "demo_signals_no_hardware": "演示信号（无硬件）",
     "detect_devices": "检测设备",
     "choose_one_or_more_channels_to": "点开勾选通道：勾一条单连接，勾多条同时连接",
+    "scan_retry": "检测失败，请重新检测或手动填写通道。",
     "detecting_channels": "正在检测通道…",
     "detecting_channels_select_one_or_more": "正在检测通道…勾选一条即单连接，勾选多条即同时连接。",
     "if_none_selected_use_the_specified": "未勾选任何通道时，按接口 + 这里填写的通道名和波特率连接（手动填通道名时用）",
@@ -1042,8 +1043,8 @@ window.CANLanguages["zh-CN"] = {
     {
       "cat": "常见问题",
       "title": "连不上，或录制按钮不可用",
-      "keys": "权限 故障 禁用 桥接",
-      "body": "更新锁占用时请等待另一启动完成。若提示内容校验通过但日志异常，可继续使用。恢复更新、校验失败或旧版提示缺少 version.json 时，请保留旧目录、数据、日志和备份，从在线页「帮助 → 桥接程序」下载整包，解压到新目录并运行新 BAT。<br>确认桥接窗口仍在运行。先断开占用连接的另一页面。在线收发需浏览器允许访问本地网络。录制须回到本机启动入口并先连接。<br>若磁盘不足、断开或校验失败，请保留现场并查看状态。未显示「已保存」时不要将临时数据当作完整 ASC。"
+      "keys": "权限 故障 禁用 桥接 检测 语言 驱动",
+      "body": "更新锁占用时请等待另一启动完成。若提示内容校验通过但日志异常，可继续使用。恢复更新、校验失败或旧版提示缺少 version.json 时，请保留旧目录、数据、日志和备份，从在线页「帮助 → 桥接程序」下载整包，解压到新目录并运行新 BAT。<br>确认桥接窗口仍在运行。先断开占用连接的另一页面。在线收发需浏览器允许访问本地网络。录制须回到本机启动入口并先连接。<br>若磁盘不足、断开或校验失败，请保留现场并查看状态。未显示「已保存」时不要将临时数据当作完整 ASC。<br>通道检测失败时可重新检测或手动填写通道。桥接提示随界面语言切换，驱动原文和路径保持不变。"
     },
     {
       "cat": "常见问题",
@@ -1125,6 +1126,22 @@ window.CANLanguages["zh-CN"] = {
     "origin_denied": "页面来源不受信任",
     "usb_can_slcan_serial": "USB-CAN / SLCAN（串口）",
     "bridge_worker_stopped": "桥接内部任务停止：{arg0}",
+    "record_space": "可用空间不足，需另保留 256 MiB",
+    "record_write": "录制文件写入不完整",
+    "record_queue": "录制队列已满",
+    "record_limit": "达到录制帧数上限",
+    "record_channel": "录制通道不匹配",
+    "record_frame": "录制仅支持经典 CAN 接收数据帧",
+    "record_changed": "已生成的 ASC 或校验信息发生变化",
+    "record_readback": "ASC 回读失败",
+    "record_receipt": "录制校验信息不匹配",
+    "record_directory": "不支持此文件系统",
+    "record_session": "录制会话不可用",
+    "record_interval": "已中止、连接中断、无接收数据或计数不匹配",
+    "record_order": "录制片段顺序异常",
+    "record_sort": "录制片段不完整",
+    "record_sort_changed": "录制片段发生变化",
+    "record_count": "录制帧数不匹配",
     "unsupported_rtr": "不支持远程帧 (RTR)"
   }
 };

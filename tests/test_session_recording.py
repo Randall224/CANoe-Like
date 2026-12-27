@@ -205,7 +205,7 @@ class Recording(unittest.TestCase):
         commands = queue.Queue()
         stages = []
 
-        def report(state, count, path=None, message=None, code=None, args=None):
+        def report(state, count, path=None, message=None, code=None, args=None, cause=None):
             stages.append(state)
             if state == 'RECORDING':
                 t = 1 if len(stages) == 1 else 3
@@ -219,6 +219,9 @@ class Recording(unittest.TestCase):
                 if message:
                     self.assertEqual(code, 'export_canceled' if 'FINALIZING' not in stages else 'export_failed')
                     self.assertIn('Canceled' if 'FINALIZING' not in stages else 'already exists', message)
+                    if code == 'export_failed':
+                        self.assertEqual(cause, {'code':'file_already_exists_choose_another_name', 'args':[]})
+                        self.assertEqual(args, ['File already exists. Choose another name.'])
                     commands.put('record_export')
                     return
                 self.assertFalse(list(self.tmp.rglob('Receive.asc')))
