@@ -374,7 +374,7 @@ class Session:
             found = next((ch for ch in self.channels if ch.key == str(ref)), None)
         if found is None:
             raise ValueError("Channel not connected: %s (connected: %s)" % (
-                ref, "、".join(ch.key for ch in self.channels) or "none"))
+                ref, ", ".join(ch.key for ch in self.channels) or "none"))
         if required_open and (found.state != "open" or found.stop_flag.is_set()):
             raise RuntimeError("Channel unavailable or disconnected: %s %s" % (found.interface, found.channel))
         return found
@@ -554,7 +554,7 @@ class Session:
                     exc = second
         if exc is not None:
             kind, text = classify_open_error(str(exc))
-            detail = "%s %s：%s" % (ch.interface, ch.channel, exc)
+            detail = "%s %s: %s" % (ch.interface, ch.channel, exc)
             if text:
                 raise RuntimeError("%s. Driver detail: %s" % (text, detail))
             raise RuntimeError(detail)

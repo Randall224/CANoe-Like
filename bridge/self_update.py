@@ -488,7 +488,7 @@ def _update_package_locked(root, timeout, download_timeout, fetcher, origin, loc
         if not missing and verified:
             return "current", prefix + "Version %s is current" % remote
         if missing:
-            prefix += "Package files missing (%s). Repairing. " % "、".join(missing[:3])
+            prefix += "Package files missing (%s). Repairing. " % ", ".join(missing[:3])
 
     try:
         deadline = time.monotonic() + download_timeout

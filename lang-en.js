@@ -249,7 +249,7 @@ window.CANLanguages["en"] = {
     "custom_bitrate_bit_s": "Custom bitrate (bit/s)",
     "linux_sets_the_socketcan_bitrate_this": "Linux sets the SocketCAN bitrate. This selection does not change system settings.",
     "time_window": "Time window",
-    "disconnected": "Disconnected",
+    "disconnected": "Not connected",
     "no_hardware_detected_use_demo_signals": "No hardware detected. Use Demo signals instead?",
     "use_demo": "Use Demo",
     "connect": "Connect",

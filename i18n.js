@@ -38,10 +38,40 @@ var L10n = (function () {
     }
     return raw;
   }
+  // Locale punctuation for code-built composite strings, so English mode
+  // never inherits fullwidth marks from concatenation literals.
+  function punct(mark) {
+    if (locale === 'en') return mark;
+    return {'(': '（', ')': '）', ':': '：', ';': '；', ',': '，'}[mark] ?? mark;
+  }
   // Only for existing, plain UI notices. Do not call on data or form values.
+  // Retained notices are often composites (prefix + count + suffix), so
+  // translate longest known fragments in place. Ambiguous fragments (same
+  // old text, different new text) and very short fragments are left alone:
+  // guessing would corrupt meaning or user names embedded in the notice.
   function relabel(text, old) {
-    const key = Object.keys(packs[old].text).find(key => packs[old].text[key] === text);
-    return key ? t(key) : text;
+    if (!text || old === locale || !packs[old]) return text;
+    const byValue = new Map();
+    for (const section of ['text', 'diagnostics']) {
+      for (const [key, value] of Object.entries(packs[old][section])) {
+        if (!value || value.includes('{arg')) continue;
+        const next = packs[locale][section][key];
+        if (next == null || next === value) continue;
+        if (byValue.has(value) && byValue.get(value) !== next) byValue.set(value, null);
+        else byValue.set(value, next);
+      }
+    }
+    const fragments = [...byValue.entries()]
+      .filter(([value, next]) => next != null && value.length >= 3)
+      .sort((a, b) => b[0].length - a[0].length);
+    let out = '', i = 0;
+    while (i < text.length) {
+      const hit = fragments.find(([value]) => text.startsWith(value, i));
+      if (hit) { out += hit[1]; i += hit[0].length; }
+      else { out += text[i]; i++; }
+    }
+    if (locale === 'en') out = out.replace(/[（）：；，]/g, m => ({'（': '(', '）': ')', '：': ': ', '；': '; ', '，': ', '}[m]));
+    return out;
   }
   function guide() { return (packs[locale].guide || packs.en.guide).map(entry => ({...entry})); }
   function onChange(fn) { listeners.push(fn); }
@@ -81,5 +111,5 @@ var L10n = (function () {
     onChange(sync);
     menu.onchange = () => set(menu.value);
   }
-  return {t, diagnostic, relabel, guide, bind, init, set, onChange, get locale() { return locale; }};
+  return {t, diagnostic, relabel, punct, guide, bind, init, set, onChange, get locale() { return locale; }};
 })();

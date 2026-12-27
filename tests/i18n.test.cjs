@@ -140,3 +140,27 @@ test('nested mux reasons and SYM parameters retain source detail across language
     assert.deepEqual(db.issues, zh);
   }
 });
+
+test('retained composite notices relabel immediately without guessing ambiguous or user text', () => {
+  const ctx = language('zh-CN');
+  const zhToast = ctx.L10n.t('imported_log') + '数据.dbc' + ctx.L10n.punct('(') + '123' +
+    ctx.L10n.t('unknown_lines_2') + ctx.L10n.punct(')');
+  ctx.L10n.set('en');
+  const enToast = ctx.L10n.relabel(zhToast, 'zh-CN');
+  assert.ok(enToast.startsWith(ctx.L10n.t('imported_log') + '数据.dbc('), enToast);
+  assert.ok(enToast.includes(ctx.L10n.t('unknown_lines_2')), enToast);
+  assert.doesNotMatch(enToast, /[（）：；，]/);
+  // Not connected vs Disconnected are distinct in both packs now.
+  assert.equal(ctx.L10n.t('disconnected'), 'Not connected');
+  assert.equal(ctx.L10n.relabel('已断开', 'zh-CN'), 'Disconnected');
+  assert.equal(ctx.L10n.relabel('未连接', 'zh-CN'), 'Not connected');
+  // Ambiguous old fragment (Display = 显示选项/显示) is left alone, and
+  // short user-name fragments are never rewritten.
+  assert.equal(ctx.L10n.relabel('数据.dbc', 'zh-CN'), '数据.dbc');
+  ctx.L10n.set('zh-CN');
+  assert.equal(ctx.L10n.relabel('Display', 'en'), 'Display');
+  assert.equal(ctx.L10n.punct('('), '（');
+  ctx.L10n.set('en');
+  assert.equal(ctx.L10n.punct('('), '(');
+  assert.equal(ctx.L10n.punct(';'), ';');
+});

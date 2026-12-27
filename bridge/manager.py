@@ -228,7 +228,7 @@ class BridgeProc:
                     detail = " | ".join(list(self.tail)[-6:])
                     self.proc = None
                     return False, "Bridge exited (code %s)%s" % (
-                        rc, "：" + detail if detail else ""
+                        rc, ": " + detail if detail else ""
                     ), {}
                 if _port_open("127.0.0.1", self.ws_port):
                     self.info = {
@@ -248,7 +248,7 @@ class BridgeProc:
             detail = " | ".join(list(self.tail)[-6:])
             self.stop()
             return False, "Bridge startup timed out (6 s)%s" % (
-                "：" + detail if detail else ""
+                ": " + detail if detail else ""
             ), {}
 
     def stop_client(self, ticket):

@@ -516,7 +516,7 @@
       get: () => (prefix ? L10n.t(prefix) : '') + (error.reasonKey ? L10n.t(error.reasonKey) : error.message) });
   }
   function addIssue(issues, msg, key) {
-    issues.push(() => msg.name + (key ? L10n.t(key) : '：' + msg.blocked));
+    issues.push(() => msg.name + (key ? L10n.t(key) : L10n.punct(':') + msg.blocked));
   }
 
   // Database adapters produce plain branch definitions. The rest of the app never
