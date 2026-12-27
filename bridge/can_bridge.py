@@ -61,16 +61,9 @@ try:
 except Exception:  # Support older websockets packages.
     from websockets.server import serve as ws_serve
 
-try:  # Fall back to raw errors if driver classification is missing.
-    from driver_errors import classify_open_error
-except Exception:
-    def classify_open_error(detail):
-        return "unknown", ""
+from driver_errors import Diagnostic, classify_open_error, reason_text, wire
 
-try:
-    from .periodic_tx import CAPABILITY, COMMANDS, STATS_CAPABILITY, PeriodicTx, checked_frame
-except ImportError:
-    from periodic_tx import CAPABILITY, COMMANDS, STATS_CAPABILITY, PeriodicTx, checked_frame
+from periodic_tx import CAPABILITY, COMMANDS, STATS_CAPABILITY, PeriodicTx, checked_frame
 
 from bitrate import CUSTOM_BITRATE_CAPABILITY, DEFAULT_BITRATE, bus_bitrate_kwargs, parse_bitrate
 
@@ -113,14 +106,14 @@ def normalize_channels(cfg):
             "demo_rate": cfg.get("demo_rate"),
         }]
     if not isinstance(raw, list) or not 1 <= len(raw) <= MAX_CHANNELS:
-        raise ValueError("Select 1 to %d channels" % MAX_CHANNELS)
+        raise ValueError(Diagnostic("select_1_to_d_channels", "Select 1 to %d channels", MAX_CHANNELS))
     channels, keys, buses = [], set(), set()
     for i, entry in enumerate(raw):
         if not isinstance(entry, dict):
-            raise ValueError("Invalid channel configuration")
+            raise ValueError(Diagnostic("invalid_channel_configuration", "Invalid channel configuration"))
         if entry.get("fd", False) is not False or entry.get("brs", False) is not False \
                 or entry.get("data_bitrate") is not None:
-            raise ValueError("CAN FD initialization is unavailable. Use Classic CAN.")
+            raise ValueError(Diagnostic("can_fd_initialization_is_unavailable_use", "CAN FD initialization is unavailable. Use Classic CAN."))
         iface = str(entry.get("interface") or "demo").lower()
         channel = entry.get("channel")
         channel = "" if channel is None else str(channel)
@@ -129,10 +122,10 @@ def normalize_channels(cfg):
         key = entry.get("key") or entry.get("channel_key") or "%s|%s" % (iface, channel)
         key = str(key)
         if not 1 <= len(key) <= 96:
-            raise ValueError("Invalid channel identifier")
+            raise ValueError(Diagnostic("invalid_channel_identifier", "Invalid channel identifier"))
         bus_id = (iface, channel)
         if key in keys or bus_id in buses:
-            raise ValueError("Duplicate channel: %s %s" % (iface, channel))
+            raise ValueError(Diagnostic("duplicate_channel_s_s", "Duplicate channel: %s %s", iface, channel))
         keys.add(key)
         buses.add(bus_id)
         channels.append({
@@ -353,15 +346,15 @@ class Session:
         try:
             return self._channel_for(frame.get("channel_key", frame.get("channel")), required_open=True).key
         except ValueError as exc:
-            raise RuntimeError(str(exc)) from exc
+            raise RuntimeError(reason_text(exc)) from exc
 
     async def _cycle_late(self, key, entry, error):
         await self.ws.send(json.dumps({"type": "tx_cycle_late", "key": key,
                                        "generation": entry.generation, "channel_key": entry.channel,
-                                       "ok": error is None, "message": error}))
+                                       "ok": error is None, **(wire(error) if error is not None else {"message": None})}))
 
     async def _cycle_error(self, detail, key=None):
-        await self.ws.send(json.dumps({"type": "tx_cycle_error", "message": detail,
+        await self.ws.send(json.dumps({"type": "tx_cycle_error", **wire(detail),
                                        "key": key, "final": self.cycle.failed_stats}))
 
     def _channel_for(self, ref=None, required_open=False):
@@ -373,10 +366,10 @@ class Session:
         else:
             found = next((ch for ch in self.channels if ch.key == str(ref)), None)
         if found is None:
-            raise ValueError("Channel not connected: %s (connected: %s)" % (
+            raise ValueError(Diagnostic("channel_not_connected_s_connected_s", "Channel not connected: %s (connected: %s)",
                 ref, ", ".join(ch.key for ch in self.channels) or "none"))
         if required_open and (found.state != "open" or found.stop_flag.is_set()):
-            raise RuntimeError("Channel unavailable or disconnected: %s %s" % (found.interface, found.channel))
+            raise RuntimeError(Diagnostic("channel_unavailable_or_disconnected_s_s", "Channel unavailable or disconnected: %s %s", found.interface, found.channel))
         return found
 
     # Worker to event loop
@@ -393,7 +386,7 @@ class Session:
                 # The interval and counter share this lock. No disk or display dependency.
                 if self.rx_recorder is not None:
                     if remote:
-                        self.rx_recorder.error = "RTR not supported"
+                        self.rx_recorder.error = Diagnostic("unsupported_rtr", "RTR not supported")
                     else:
                         self.rx_recorder.offer(ch.index, item)
             if item.get("src") == "tx" and item.get("dir") == "Tx":
@@ -428,7 +421,7 @@ class Session:
             self.cycle.clear()
         self._enqueue({"type": "status", "state": "error" if failed else "channel_error",
                        "channel_key": ch.key, "interface": ch.interface,
-                       "channel": ch.channel, "message": ch.error, "final": final})
+                       "channel": ch.channel, **wire(ch.error), "final": final})
 
     def _bus_loop(self, ch):
         consecutive_errors = 0
@@ -468,7 +461,7 @@ class Session:
                 if consecutive_errors >= MAX_RECV_ERRORS:
                     ch.stop_flag.set()
                     ch.state = "error"
-                    ch.error = "Receive processing failed: %s" % exc
+                    ch.error = Diagnostic("receive_processing_failed_s", "Receive processing failed: %s", exc)
                     self.loop.call_soon_threadsafe(self._channel_failed, ch)
                     return
                 time.sleep(0.05)
@@ -535,7 +528,7 @@ class Session:
             ch.thread = threading.Thread(target=self._demo_loop, args=(ch, rate), daemon=True)
             return
         if can is None:
-            raise RuntimeError("Hardware requires python-can. Run pip install python-can.")
+            raise RuntimeError(Diagnostic("hardware_requires_python_can_run_pip", "Hardware requires python-can. Run pip install python-can."))
         kwargs = {"interface": ch.interface}
         if ch.channel not in (None, ""):
             kwargs["channel"] = int(ch.channel) if str(ch.channel).isdigit() else ch.channel
@@ -556,7 +549,7 @@ class Session:
             kind, text = classify_open_error(str(exc))
             detail = "%s %s: %s" % (ch.interface, ch.channel, exc)
             if text:
-                raise RuntimeError("%s. Driver detail: %s" % (text, detail))
+                raise RuntimeError(Diagnostic("s_driver_detail_s", "%s. Driver detail: %s", text, detail))
             raise RuntimeError(detail)
         ch.thread = threading.Thread(target=self._bus_loop, args=(ch,), daemon=True)
 
@@ -564,7 +557,7 @@ class Session:
     async def start(self, cfg):
         await self.stop()
         if cfg.get("fd", False) is not False or cfg.get("brs", False) is not False or cfg.get("data_bitrate") is not None:
-            raise ValueError("CAN FD initialization is unavailable. Use Classic CAN.")
+            raise ValueError(Diagnostic("can_fd_initialization_is_unavailable_use", "CAN FD initialization is unavailable. Use Classic CAN."))
         channel_cfgs = normalize_channels(cfg)
         self._draining = False
         self._cfg = dict(cfg)
@@ -617,14 +610,14 @@ class Session:
     # Transmit
     async def tx(self, msg, current=None):
         if self.state != "open":
-            raise RuntimeError("Connect to the bus before transmitting")
+            raise RuntimeError(Diagnostic("connect_to_the_bus_before_transmitting", "Connect to the bus before transmitting"))
         frame = checked_frame(msg)
         ref = frame.get("channel_key", msg.get("channel_key", msg.get("channel")))
         ch = self._channel_for(ref)
         if ch.state != "open" or ch.stop_flag.is_set():
             if current is not None:
                 return "cancelled"
-            raise RuntimeError("Channel unavailable or disconnected: %s %s" % (ch.interface, ch.channel))
+            raise RuntimeError(Diagnostic("channel_unavailable_or_disconnected_s_s", "Channel unavailable or disconnected: %s %s", ch.interface, ch.channel))
         can_id, ext, data = frame["id"], frame["ext"], frame["data"]
         if ch.interface == "demo":
             if current is not None and not current():
@@ -633,7 +626,7 @@ class Session:
                        count=False, src="tx", channel=ch)
             return "demo"
         if can is None:
-            raise RuntimeError("Hardware transmission requires python-can")
+            raise RuntimeError(Diagnostic("hardware_transmission_requires_python_can", "Hardware transmission requires python-can"))
 
         def do_send():
             with ch.tx_lock:
@@ -642,7 +635,7 @@ class Session:
                 if current is not None and ch.stop_flag.is_set():
                     return "cancelled"
                 if ch.bus is None or ch.stop_flag.is_set():
-                    raise RuntimeError("Cannot transmit on disconnected channel: %s %s" % (ch.interface, ch.channel))
+                    raise RuntimeError(Diagnostic("cannot_transmit_on_disconnected_channel_s", "Cannot transmit on disconnected channel: %s %s", ch.interface, ch.channel))
                 message = can.Message(arbitration_id=can_id, is_extended_id=ext,
                                       dlc=len(data), data=bytes(data), check=True,
                                       channel=ch.channel)
@@ -801,8 +794,7 @@ async def handler(ws, *args):
             # The pump itself may be down. Notify directly, then close even
             # when the peer can no longer receive the status message.
             error = {"type": "status", "state": "error", "final": final,
-                     "code": "bridge_worker_stopped", "args": [str(exc)],
-                     "message": "Bridge worker stopped: %s" % exc}
+                     **wire(Diagnostic("bridge_worker_stopped", "Bridge worker stopped: %s", exc))}
             try:
                 await asyncio.wait_for(ws.send(json.dumps(error)), timeout=0.25)
             finally:
@@ -829,16 +821,13 @@ async def handler(ws, *args):
                 continue
             cmd = msg.get("cmd")
             if cmd == "start":
-                code = None
                 try:
                     if _OWNER is not None:
-                        code = "bus_busy"
-                        raise RuntimeError("Bus already in use. Disconnect the other session first.")
+                        raise RuntimeError(Diagnostic("bus_busy", "Bus already in use. Disconnect the other session first."))
                     ticket = msg.get("ticket")
                     if _MANAGED_TICKET and (not isinstance(ticket, str) or not
                                            hmac.compare_digest(ticket.encode(), _MANAGED_TICKET.encode())):
-                        code = "invalid_ticket"
-                        raise RuntimeError("Invalid session ticket. Reconnect from the bus dialog.")
+                        raise RuntimeError(Diagnostic("invalid_ticket", "Invalid session ticket. Reconnect from the bus dialog."))
                     _OWNER = sess
                     if _MANAGED_CONFIG:
                         msg.update(_MANAGED_CONFIG)
@@ -865,7 +854,7 @@ async def handler(ws, *args):
                         for c in sess.public_channels()))
                 except Exception as exc:
                     await ws.send(json.dumps({"type": "status", "state": "error",
-                                              "code": code, "message": str(exc)}))
+                                              **wire(exc)}))
                     print(f"[bridge] open failed: {exc}")
                     if _OWNER is sess and not tasks:
                         break
@@ -896,7 +885,7 @@ async def handler(ws, *args):
                 reply = {"type": "tx_cycle", "cmd": cmd, "request_id": msg.get("request_id")}
                 try:
                     if cmd not in ("tx_cycle_stop", "tx_cycle_remove") and sess.state != "open":
-                        raise RuntimeError("Connect to the bus before transmitting")
+                        raise RuntimeError(Diagnostic("connect_to_the_bus_before_transmitting", "Connect to the bus before transmitting"))
                     if cmd in ("tx_cycle_stop", "tx_cycle_remove", "tx_cycle_replace"):
                         reply["final"] = [r for r in sess.cycle.stats()
                                           if cmd != "tx_cycle_remove" or r["key"] == msg.get("key")]
@@ -914,9 +903,9 @@ async def handler(ws, *args):
                     if type(key) is int and sess.state == "open":
                         reply["final"] = [r for r in sess.cycle.stats() if r["key"] == key]
                         sess.cycle.command("tx_cycle_remove", {"key": key})
-                        reply.update(ok=False, key=key, message=str(exc))
+                        reply.update(ok=False, key=key, **wire(exc))
                     else:
-                        reply.update(ok=False, message=str(exc))
+                        reply.update(ok=False, **wire(exc))
                 await ws.send(json.dumps(reply))
             elif cmd == "tx":
                 try:
@@ -929,7 +918,7 @@ async def handler(ws, *args):
                     await ws.send(json.dumps({"type": "tx", "ok": False,
                                               "id": msg.get("id"), "key": msg.get("key"),
                                               "channel_key": msg.get("channel_key"),
-                                              "message": str(exc)}))
+                                              **wire(exc)}))
     except Exception:
         pass
     finally:

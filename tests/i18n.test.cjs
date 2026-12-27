@@ -34,6 +34,7 @@ test('both catalogs cover static and runtime keys, substitutions and the same gu
   for (const file of ['app','graphics','live','clp','parsers']) {
     for (const match of read(file + '.js').matchAll(/L10n\.t\(['"]([^'"]+)['"]\)/g)) keys.add(match[1]);
   }
+  for (const match of read('clp.js').matchAll(/requireThat\([^;]*?,\s*'(\w+)'\);/g)) keys.add(match[1]);
   for (const key of keys) assert.ok(Object.hasOwn(en.text,key), key);
 });
 
@@ -164,8 +165,12 @@ test('wire args are literal except nested bridge sentences, incomplete payloads 
   const {L10n} = language('en');
   const text = '已取消，仍可导出';
   assert.ok(L10n.diagnostic('fallback','duplicate_or_invalid_channel',[text]).endsWith(text));
-  // Nested bridge-generated causes translate on exact catalog match only.
-  assert.ok(L10n.diagnostic('fallback','export_failed',['文件已存在，请另取新名称'])
+  // Only the producer can tell a known cause from a literal with identical spelling.
+  assert.ok(L10n.diagnostic('fallback','export_failed',[text]).endsWith(text));
+  const cause = {code:'file_already_exists_choose_another_name', args:[]};
+  assert.ok(L10n.diagnostic('fallback','export_failed',[cause]).endsWith('Choose another name.'));
+  assert.equal(L10n.diagnostic('fallback','export_failed',[{code:'other'}]),'fallback');
+  assert.ok(L10n.diagnostic('fallback','export_failed',['文件已存在，请另取新名称'],cause)
     .endsWith('File already exists. Choose another name.'));
   assert.ok(L10n.diagnostic('fallback','export_failed',['客户文件.asc 已存在'])
     .endsWith('客户文件.asc 已存在'));
@@ -173,7 +178,7 @@ test('wire args are literal except nested bridge sentences, incomplete payloads 
   assert.equal(
     L10n.diagnostic('Channel not found. Check the device and channel number. Driver detail: PCAN_USBBUS1 not found'),
     '找不到这个通道（设备可能没插、已被拔出，或通道号不对）。原始错误：PCAN_USBBUS1 not found');
-  assert.ok(L10n.diagnostic('fallback','export_failed',['File already exists. Choose another name.'])
+  assert.ok(L10n.diagnostic('fallback','export_failed',['File already exists. Choose another name.'],cause)
     .endsWith('文件已存在，请另取新名称'));
   L10n.set('en');
   assert.equal(L10n.diagnostic(text,'unrecognized',[]),text);
@@ -181,8 +186,65 @@ test('wire args are literal except nested bridge sentences, incomplete payloads 
   assert.equal(L10n.diagnostic('通道重复：未连接（试验） 1'), 'Duplicate channel: 未连接（试验） 1');
 });
 
-test('language refresh and failed probe clear stale channel summary', () => {
-  const app = read('app.js');
-  assert.match(app, /else if \(!liveDevices\) \{\s*renderLiveChannelChoices\(\);/);
-  assert.match(app, /liveDevices = null;\s*renderLiveChannelChoices\(\);/);
+test('legacy driver envelopes are anchored, and new wire leaves stay opaque', () => {
+  const {L10n} = language('zh-CN');
+  const raw = '客户 $&. Driver detail: Not connected';
+  assert.equal(L10n.diagnostic(raw), raw);
+  const literal = 'Canceled. Export is still available.';
+  const msg = {code:'s_driver_detail_s', args:['Cannot open channel',literal],
+    message:'Cannot open channel. Driver detail: ' + literal,
+    cause:{code:'cannot_open_channel',args:[]}};
+  const initial = JSON.stringify(msg);
+  for (const locale of ['zh-CN','en','zh-CN']) {
+    L10n.set(locale);
+    const text = L10n.wire(msg);
+    assert.equal(text,packs[locale].diagnostics.s_driver_detail_s
+      .replace('{arg0}',packs[locale].diagnostics.cannot_open_channel).replace('{arg1}',literal));
+    assert.equal(L10n.wire({code:'raw',message:literal}),literal);
+    assert.equal(JSON.stringify(msg),initial);
+  }
+});
+
+test('every diagnostic renders its literal arguments through both catalogs', () => {
+  const {L10n} = language('en');
+  const data = ['已取消，仍可导出', '目录/$&/原始错误：{arg0}'];
+  for (const locale of ['en','zh-CN','en']) {
+    L10n.set(locale);
+    for (const [code, pattern] of Object.entries(packs[locale].diagnostics)) {
+      assert.equal(L10n.wire({message:'fallback',code,args:data}),
+        pattern.replaceAll('{arg0}', () => data[0]).replaceAll('{arg1}', () => data[1]), code);
+    }
+  }
+});
+
+test('channel detection pending, failure, locale refresh, empty and retry use actual probe state', async () => {
+  const src = read('app.js'), ctx = language('zh-CN');
+  const fields = {managerHint:{},liveChannelSummary:{},liveChannelChoices:{firstChild:{},querySelectorAll:()=>[]}};
+  Object.assign(ctx, {
+    $:key=>fields[key], state:{live:{on:false}}, mgrOk:true, liveStopPromise:null,
+    liveProbeTail:Promise.resolve(), liveDeviceProbe:null, liveDevices:null, probeState:'idle',
+    liveChannelSelection:new Map(), liveLastBitrate:250000, deviceOptions(){}, updateDeviceHint(){},
+    api:async()=>({ok:false,data:{error:'legacy',code:'unknown_interface',args:['未连接 $&']}})
+  });
+  fields.liveChannel = {value:'自定义 $&'};
+  const section = (from,to) => src.slice(src.indexOf('  function '+from+'('),src.indexOf('  function '+to+'('));
+  run(section('syncLiveChannelSelection','refreshChannelLabels') +
+      section('detectLiveDevices','askDemo'),ctx);
+  ctx.renderLiveChannelChoices();
+  assert.equal(fields.liveChannelSummary.textContent, ctx.L10n.t('manual_channel_2'));
+  const result = ctx.detectLiveDevices({bitrate:250000});
+  assert.equal(fields.liveChannelSummary.textContent, ctx.L10n.t('detecting_channels'));
+  assert.equal(await result, false);
+  for (const lang of ['zh-CN','en','zh-CN']) {
+    ctx.L10n.set(lang);
+    ctx.renderLiveChannelChoices();
+    ctx.L10n.refreshNotice(fields.managerHint);
+    assert.equal(fields.liveChannelSummary.textContent, ctx.L10n.t('detection_failed'));
+    assert.equal(fields.liveChannelSummary.title,ctx.L10n.t('scan_retry'));
+    assert.ok(fields.managerHint.textContent.endsWith('未连接 $&'));
+  }
+  ctx.api = async()=>({ok:true,data:{ok:true,devices:[]}});
+  assert.equal(await ctx.detectLiveDevices({bitrate:250000}), true);
+  assert.equal(fields.managerHint.textContent,ctx.L10n.t('no_channels_try_demo_or_check'));
+  assert.equal(fields.liveChannelSummary.textContent,ctx.L10n.t('manual_channel_2'));
 });

@@ -1,6 +1,11 @@
 """Classic CAN bitrate policy shared by detection and live connection."""
 import inspect
 
+if __package__:
+    from .driver_errors import Diagnostic
+else:
+    from driver_errors import Diagnostic
+
 DEFAULT_BITRATE = 250_000
 MAX_BITRATE = 1_000_000
 CUSTOM_BITRATE_CAPABILITY = "custom_bitrate_v1"
@@ -16,7 +21,7 @@ def parse_bitrate(value):
         if value.isascii() and value.isdecimal() and len(value) <= 7:
             value = int(value)
     if type(value) is not int or not 1 <= value <= MAX_BITRATE:
-        raise BitrateError("Bitrate must be an integer from 1 to 1000000 bit/s")
+        raise BitrateError(Diagnostic("bitrate_must_be_an_integer_from", "Bitrate must be an integer from 1 to 1000000 bit/s"))
     return value
 
 
@@ -52,4 +57,4 @@ def bus_bitrate_kwargs(interface, bitrate):
         timing = _pcan_exact_timing(bitrate, VALID_PCAN_CAN_CLOCKS, iterate)
         if timing is not None:
             return {"bitrate": bitrate, "timing": timing}
-    raise BitrateError("The PCAN driver cannot use exactly %d bit/s. No connection or fallback was attempted." % bitrate)
+    raise BitrateError(Diagnostic("the_pcan_driver_cannot_use_exactly", "The PCAN driver cannot use exactly %d bit/s. No connection or fallback was attempted.", bitrate))
