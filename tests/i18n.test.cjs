@@ -141,26 +141,30 @@ test('nested mux reasons and SYM parameters retain source detail across language
   }
 });
 
-test('retained composite notices relabel immediately without guessing ambiguous or user text', () => {
-  const ctx = language('zh-CN');
-  const zhToast = ctx.L10n.t('imported_log') + '数据.dbc' + ctx.L10n.punct('(') + '123' +
-    ctx.L10n.t('unknown_lines_2') + ctx.L10n.punct(')');
-  ctx.L10n.set('en');
-  const enToast = ctx.L10n.relabel(zhToast, 'zh-CN');
-  assert.ok(enToast.startsWith(ctx.L10n.t('imported_log') + '数据.dbc('), enToast);
-  assert.ok(enToast.includes(ctx.L10n.t('unknown_lines_2')), enToast);
-  assert.doesNotMatch(enToast, /[（）：；，]/);
-  // Not connected vs Disconnected are distinct in both packs now.
-  assert.equal(ctx.L10n.t('disconnected'), 'Not connected');
-  assert.equal(ctx.L10n.relabel('已断开', 'zh-CN'), 'Disconnected');
-  assert.equal(ctx.L10n.relabel('未连接', 'zh-CN'), 'Not connected');
-  // Ambiguous old fragment (Display = 显示选项/显示) is left alone, and
-  // short user-name fragments are never rewritten.
-  assert.equal(ctx.L10n.relabel('数据.dbc', 'zh-CN'), '数据.dbc');
-  ctx.L10n.set('zh-CN');
-  assert.equal(ctx.L10n.relabel('Display', 'en'), 'Display');
-  assert.equal(ctx.L10n.punct('('), '（');
-  ctx.L10n.set('en');
-  assert.equal(ctx.L10n.punct('('), '(');
-  assert.equal(ctx.L10n.punct(';'), ';');
+test('retained notices reformat only application text, including repeated changes and clear', () => {
+  const {L10n} = language('zh-CN'), el = {};
+  const name = '未连接（试验）：，；Not connected.dbc';
+  L10n.notice(el, () => L10n.t('imported_log') + name + L10n.punct('(') + '123' +
+    L10n.t('unknown_lines_2') + L10n.punct(')'));
+  const initial = el.textContent;
+  for (const lang of ['en', 'zh-CN', 'en', 'zh-CN']) {
+    L10n.set(lang);
+    L10n.refreshNotice(el);
+    assert.equal(el.textContent, lang === 'en' ? 'Imported log: ' + name + '(123 unknown lines)' : initial);
+    assert.equal(L10n.t('disconnected'), lang === 'en' ? 'Not connected' : '未连接');
+  }
+  L10n.notice(el, '');
+  L10n.set('en');
+  L10n.refreshNotice(el);
+  assert.equal(el.textContent, '');
+  assert.equal(L10n.punct(';'), ';');
+});
+
+test('wire args are literal even when identical to other diagnostics, incomplete payloads stay raw', () => {
+  const {L10n} = language('en');
+  const text = '已取消，仍可导出';
+  assert.ok(L10n.diagnostic('fallback','export_failed',[text]).endsWith(text));
+  assert.equal(L10n.diagnostic(text,'unrecognized',[]),text);
+  assert.equal(L10n.diagnostic('raw','duplicate_channel_s_s',['X']), 'raw');
+  assert.equal(L10n.diagnostic('通道重复：未连接（试验） 1'), 'Duplicate channel: 未连接（试验） 1');
 });

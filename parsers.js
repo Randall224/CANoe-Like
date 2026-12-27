@@ -257,12 +257,12 @@
     var declarations = text.match(/^[ \t\uFEFF]*;[ \t]*\$(?:FILEVERSION|COLUMNS)\b/gim) || [];
     if (declarations.length !== Number(!!version) + Number(!!columns) ||
         version && !/^(1\.[0-3]|2\.[01]|3\.0)$/.test(version))
-      throw new Error(L10n.t('unknown_trc_version_or_invalid_duplicate'));
+      throw L10n.error(() => L10n.t('unknown_trc_version_or_invalid_duplicate'));
     if (columns || version && version[0] !== '1') {
       var layouts = {'2.0': /^N?OTId[lL]D$/, '2.1': /^N?OTB?IdR?[lL]D$/, '3.0': /^N?OTB?IdR?V?S?A?r?s?[lL]D$/};
       if (!columns || !layouts[version] || !layouts[version].test(columns.join('')) ||
           columns.some(c => c.length !== 1) || /;\s*\$COLUMNS[^\r\n]*,\s*(?:,|$)/im.test(text))
-        throw new Error(L10n.t('missing_or_incompatible_trc_columns'));
+        throw L10n.error(() => L10n.t('missing_or_incompatible_trc_columns'));
     }
     var idPattern = version === '3.0' ? /^(?:[0-7][\da-f]{2}|[\da-f]{8})$/i : /^(?:0[0-7][\da-f]{2}|[\da-f]{8})$/i;
     return function (line, row) {
@@ -271,19 +271,19 @@
         id = t[columns.indexOf('I')];
         offset = t[columns.indexOf('O')];
         if (columns.some((c,i) => c === 'N' ? !/^\d+$/.test(t[i]) : 'RVSArs'.includes(c) && t[i] !== '-'))
-          throw new Error((L10n.t('number') + " ") + row + (" " + L10n.t('invalid_sequence_or_extra_fields')));
+          throw L10n.error(() => (L10n.t('number') + " ") + row + (" " + L10n.t('invalid_sequence_or_extra_fields')));
       } else {
         // Infer a headerless legacy layout once, then enforce it for the whole file.
         var detected = /^(Rx|Tx)$/i.test(t[2]) ? '1.1' : /^(Rx|Tx)$/i.test(t[3]) ?
           (t[5] === '-' ? '1.3' : '1.2') : '1.0';
         version = version || detected;
         if (version !== detected || !/^\d+\)$/.test(t[0]) || (version === '1.1' && t[4] === '-'))
-          throw new Error((L10n.t('number') + " ") + row + (" " + L10n.t('invalid_trc_1_x_layout')));
+          throw L10n.error(() => (L10n.t('number') + " ") + row + (" " + L10n.t('invalid_trc_1_x_layout')));
         id = t[version === '1.0' ? 2 : version === '1.1' ? 3 : 4];
         offset = t[1];
       }
       if (!idPattern.test(id) || !/^\d+(?:\.\d{1,3}0*)?$/.test(offset))
-        throw new Error((L10n.t('number') + " ") + row + (" " + L10n.t('invalid_trc_id_or_microsecond_timestamp')));
+        throw L10n.error(() => (L10n.t('number') + " ") + row + (" " + L10n.t('invalid_trc_id_or_microsecond_timestamp')));
       return version;
     };
   }
@@ -302,7 +302,7 @@
       var bases = /^[ \t\uFEFF]*base[ \t]+(hex|dec)\b(?:[ \t]+timestamps[ \t]+(relative|absolute)\b)?/gim, header, seen = false;
       while ((header = bases.exec(text))) {
         var dec = /^dec$/i.test(header[1]), rel = /^relative$/i.test(header[2]);
-        if (seen && (dec !== decimal || rel !== relative)) throw new Error(L10n.t('conflicting_asc_headers_split_by_base'));
+        if (seen && (dec !== decimal || rel !== relative)) throw L10n.error(() => L10n.t('conflicting_asc_headers_split_by_base'));
         seen = true;
         decimal = dec;
         relative = rel;
@@ -345,16 +345,16 @@
         // The viewer accepts additional dialects. Convert only unambiguous rows.
         if (fmt === 'asc' && !/^\d+(?:\.\d+)?\s+[1-9]\d*\s+\S+\s+(?:\S+\s+)?(?:Rx|Tx)\s+d\s+\d+(?:\s+[\da-f]+)*$/i.test(line) ||
             fmt === 'log' && !/^\(\d+(?:\.\d+)?\)\s+can\d+\s+/i.test(line))
-          throw new Error((L10n.t('number') + " ") + lines + (" " + L10n.t('unsupported_record_or_extra_fields_conversion')));
+          throw L10n.error(() => (L10n.t('number') + " ") + lines + (" " + L10n.t('unsupported_record_or_extra_fields_conversion')));
         var precision = /^\(?\d+\.\d{6}\d*[1-9]/;
         if ((!checkTrc && precision.test(line)) || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
             f.time < 0 || f.channel > 16 || f.fd || (!f.dir && trcVersion !== '1.0'))
-          throw new Error((L10n.t('number') + " ") + lines + (" " + L10n.t('check_classic_can_no_fd_direction')));
+          throw L10n.error(() => (L10n.t('number') + " ") + lines + (" " + L10n.t('check_classic_can_no_fd_direction')));
         f.time = Math.round(f.time * 1e6) / 1e6;
-        if (frames.length >= 1000000) throw new Error(L10n.t('conversion_limit_1_000_000_frames'));
+        if (frames.length >= 1000000) throw L10n.error(() => L10n.t('conversion_limit_1_000_000_frames'));
       }
       if (f) frames.push(f);
-      else if (checkTrc && !line.startsWith(';')) throw new Error((L10n.t('number') + " ") + lines + (" " + L10n.t('unsupported_frame_check_rtr_error_status')));
+      else if (checkTrc && !line.startsWith(';')) throw L10n.error(() => (L10n.t('number') + " ") + lines + (" " + L10n.t('unsupported_frame_check_rtr_error_status')));
       else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock|\d+(?:\.\d+)?\s+Start of measurement$)/i.test(line)) headers++;
       else if (unknownTrc || /\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame|remote request)\b|\b(?:Rx|Tx)\s+r\b|^\([^)]+\)\s+\S+\s+[0-9a-f]+#(?:#|R)/i.test(line) ||
                (fmt === 'trc' && /\b(?:RR|ER|EC|ST|XL)\b/i.test(line))) unsupported++;
@@ -382,28 +382,28 @@
     options = options || {};
     var source = detectFormat(text, filename);
     if (!['asc','trc','log'].includes(source) || !['asc','trc','log'].includes(target))
-      throw new Error(L10n.t('choose_an_asc_trc_or_log'));
-    if (source === target && target !== 'trc') throw new Error(L10n.t('choose_another_target_format'));
+      throw L10n.error(() => L10n.t('choose_an_asc_trc_or_log'));
+    if (source === target && target !== 'trc') throw L10n.error(() => L10n.t('choose_another_target_format'));
     var batches = traceBatches(text, filename, true);
     for (var step = batches.next(); !step.done; step = batches.next()) {
       if (pause && await pause(step.value / 2) === false) return null;
     }
     var parsed = step.value;
     if (parsed.meta.skipped || parsed.meta.unsupported)
-      throw new Error(L10n.t('unknown_or_unsupported_records_fd_rtr'));
+      throw L10n.error(() => L10n.t('unknown_or_unsupported_records_fd_rtr'));
     var version = options.trcVersion || '2.1';
-    if (target === 'trc' && version === parsed.meta.trcVersion) throw new Error(L10n.t('choose_another_version_or_format'));
+    if (target === 'trc' && version === parsed.meta.trcVersion) throw L10n.error(() => L10n.t('choose_another_version_or_format'));
     if (parsed.meta.trcVersion === '1.0') {
-      if (!options.confirmRx || !options.confirmRx()) throw new Error(L10n.t('trc_1_0_has_no_direction'));
+      if (!options.confirmRx || !options.confirmRx()) throw L10n.error(() => L10n.t('trc_1_0_has_no_direction'));
       parsed.frames.forEach(f => { f.dir = 'Rx'; });
     }
     var parts = await encodeClassicLog(parsed.frames, pause && (x => pause(.5 + x / 2)), target, version);
     var notices = [];
-    if (parsed.meta.noBus) notices.push(L10n.t('channel_1_assumed'));
-    if (parsed.meta.assumedRx || parsed.meta.trcVersion === '1.0') notices.push(L10n.t('missing_direction_assumed_rx'));
-    if (/^\s*(?:;\s*\$STARTTIME\s*=|date\s)/im.test(text)) notices.push(L10n.t('date_omitted'));
-    var notice = notices.join(' · ');
-    return parts && {parts: parts, count: parsed.frames.length, notice: notice};
+    if (parsed.meta.noBus) notices.push(() => L10n.t('channel_1_assumed'));
+    if (parsed.meta.assumedRx || parsed.meta.trcVersion === '1.0') notices.push(() => L10n.t('missing_direction_assumed_rx'));
+    if (/^\s*(?:;\s*\$STARTTIME\s*=|date\s)/im.test(text)) notices.push(() => L10n.t('date_omitted'));
+    var formatNotice = () => notices.map(format => format()).join(' · ');
+    return parts && {parts: parts, count: parsed.frames.length, get notice() { return formatNotice(); }, formatNotice};
   }
 
   function encodeClassicAsc(frames, pause) {
@@ -411,11 +411,11 @@
   }
 
   async function encodeClassicLog(frames, pause, target, version) {
-    if (!frames.length) throw new Error(L10n.t('no_records_to_export'));
+    if (!frames.length) throw L10n.error(() => L10n.t('no_records_to_export'));
     // Keep the header terminator after the metadata inserted at parts[1].
     var parts = ['base hex timestamps absolute\r\n', 'no internal events logged\r\n'], lines = [];
     if (target === 'trc') {
-      if (!/^(1\.[123]|2\.[01]|3\.0)$/.test(version)) throw new Error(L10n.t('unsupported_trc_output_version'));
+      if (!/^(1\.[123]|2\.[01]|3\.0)$/.test(version)) throw L10n.error(() => L10n.t('unsupported_trc_output_version'));
       parts = [';$FILEVERSION=' + version + '\r\n;$STARTTIME=25569\r\n'];
       if (version[0] !== '1') parts.push(';$COLUMNS=' +
         (version === '2.0' ? 'N,O,T,I,d,l,D' : 'N,O,T,B,I,d,R,L,D') + '\r\n');
@@ -424,22 +424,22 @@
     if (target === 'log') parts = [];
     var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
     function invalid(index, reason) {
-      throw new Error((L10n.t('number') + " ") + (index + 1) + (" " + L10n.t('frames')) + reason + L10n.t('no_file_generated'));
+      throw L10n.error(() => (L10n.t('number') + " ") + (index + 1) + (" " + L10n.t('frames')) + reason() + L10n.t('no_file_generated'));
     }
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i];
-      if (f && (f.rtr || f.remote)) invalid(i, L10n.t('is_rtr'));
+      if (f && (f.rtr || f.remote)) invalid(i, () => L10n.t('is_rtr'));
       if (!f || f.fd || f.brs || f.error || (f.bus != null && f.bus !== 'CAN'))
-        invalid(i, L10n.t('is_not_classic_can_data'));
+        invalid(i, () => L10n.t('is_not_classic_can_data'));
       if (!Number.isFinite(f.time) || f.time < 0 || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
-          (i && f.time < frames[i - 1].time)) invalid(i, L10n.t('has_an_invalid_or_decreasing_timestamp'));
+          (i && f.time < frames[i - 1].time)) invalid(i, () => L10n.t('has_an_invalid_or_decreasing_timestamp'));
       var stamp = f.time.toFixed(6);
-      if (Number(stamp) !== f.time) invalid(i, L10n.t('exceeds_microsecond_precision'));
+      if (Number(stamp) !== f.time) invalid(i, () => L10n.t('exceeds_microsecond_precision'));
       if (!Number.isSafeInteger(f.channel) || f.channel < 1 || (f.dir !== 'Rx' && f.dir !== 'Tx'))
-        invalid(i, L10n.t('has_invalid_channel_or_direction'));
+        invalid(i, () => L10n.t('has_invalid_channel_or_direction'));
       if (typeof f.extended !== 'boolean' || !Number.isInteger(f.id) || f.id < 0 ||
-          f.id > (f.extended ? MAX_ID : 0x7FF)) invalid(i, L10n.t('has_invalid_id'));
-      if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, L10n.t('has_invalid_length'));
+          f.id > (f.extended ? MAX_ID : 0x7FF)) invalid(i, () => L10n.t('has_invalid_id'));
+      if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, () => L10n.t('has_invalid_length'));
       // Three digits also prevent ID 0xD being read as the data marker.
       var line = stamp + ' ' + f.channel + ' ' + idText(frameKey(f)).slice(2) + ' ' + f.dir + ' d ' + f.dlc;
       if (target !== 'asc') {
@@ -448,9 +448,9 @@
           var us = Math.round(f.time * 1e6);
           var ms = Math.floor(us / 1000) + '.' + String(us % 1000).padStart(3, '0');
           if ((version === '1.1' || version === '2.0') && f.channel !== 1)
-            invalid(i, L10n.t('channel_cannot_be_preserved_use_trc'));
+            invalid(i, () => L10n.t('channel_cannot_be_preserved_use_trc'));
           if (version === '1.1' && us % 100)
-            invalid(i, L10n.t('requires_0_1_ms_resolution_for'));
+            invalid(i, () => L10n.t('requires_0_1_ms_resolution_for'));
           if (version[0] === '1') {
             line = (i+1) + ') ' + (version === '1.1' ? ms.slice(0,-2) : ms + ' ' + f.channel) +
               ' ' + f.dir + ' ' + id + (version === '1.3' ? ' - ' : ' ') + f.dlc;
@@ -462,7 +462,7 @@
       }
       for (var j = 0; j < f.dlc; j++) {
         var byte = f.data[j];
-        if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, L10n.t('has_invalid_bytes'));
+        if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, () => L10n.t('has_invalid_bytes'));
         line += (target === 'log' ? '' : ' ') + hex[byte];
       }
       if (target === 'log') line += f.dir === 'Rx' ? ' R' : ' T';
@@ -610,7 +610,7 @@
   }
   function selectMuxPayload(msg, key, oldData) {
     var branch = msg && msg.mux && msg.mux.branches.get(String(key));
-    if (!branch || msg.fd || branch.dlc > 8) throw new Error(L10n.t('unknown_branch_or_unsupported_can_fd'));
+    if (!branch || msg.fd || branch.dlc > 8) throw L10n.error(() => L10n.t('unknown_branch_or_unsupported_can_fd'));
     var data = new Array(branch.dlc).fill(0);
     if (muxBranch(msg, oldData)) {
       msg.mux.common.forEach(function (sig) {
@@ -1255,7 +1255,7 @@
     var parts = values.concat(input).map(function (text) {
       var m = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(text));
       if (!m || !(m[2] || m[3]) || m[0].length > 128 || Math.abs(Number(m[4] || 0)) > 400)
-        throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
+        throw L10n.error(() => L10n.t('unsafe_precision_edit_hex_data_directly'), RangeError);
       var fraction = m[3] || '';
       return { n: BigInt(m[1] + m[2] + fraction), places: fraction.length - Number(m[4] || 0) };
     });
@@ -1282,20 +1282,20 @@
     var q = n / d, twice = (n % d) * 2n;
     var rounded = q + (twice >= d ? 1n : twice < -d ? -1n : 0n);
     if (twice && (rounded > BigInt(Number.MAX_SAFE_INTEGER) || rounded < BigInt(Number.MIN_SAFE_INTEGER)))
-      throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
+      throw L10n.error(() => L10n.t('unsafe_precision_edit_hex_data_directly'), RangeError);
     return rounded;
   }
 
   // Only mutate existing payload bytes after validating the complete edit.
   function encodeSignal(sig, value, data, asEnum) {
-    if (!Array.isArray(data)) throw new TypeError(L10n.t('invalid_message_data'));
+    if (!Array.isArray(data)) throw L10n.error(() => L10n.t('invalid_message_data'), TypeError);
     var bits = signalBits(sig, data.length);
-    if (!bits) throw new RangeError(L10n.t('signal_exceeds_data_bounds'));
+    if (!bits) throw L10n.error(() => L10n.t('signal_exceeds_data_bounds'), RangeError);
     var factor = Number.isFinite(sig.factor) ? sig.factor : 1;
     var offset = Number.isFinite(sig.offset) ? sig.offset : 0;
     var raw, input = String(value).trim();
     if (!input || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input) || factor === 0) {
-      throw new RangeError(L10n.t('invalid_value_or_factor'));
+      throw L10n.error(() => L10n.t('invalid_value_or_factor'), RangeError);
     }
     var physical = !asEnum ? Number(input) : scaled(sig, Number(input));
     if (sig.min < sig.max) {
@@ -1319,21 +1319,21 @@
         }
       }
       if (physical < lo || physical > hi) {
-        throw new RangeError(L10n.t('outside_dbc_range'));
+        throw L10n.error(() => L10n.t('outside_dbc_range'), RangeError);
       }
     }
     if (asEnum) {
       // Enum tables are often partial (range/bitfield notes collapse to a few
       // labels); any integer raw value within length/min/max is sendable.
-      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum) throw new RangeError(L10n.t('invalid_enumeration'));
+      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum) throw L10n.error(() => L10n.t('invalid_enumeration'), RangeError);
       raw = BigInt(input);
     } else if (sig.float) {
       var size = sig.float === 1 ? 4 : 8, unscaled = (physical - offset) / factor;
-      if (sig.length !== size * 8 || !Number.isFinite(unscaled)) throw new RangeError(L10n.t('invalid_float_definition_or_value'));
+      if (sig.length !== size * 8 || !Number.isFinite(unscaled)) throw L10n.error(() => L10n.t('invalid_float_definition_or_value'), RangeError);
       var view = new DataView(new ArrayBuffer(size));
       if (size === 4) {
         view.setFloat32(0, unscaled);
-        if (!Number.isFinite(view.getFloat32(0))) throw new RangeError(L10n.t('outside_float32_range'));
+        if (!Number.isFinite(view.getFloat32(0))) throw L10n.error(() => L10n.t('outside_float32_range'), RangeError);
         raw = BigInt(view.getUint32(0));
       } else {
         view.setFloat64(0, unscaled);
@@ -1341,20 +1341,20 @@
       }
     } else if (sig.length > 32) {
       if (typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER)
-        throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
+        throw L10n.error(() => L10n.t('unsafe_precision_edit_hex_data_directly'), RangeError);
       raw = wideRaw(sig, input);
     } else if (factor === 1 && offset === 0 && /^[+-]?\d+$/.test(input) &&
         (typeof value !== 'number' || Number.isSafeInteger(value))) {
       raw = BigInt(input);
     } else {
       var rounded = Math.round((Number(input) - offset) / factor);
-      if (!Number.isSafeInteger(rounded)) throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
+      if (!Number.isSafeInteger(rounded)) throw L10n.error(() => L10n.t('unsafe_precision_edit_hex_data_directly'), RangeError);
       raw = BigInt(rounded);
     }
     var signed = sig.signed && !sig.float;
     var min = signed ? -(1n << BigInt(sig.length - 1)) : 0n;
     var max = (1n << BigInt(signed ? sig.length - 1 : sig.length)) - 1n;
-    if (raw < min || raw > max) throw new RangeError(L10n.t('value_cannot_be_encoded'));
+    if (raw < min || raw > max) throw L10n.error(() => L10n.t('value_cannot_be_encoded'), RangeError);
     var packed = BigInt.asUintN(sig.length, raw);
     for (var i = 0; i < bits.length; i++) {
       var bit = bits[i], mask = 1 << (bit & 7);
