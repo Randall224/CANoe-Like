@@ -15,7 +15,7 @@
 
 ---
 
-开发时以 `lang-en.js` 为基准，在 `lang-zh-CN.js` 中保持键名、占位符和帮助章节对应。静态控件用 `data-i18n`，动态标签用 `L10n.t(key)`。运行 `node --test tests/i18n.test.cjs` 核对，CI 全量 Node 回归也会执行。不要翻译协议字段或导入的数据。
+开发时以 `lang-en.js` 为基准，在 `lang-zh-CN.js` 中保持键名、占位符和帮助章节对应。静态控件用 `data-i18n`，动态标签用 `L10n.t(key)`。常驻提示用 `L10n.notice(element, () => ...)` 保留原始参数，切换语言时重新生成提示，不替换已显示文字中的片段或标点。运行 `node --test tests/i18n.test.cjs` 核对，CI 全量 Node 回归也会执行。不要翻译协议字段或导入的数据。
 
 ## 快速开始
 

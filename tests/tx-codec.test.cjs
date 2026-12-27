@@ -1678,7 +1678,7 @@ test('a superseded ASC read cannot replace the latest selection, even on failure
   const boot=source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(start>0 && boot>start);
   require('./language.cjs').run(source.slice(0,boot)+source.slice(start,source.indexOf('\n  }',start))+
-    'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=()=>{};toast=m=>notices.push(m);input.connect=setLiveConnecting;})();',
+    'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=()=>{};toast=m=>notices.push(typeof m==="function"?m():m);input.connect=setLiveConnecting;})();',
     {window:{addEventListener(){}},document:{getElementById:()=>input},FileReader:Reader,
       Parsers:P,TextDecoder,imported,input,notices,MessageChannel:Tasks});
   function pick(text){
@@ -2393,4 +2393,41 @@ test('blocked TX row keeps the failed definition and reformats its reason on loc
     codec.L10n.set('zh-CN');
   }
   assert.equal(api.txStatusInfo(r).text, zh);
+});
+
+test('rejected cycle row keeps its wire reason and literal channel across locale changes', () => {
+  const {api, notices} = appHarness();
+  api.openLiveLink('demo', {}, {});
+  const link = api.state.live.link, a = row('0x123','AB');
+  api.state.live.on = true;
+  api.state.tx.rows = [a];
+  api.txStartCycle();
+  const channel = '未连接（试验）';
+  link.h.onCycleAck({ok:true, request_id:1, cmd:'tx_cycle_replace',
+    rejected:[{key:a.rid, message:'通道重复：' + channel + ' 1'}]});
+  assert.equal(a.enabled,false);
+  assert.equal(api.state.tx.cycle,null);
+  assert.match(api.txStatusInfo(a).text,/通道重复：未连接（试验） 1/);
+  assert.equal(typeof notices.at(-1),'string');
+  try {
+    codec.L10n.set('en');
+    assert.match(api.txStatusInfo(a).text,/Duplicate channel: 未连接（试验） 1/);
+    assert.equal(a.enabled,false);
+    assert.equal(api.state.tx.cycle,null);
+  } finally { codec.L10n.set('zh-CN'); }
+  assert.match(api.txStatusInfo(a).text,/通道重复：未连接（试验） 1/);
+});
+
+test('retained TX target follows locale after disconnect without resolving a new channel', () => {
+  const {api} = appHarness(), a = row('0x123','AA');
+  Object.assign(api.state.live, {on:true,interface:'demo',channel:'demo1',link:{sendFrame:()=>true}});
+  api.state.tx.rows = [a];
+  api.txSendOnce();
+  api.txHandleTxAck({ok:true,id:0x123,key:a.rid});
+  api.state.live.on = false;
+  try {
+    codec.L10n.set('en');
+    assert.match(api.txStatusInfo(a).title,/CAN1 .*Simulation/);
+  } finally { codec.L10n.set('zh-CN'); }
+  assert.match(api.txStatusInfo(a).title,/CAN1 .*模拟/);
 });

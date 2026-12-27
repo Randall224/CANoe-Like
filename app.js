@@ -42,9 +42,14 @@
   function signalLabel(sig) { return sig.label || sig.name; }
   function sigKey(msgId, name) { return msgId + '|' + name; }
   function toast(msg, isErr) {
-    toast.format = typeof msg === 'function' ? msg : null;
-    var el = $('toast'); el.textContent = toast.format ? toast.format() : msg; el.className = 'toast' + (isErr ? ' err' : '');
-    clearTimeout(toast._t); toast._t = setTimeout(function () { el.classList.add('hidden'); }, 2800);
+    var el = $('toast');
+    L10n.notice(el, msg);
+    el.className = 'toast' + (isErr ? ' err' : '');
+    clearTimeout(toast._t);
+    toast._t = setTimeout(function () {
+      el.classList.add('hidden');
+      el.noticeFormat = null;
+    }, 2800);
   }
   function hexId(id) { return Parsers.idText(id); }
   function bytesHex(d) { return d.map(function (b) { return b.toString(16).toUpperCase().padStart(2, '0'); }).join(' '); }
@@ -492,7 +497,7 @@
     databaseLabels(cur);
     refreshFileChips();
     if (cur) autoFitWidths();
-    if (txChange.stopped || txChange.invalidated) toast(txChange.stopped
+    if (txChange.stopped || txChange.invalidated) toast(() => txChange.stopped
       ? L10n.t('database_switched_cyclic_tx_stopped_review')
       : L10n.t('database_switched_review_data_and_reselect'), true);
     return txChange;
@@ -502,7 +507,7 @@
       name: name, frames: frames, meta: meta,
       get detail() { return frames.length + (" " + L10n.t('frames_2') + " ") + String(meta.format || '').toUpperCase(); }
     };
-    var i = state.traces.findIndex(function (x) { return x.name === name; });
+    var i = state.traces.findIndex(function (x) { return x.meta?.format !== 'live' && x.name === name; });
     if (i >= 0) { state.traces[i] = entry; state.traceIndex = i; }
     else { state.traces.push(entry); state.traceIndex = state.traces.length - 1; }
     applyTrace();
@@ -544,7 +549,7 @@
       else if (idx < state.dbIndex) state.dbIndex--;
       else if (idx === state.dbIndex) state.dbIndex = Math.min(idx, state.dbs.length - 1);
       applyDb();
-      toast(L10n.t('database_removed'));
+      toast(() => L10n.t('database_removed'));
     } else {
       if (idx < 0 || idx >= state.traces.length) return;
       state.traces.splice(idx, 1);
@@ -552,7 +557,7 @@
       else if (idx < state.traceIndex) state.traceIndex--;
       else if (idx === state.traceIndex) state.traceIndex = Math.min(idx, state.traces.length - 1);
       applyTrace();
-      toast(L10n.t('log_removed'));
+      toast(() => L10n.t('log_removed'));
     }
   }
   function openFileMenu(kind, anchor) {
@@ -665,8 +670,8 @@
     renderReceive(true);
   }
   function startPlayback(mode) {
-    if (state.live.on) { toast(L10n.t('playback_unavailable_on_a_live_bus'), true); return; }
-    if (!state.frames.length) { toast(L10n.t('import_a_log_first'), true); return; }
+    if (state.live.on) { toast(() => L10n.t('playback_unavailable_on_a_live_bus'), true); return; }
+    if (!state.frames.length) { toast(() => L10n.t('import_a_log_first'), true); return; }
     state.stepIndex = null;
     state.mode = mode || 'standard';
     if (state.instant) {
@@ -678,14 +683,16 @@
       setPlayingUI(false);
       showingAll = true;
       $('statusPlay').textContent = L10n.t('all_data');
-      toast(L10n.t('all_data_displayed') + state.frames.length + (" " + L10n.t('frames_no_stepping_needed')));
+      const frameCount = state.frames.length;
+      toast(() => L10n.t('all_data_displayed') + frameCount + (" " + L10n.t('frames_no_stepping_needed')));
       return;
     }
     if (state.lastTime <= state.firstTime) { stopPlayback(true); return; }
     if (state.time >= state.lastTime) state.time = state.firstTime;
     state.lastRaf = performance.now(); state.animateAcc = 0;
     if (state.mode === 'animate') {
-      toast((L10n.t('animate_every') + " ") + state.animateMs + (" " + L10n.t('ms_advance') + " ") + (state.animateMs * (state.speed || 1)) + (" " + L10n.t('ms_of_data')));
+      const interval = state.animateMs, advance = interval * (state.speed || 1);
+      toast(() => (L10n.t('animate_every') + " ") + interval + (" " + L10n.t('ms_advance') + " ") + advance + (" " + L10n.t('ms_of_data')));
     }
     var alreadyPlaying = state.playing;
     setPlayingUI(true);
@@ -821,7 +828,7 @@
       .then(function (r) {
         return r.json().then(function (j) { return { status: r.status, ok: r.ok, data: j }; });
       }).catch(function (e) {
-        if (e.name === 'AbortError') throw new Error(L10n.t('request_timed_out'));
+        if (e.name === 'AbortError') throw L10n.error(() => L10n.t('request_timed_out'));
         throw e;
       }).finally(function () { clearTimeout(timer); });
   }
@@ -877,7 +884,7 @@
   function openLiveDialog() {
     restoreLiveDialogSize();
     $('liveDialog').classList.remove('hidden');
-    $('liveStatus').textContent = state.live.on ? L10n.t('connected_click_disconnect_to_end') : L10n.t('disconnected');
+    L10n.notice($('liveStatus'), () => state.live.on ? L10n.t('connected_click_disconnect_to_end') : L10n.t('disconnected'));
     $('liveStatus').className = 'modal-hint' + (state.live.on ? ' ok' : '');
     $('hwConfirm').classList.add('hidden');
     probeManager();
@@ -895,17 +902,17 @@
     mgrOk = false; mgrLegacy = false; mgrCustomBitrate = false; mgrMultiChannel = false;
     liveDeviceProbe = null;
     var hint = $('managerHint');
-    hint.className = 'modal-hint'; hint.textContent = L10n.t('checking_bridge_manager');
+    hint.className = 'modal-hint'; L10n.notice(hint, () => L10n.t('checking_bridge_manager'));
     setGrantHint(false);
     setSetupHint(false);
     $('btnDetectDevices').classList.add('hidden');
     $('liveUrlRow').classList.remove('hidden');
     api('/api/ping', {}, 1200).then(function (res) {
-      if (!res.ok || !res.data.ok) throw new Error(L10n.t('manager_unavailable'));
+      if (!res.ok || !res.data.ok) throw L10n.error(() => L10n.t('manager_unavailable'));
       mgrLegacy = res.data.session_ticket !== true;
       if (mgrLegacy) {
         hint.className = 'modal-hint err';
-        hint.textContent = L10n.t('outdated_bridge_download_bridge_zip_and');
+        L10n.notice(hint, () => L10n.t('outdated_bridge_download_bridge_zip_and'));
         setSetupHint(true);
         return;
       }
@@ -915,11 +922,11 @@
       setGrantHint(false);
       setSetupHint(false);
       hint.className = 'modal-hint ok';
-      hint.textContent = L10n.t('manager_ready_choose_an_interface_to');
+      L10n.notice(hint, () => L10n.t('manager_ready_choose_an_interface_to'));
       $('btnDetectDevices').classList.remove('hidden');
       $('liveUrlRow').classList.add('hidden');
       if (res.data.bridge && res.data.bridge.running && !liveManager) {
-        hint.textContent = L10n.t('bridge_in_use_disconnect_the_other');
+        L10n.notice(hint, () => L10n.t('bridge_in_use_disconnect_the_other'));
         return;
       }
       return detectLiveDevices();
@@ -927,10 +934,10 @@
       mgrOk = false;
       hint.className = 'modal-hint err';
       if (onCloudPage()) {
-        hint.textContent = L10n.t('cannot_reach_the_bridge_check_local');
+        L10n.notice(hint, () => L10n.t('cannot_reach_the_bridge_check_local'));
         setGrantHint(true);
       } else {
-        hint.textContent = L10n.t('manager_not_found_run_canoe_like');
+        L10n.notice(hint, () => L10n.t('manager_not_found_run_canoe_like'));
       }
       setSetupHint(true);
     });
@@ -1072,6 +1079,22 @@
       : ("<div class=\"live-channel-empty\">" + L10n.t('no_channels_try_demo_or_check') + "</div>");
     updateLiveChannelSummary();
   }
+  // Relabel in place so even an unfinished custom rate survives.
+  function refreshChannelLabels() {
+    var box = $('liveChannelChoices'), rows = box.querySelectorAll('.live-channel-choice');
+    rows.forEach(function (row) {
+      var label = row.dataset.label + ' ', select = row.querySelector('select');
+      select.title = L10n.t('channel_bitrate');
+      select.setAttribute('aria-label', label + L10n.t('bitrate'));
+      select.querySelector('[value="custom"]').textContent = L10n.t('custom');
+      var input = row.querySelector('.live-channel-custom-rate');
+      input.title = L10n.t('custom_channel_bitrate_bit_s');
+      input.setAttribute('aria-label', label + L10n.t('custom_bitrate'));
+    });
+    var hint = box.querySelector('.live-channel-empty');
+    if (hint && !hint.hasAttribute('data-i18n')) hint.textContent = rows.length ? L10n.t('select_channels_to_connect_or_leave') :
+      liveDevices ? L10n.t('no_channels_try_demo_or_check') : L10n.t('detecting_choose_channels_or_use_manual');
+  }
   function selectedLiveChannels() {
     syncLiveChannelSelection();
     var box = $('liveChannelChoices'), out = [];
@@ -1101,33 +1124,33 @@
     var hint = $('managerHint');
     if (d.id === 'demo') {
       hint.className = 'modal-hint ok';
-      hint.textContent = d.connected
+      L10n.notice(hint, () => d.connected
         ? L10n.t('demo_connected')
-        : L10n.t('demo_requires_no_hardware_click_connect');
+        : L10n.t('demo_requires_no_hardware_click_connect'));
       $('liveChannel').value = '';
     } else if (d.connected) {
       hint.className = 'modal-hint ok';
-      hint.textContent = (L10n.t('connected_to') + " ") + d.label + (d.channels.length ? L10n.punct(':') + d.channels.join(' / ') : '');
+      L10n.notice(hint, () => (L10n.t('connected_to') + " ") + d.label + (d.channels.length ? L10n.punct(':') + d.channels.join(' / ') : ''));
       if (d.channels.length && d.channels.indexOf($('liveChannel').value.trim()) < 0) {
         $('liveChannel').value = d.channels[0] || '';
       }
     } else if (d.available) {
       hint.className = 'modal-hint ok';
-      hint.textContent = (L10n.t('detected') + " ") + d.label + L10n.punct(':') + d.channels.join(' / ');
+      L10n.notice(hint, () => (L10n.t('detected') + " ") + d.label + L10n.punct(':') + d.channels.join(' / '));
       if (d.channels.indexOf($('liveChannel').value.trim()) < 0) {
         $('liveChannel').value = d.channels[0] || '';
       }
     } else {
       hint.className = 'modal-hint err';
       // Older managers may omit the device state.
-      var head = (d.state && d.state !== 'none') ? (d.label + L10n.punct(':')) : ((L10n.t('not_found') + " ") + d.label + L10n.punct(':'));
-      hint.textContent = head + (L10n.diagnostic(d.reason) || L10n.t('no_devices'));
+      var head = () => (d.state && d.state !== 'none') ? (d.label + L10n.punct(':')) : ((L10n.t('not_found') + " ") + d.label + L10n.punct(':'));
+      L10n.notice(hint, () => head() + (L10n.diagnostic(d.reason) || L10n.t('no_devices')));
     }
   }
   function parseLiveBitrate(value) {
     var text = String(value).trim(), rate = Number(text);
     if (!/^\d{1,7}$/.test(text) || rate < 1 || rate > 1000000) {
-      throw new Error(L10n.t('enter_an_integer_from_1_to'));
+      throw L10n.error(() => L10n.t('enter_an_integer_from_1_to'));
     }
     return rate;
   }
@@ -1135,7 +1158,7 @@
     var selected = $('liveManualBitrate').value, custom = selected === 'custom';
     var rate = parseLiveBitrate(custom ? $('liveManualCustomBitrate').value : selected);
     if (custom && mgrOk && !mgrCustomBitrate) {
-      throw new Error(L10n.t('custom_bitrate_requires_an_updated_bridge'));
+      throw L10n.error(() => L10n.t('custom_bitrate_requires_an_updated_bridge'));
     }
     liveLastBitrate = rate;
     return { bitrate: rate, customBitrate: custom };
@@ -1179,14 +1202,14 @@
     if (liveDeviceProbe && liveDeviceProbe.bitrate === settings.bitrate) return liveDeviceProbe.promise;
     var probe = { bitrate: settings.bitrate };
     liveDeviceProbe = probe;
-    hint.className = 'modal-hint'; hint.textContent = L10n.t('detecting_hardware');
+    hint.className = 'modal-hint'; L10n.notice(hint, () => L10n.t('detecting_hardware'));
     var waitStop = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
     probe.promise = liveProbeTail.then(function () { return waitStop; }).then(function () {
       // Do not overlap hardware probes configured with different bitrates.
       return liveDeviceProbe === probe ? api('/api/devices?bitrate=' + probe.bitrate, {}, 15000) : null;
     }).then(function (res) {
       if (!res || liveDeviceProbe !== probe) return false;
-      if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error, res.data.code, res.data.args) || L10n.t('detection_failed'));
+      if (!res.ok || !res.data.ok) throw L10n.error(() => L10n.diagnostic(res.data.error, res.data.code, res.data.args) || L10n.t('detection_failed'));
       liveDevices = res.data.devices || [];
       deviceOptions(true);
       updateDeviceHint();
@@ -1195,8 +1218,9 @@
     }).catch(function (e) {
       if (liveDeviceProbe === probe) {
         liveDevices = null;
+        renderLiveChannelChoices();
         hint.className = 'modal-hint err';
-        hint.textContent = L10n.t('detection_failed_2') + (e.message || e);
+        L10n.notice(hint, () => L10n.t('detection_failed_2') + L10n.errorText(e));
       }
       return false;
     }).finally(function () {
@@ -1209,7 +1233,7 @@
   function askDemo(label) {
     return new Promise(function (resolve) {
       hwResolve = resolve;
-      $('hwConfirmText').textContent = (L10n.t('no_local') + " ") + label + (" " + L10n.t('hardware_use_demo_instead'));
+      L10n.notice($('hwConfirmText'), () => (L10n.t('no_local') + " ") + label + (" " + L10n.t('hardware_use_demo_instead')));
       $('hwConfirm').classList.remove('hidden');
     });
   }
@@ -1224,7 +1248,7 @@
     liveConnecting = on;
     connectionCancelledImport = on && cancelTraceRead();
     if (on) leaveClp();
-    if (connectionCancelledImport) toast(L10n.t('connecting_log_import_canceled'));
+    if (connectionCancelledImport) toast(() => L10n.t('connecting_log_import_canceled'));
     var locked = on || state.live.on;
     $('liveConnect').disabled = locked;
     $('liveManualBitrate').disabled = locked;
@@ -1238,12 +1262,19 @@
     row.enabled = false;
     txMarkError(row, reason);
   }
-  function liveChannelFailed(key, detail) {
+  function wireText(event) {
+    if (!event) return '';
+    return L10n.diagnostic(event.message, event.code, event.args) || '';
+  }
+  function liveChannelFailed(key, status) {
     var ch = liveChannelByKey(key);
     if (!ch || ch.state === 'error') return;
     ch.state = 'error';
     showConnection(state.live.channels);
-    var reason = () => ch.label + (" " + L10n.t('disconnected_2')) + (detail ? L10n.punct(':') + detail : '');
+    var reason = () => {
+      var detail = wireText(status);
+      return ch.label + ' ' + L10n.t('disconnected_2') + (detail ? L10n.punct(':') + detail : '');
+    };
     state.tx.rows.forEach(function (row) {
       if ((row.channelKey || state.live.channels[0].key) === key && row.enabled) txRetireRow(row, reason);
     });
@@ -1307,7 +1338,7 @@
       case 'PAUSED': recordingUI('PAUSED', () => (L10n.t('paused_3') + " ") + number()); break;
       case 'STOPPED':
         recordingUI('STOPPED', () => (L10n.t('stopped_2') + " ") + number() + ' · ' + (reason() || L10n.t('export_before_disconnecting_or_starting_again')));
-        if (reason()) toast(reason(), true);
+        if (reason()) toast(reason, true);
         break;
       case 'FINALIZING': recordingUI('BUSY', () => (L10n.t('verifying') + " ") + number() + L10n.t('stay_connected')); break;
       case 'VERIFIED':
@@ -1316,42 +1347,44 @@
         exportsList.length = Math.min(exportsList.length, 10);
         displayExports();
         try { localStorage.setItem(historyKey, JSON.stringify(exportsList)); }
-        catch (_) { toast(L10n.t('asc_saved_history_available_on_this')); break; }
-        toast((L10n.t('asc_saved') + " ") + number() + L10n.t('copy_the_path_from_exports'));
+        catch (_) { toast(() => L10n.t('asc_saved_history_available_on_this')); break; }
+        toast(() => (L10n.t('asc_saved') + " ") + number() + L10n.t('copy_the_path_from_exports'));
         break;
       case 'FAILED':
         recordingUI('FAILED', () => (L10n.t('recording_incomplete') + " ") + reason());
-        toast((L10n.t('recording_incomplete') + " ") + reason(), true); break;
+        toast(() => (L10n.t('recording_incomplete') + " ") + reason(), true); break;
     }
   }
 
   function openLiveLink(url, cfg, hint, gen) {
     if (!state.live.link) {
       state.live.link = new LiveLink({
-        onNotice: function (m) { toast(m, true); },
+        onNotice: function (m, format) { toast(format || m, true); },
         onRecord: recordUpdate,
         onStatus: function (st) {
           if (gen != null && gen !== liveConnectGen) return;
           txHandleCycleStats(st.final, true);
           if (st.state === 'open') {
-            var importNotice = connectionCancelledImport ? L10n.t('log_import_canceled') : '';
+            var canceled = connectionCancelledImport;
             startLiveSession(st);
             recordReady = st.local_record === true;
             recordingUI('OFF', '');
             setLiveConnecting(false);
             hint.className = 'modal-hint ok';
-            hint.textContent = L10n.t('connected_2') + state.live.channels.map(function (c) {
+            var connectedChannels = state.live.channels;
+            L10n.notice(hint, () => L10n.t('connected_2') + connectedChannels.map(function (c) {
               return c.label + ' ' + c.interface + (c.channel ? ' / ' + c.channel : '') +
                 (c.bitrate ? ' @ ' + c.bitrate + ' bit/s' : '');
-            }).join(L10n.punct(';'));
-            toast(L10n.t('live_bus_connected') + state.live.channels.map(function (c) { return c.label; }).join(' / ') + importNotice);
+            }).join(L10n.punct(';')));
+            toast(() => L10n.t('live_bus_connected') + connectedChannels.map(function (c) { return c.label; }).join(' / ') + (canceled ? L10n.t('log_import_canceled') : ''));
             setTimeout(function () { if (gen === liveConnectGen && state.live.on) closeLiveDialog(); }, 350);   // Return to signal selection after connecting.
           } else if (st.state === 'channel_error') {
-            liveChannelFailed(st.channel_key, st.message);
+            liveChannelFailed(st.channel_key, st);
           } else if (st.state === 'error') {
             hint.className = 'modal-hint err';
-            hint.textContent = (state.live.on ? L10n.t('bus_disconnected_2') : L10n.t('cannot_open_bus')) + (st.message || '');
-            toast(hint.textContent, true);
+            var wasLive = state.live.on;
+            L10n.notice(hint, () => (wasLive ? L10n.t('bus_disconnected_2') : L10n.t('cannot_open_bus')) + wireText(st));
+            toast(hint.noticeFormat, true);
             disconnectLive();
           } else if (st.state === 'closed') {
             if (state.live.drainOnStop && Array.isArray(st.channels)) {
@@ -1360,15 +1393,15 @@
             }
             disconnectLive();
             hint.className = 'modal-hint';
-            hint.textContent = L10n.t('disconnected_2');
+            L10n.notice(hint, () => L10n.t('disconnected_2'));
           }
         },
         onFrames: liveOnFrames,
         onTx: function (ack) { txHandleTxAck(ack); },
         onCycleLate: function (event) {
           // An already submitted frame belongs to the retired configuration.
-          toast((L10n.t('previous_cyclic_row') + " ") + event.key + ' · ' + event.channel_key +
-            (event.ok ? (" " + L10n.t('in_flight_frame_sent')) : (" " + L10n.t('in_flight_frame_failed')) + event.message), true);
+          toast(() => (L10n.t('previous_cyclic_row') + " ") + event.key + ' · ' + event.channel_key +
+            (event.ok ? (" " + L10n.t('in_flight_frame_sent')) : (" " + L10n.t('in_flight_frame_failed')) + wireText(event)), true);
         },
         onCycleAck: function (ack) {
           txHandleCycleStats(ack.final, true, ack.request_id);
@@ -1381,7 +1414,7 @@
             if (entry.pendingRequest !== ack.request_id) return;
             var failure = rejected.find(function (r) { return r.key === row.rid; });
             if (failure) {
-              txRetireRow(row, failure.message || L10n.t('invalid_cyclic_setup'));
+              txRetireRow(row, () => wireText(failure) || L10n.t('invalid_cyclic_setup'));
             } else if (ack.ok) {
               entry.pendingRequest = null;
               entry.generation = ack.generations && ack.generations[row.rid];
@@ -1391,22 +1424,22 @@
           if (rejected.length) {
             txRefreshTxHint();
             renderTx();
-            toast(ack.message || rejected.length + (" " + L10n.t('cyclic_rows_rejected')), true);
+            toast(() => wireText(ack) || rejected.length + (" " + L10n.t('cyclic_rows_rejected')), true);
             return;
           }
           if (!ack.ok) {
-            var rejectedSetup = () => L10n.t('bridge_rejected_cyclic_setup') + (ack.message ? L10n.diagnostic(ack.message) : L10n.t('unknown_error'));
-            txMarkCycleRowsError(rejectedSetup);
+            var rejectedSetup = () => L10n.t('bridge_rejected_cyclic_setup') + (ack.message ? wireText(ack) : L10n.t('unknown_error'));
             txCycleConnectionLost(rejectedSetup);
             return;
           }
           if (ack.cmd === 'tx_cycle_replace' && accepted) {
-            toast(L10n.t('bridge_started_cyclic_tx') + (state.live.channels || []).map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + L10n.punct(')'));
+            const startedChannels = state.live.channels || [];
+            toast(() => L10n.t('bridge_started_cyclic_tx') + startedChannels.map(function (c) { return channelLabelWithRate(c.label, c.bitrate); }).join(' · ') + L10n.punct(')'));
           }
           if (ack.cmd === 'tx_cycle_stop' && state.live.link.pendingStop === ack.request_id) {
             state.live.link.pendingStop = null;
             txRefreshTxHint();
-            if (!state.tx.cycle) toast(L10n.t('bridge_confirmed_cyclic_tx_stopped'));
+            if (!state.tx.cycle) toast(() => L10n.t('bridge_confirmed_cyclic_tx_stopped'));
           }
         },
         onCycleError: function (event) {
@@ -1416,20 +1449,20 @@
             var failed = (event.final || []).find(function (r) { return r.key === event.key; });
             if (!entry || entry.pendingRequest != null ||
                 (entry.generation != null && failed && failed.generation !== entry.generation)) {
-              toast(L10n.t('previous_cyclic_tx_failed') + event.message, true);
+              toast(() => L10n.t('previous_cyclic_tx_failed') + wireText(event), true);
               return;
             }
             // Only the failing row stops; other rows keep cycling.
-            txRetireRow(row, event.message ? () => L10n.diagnostic(event.message) : () => L10n.t('send_failed'));
+            txRetireRow(row, event.message ? () => wireText(event) : () => L10n.t('send_failed'));
             txRefreshTxHint();
             renderTx();
-            toast(L10n.t('failed_row_stopped_others_continue') + (event.message || L10n.t('send_failed')), true);
+            toast(() => L10n.t('failed_row_stopped_others_continue') + (wireText(event) || L10n.t('send_failed')), true);
             return;
           }
-          txMarkCycleRowsError(event.message ? () => L10n.diagnostic(event.message) : () => L10n.t('send_failed'));
+          txMarkCycleRowsError(event.message ? () => wireText(event) : () => L10n.t('send_failed'));
           txCancelCycle(false);
           renderTx();
-          toast(L10n.t('bridge_stopped_cyclic_tx') + (event.message || L10n.t('send_failed')), true);
+          toast(() => L10n.t('bridge_stopped_cyclic_tx') + (wireText(event) || L10n.t('send_failed')), true);
         },
         onStats: function (s) {
           txHandleCycleStats(s.tx_cycle);
@@ -1453,19 +1486,19 @@
             if (c.state === 'error') liveChannelFailed(c.key);
           });
           if (L.channels.length && L.channels.every(function (c) { return c.state === 'error'; })) {
-            toast(L10n.t('all_channels_disconnected'), true);
+            toast(() => L10n.t('all_channels_disconnected'), true);
             disconnectLive();
           } else updateLiveStatsBar();
         },
-        onError: function (m) {
+        onError: function (m, format) {
           disconnectLive();
-          hint.className = 'modal-hint err'; hint.textContent = m; toast(m, true);
+          hint.className = 'modal-hint err'; L10n.notice(hint, format || m); toast(format || m, true);
           if (onCloudPage()) setGrantHint(true);
           setSetupHint(true);
         },
         onClose: function () {
           disconnectLive();
-          hint.className = 'modal-hint'; hint.textContent = L10n.t('disconnected');
+          hint.className = 'modal-hint'; L10n.notice(hint, () => L10n.t('disconnected'));
         }
       });
     }
@@ -1475,7 +1508,7 @@
 
   function connectLive() {
     if (liveConnecting || state.live.on) return;
-    if (mgrLegacy) { toast(L10n.t('download_bridge_zip_again_and_restart'), true); return; }
+    if (mgrLegacy) { toast(() => L10n.t('download_bridge_zip_again_and_restart'), true); return; }
     var hint = $('liveStatus'), settings;
     var chosen = selectedLiveChannels();
     if (chosen.length) {
@@ -1483,7 +1516,7 @@
       // rate only applies when nothing is checked.
       if (chosen.some(function (c) { return !c.bitrate; })) {
         hint.className = 'modal-hint err';
-        hint.textContent = L10n.t('enter_1_1000000_bit_s_for');
+        L10n.notice(hint, () => L10n.t('enter_1_1000000_bit_s_for'));
         return;
       }
       settings = { bitrate: chosen[0].bitrate,
@@ -1493,19 +1526,19 @@
     } else {
       try { settings = manualBitrateSettings(); }
       catch (e) {
-        hint.className = 'modal-hint err'; hint.textContent = e.message;
+        hint.className = 'modal-hint err'; L10n.notice(hint, () => L10n.errorText(e));
         if ($('liveManualBitrate').value === 'custom') $('liveManualCustomBitrate').focus();
         return;
       }
     }
     if (chosen.length > 1 && mgrOk && !mgrMultiChannel) {
-      toast(L10n.t('legacy_manager_only_the_first_channel'), true);
+      toast(() => L10n.t('legacy_manager_only_the_first_channel'), true);
       chosen = chosen.slice(0, 1);
     }
     if (chosen.some(function (c) { return [125000, 250000, 500000, 1000000].indexOf(c.bitrate) < 0; }) &&
         mgrOk && !mgrCustomBitrate) {
       hint.className = 'modal-hint err';
-      hint.textContent = L10n.t('custom_bitrate_requires_an_updated_bridge');
+      L10n.notice(hint, () => L10n.t('custom_bitrate_requires_an_updated_bridge'));
       return;
     }
     setLiveConnecting(true);
@@ -1522,7 +1555,7 @@
       cfg.bitrate = chosen[0].bitrate;
     }
     state.live.window = parseFloat($('liveWindow').value) || 10;
-    hint.className = 'modal-hint'; hint.textContent = L10n.t('connecting');
+    hint.className = 'modal-hint'; L10n.notice(hint, () => L10n.t('connecting'));
     var url = $('liveUrl').value.trim() || 'ws://127.0.0.1:8765';
 
     var chain = liveStopPromise ? liveStopPromise.catch(function () {}) : Promise.resolve();
@@ -1532,16 +1565,16 @@
         chain = chain.then(function () {
           return api('/api/bridge/status', {}, 3000, base);
         }).then(function (res) {
-          if (!res.ok || !res.data.ok) throw new Error(L10n.t('cannot_confirm_bridge_state'));
+          if (!res.ok || !res.data.ok) throw L10n.error(() => L10n.t('cannot_confirm_bridge_state'));
           if (res.data.bridge && res.data.bridge.running) {
-            throw new Error(L10n.t('disconnect_the_other_page_first'));
+            throw L10n.error(() => L10n.t('disconnect_the_other_page_first'));
           }
-          hint.textContent = L10n.t('checking_hardware');
+          L10n.notice(hint, () => L10n.t('checking_hardware'));
           return detectLiveDevices(settings);
         }).then(function (detected) {
-          if (!detected) throw new Error(L10n.t('detection_incomplete_check_bitrate_and_bridge'));
+          if (!detected) throw L10n.error(() => L10n.t('detection_incomplete_check_bitrate_and_bridge'));
           var d = deviceById(cfg.interface);
-          if (d && d.state === 'bitrate') throw new Error(L10n.diagnostic(d.reason));
+          if (d && d.state === 'bitrate') throw L10n.error(() => L10n.diagnostic(d.reason));
           if (d && d.available) {
             if (!cfg.channel && d.channels.length) cfg.channel = d.channels[0];
             return true;
@@ -1549,7 +1582,7 @@
           return askDemo(d ? d.label : cfg.interface).then(function (yes) {
             if (!yes) {
               hint.className = 'modal-hint';
-              hint.textContent = L10n.t('canceled_no_hardware_try_demo');
+              L10n.notice(hint, () => L10n.t('canceled_no_hardware_try_demo'));
               return false;
             }
             cfg.interface = 'demo'; cfg.channel = '';
@@ -1561,22 +1594,22 @@
         chain = chain.then(function () {
           return api('/api/bridge/status', {}, 3000, base);
         }).then(function (res) {
-          if (!res.ok || !res.data.ok) throw new Error(L10n.t('cannot_confirm_bridge_state'));
+          if (!res.ok || !res.data.ok) throw L10n.error(() => L10n.t('cannot_confirm_bridge_state'));
           if (res.data.bridge && res.data.bridge.running) {
-            throw new Error(L10n.t('disconnect_the_other_page_first'));
+            throw L10n.error(() => L10n.t('disconnect_the_other_page_first'));
           }
           return true;
         });
       }
       chain = chain.then(function (proceed) {
         if (proceed === false || stale()) return false;
-        hint.textContent = L10n.t('starting_bridge');
+        L10n.notice(hint, () => L10n.t('starting_bridge'));
         return api('/api/bridge/start', {
           method: 'POST', headers: { 'Content-Type': 'application/json' },
           body: JSON.stringify(cfg)
         }, 10000, base).then(function (res) {
-          if (!res.ok || !res.data.ok) throw new Error(L10n.diagnostic(res.data.error, res.data.code, res.data.args) || ('HTTP ' + res.status));
-          if (!res.data.bridge || !res.data.bridge.ticket) throw new Error(L10n.t('update_the_bridge_and_retry'));
+          if (!res.ok || !res.data.ok) throw L10n.error(() => L10n.diagnostic(res.data.error, res.data.code, res.data.args) || ('HTTP ' + res.status));
+          if (!res.data.bridge || !res.data.bridge.ticket) throw L10n.error(() => L10n.t('update_the_bridge_and_retry'));
           cfg.ticket = res.data.bridge.ticket;
           if (stale()) {
             // Cancelled while starting: stop the bridge we just started.
@@ -1599,8 +1632,8 @@
       if (stale()) return;
       disconnectLive();
       hint.className = 'modal-hint err';
-      hint.textContent = L10n.t('startup_or_connection_failed') + (e.message || e);
-      toast(L10n.t('startup_or_connection_failed') + (e.message || e), true);
+      L10n.notice(hint, () => L10n.t('startup_or_connection_failed') + L10n.errorText(e));
+      toast(() => L10n.t('startup_or_connection_failed') + L10n.errorText(e), true);
     });
   }
 
@@ -1786,7 +1819,7 @@
     if (liveConnecting && !state.live.on) {
       liveConnectGen++;   // invalidate the in-flight connection chain
       disconnectLive();
-      $('liveStatus').textContent = L10n.t('connection_canceled');
+      L10n.notice($('liveStatus'), () => L10n.t('connection_canceled'));
       return;
     }
     if (disconnectTimer != null) return;
@@ -1795,13 +1828,13 @@
       state.tx.rows.some(function (row) { return txStat(row).awaitingFinal; });
     if (!state.live.on || !link || (!pending && !state.live.drainOnStop)) {
       disconnectLive();
-      $('liveStatus').textContent = L10n.t('disconnected_2');
+      L10n.notice($('liveStatus'), () => L10n.t('disconnected_2'));
       return;
     }
     // The bridge processes commands in order. Send both immediately, but
     // keep the socket readable for the final counts until closed or timeout.
     disconnectTimer = setTimeout(disconnectLive, 1000);
-    $('liveStatus').textContent = pending ? L10n.t('disconnecting_waiting_for_tx_confirmation') : L10n.t('disconnecting_draining_records');
+    L10n.notice($('liveStatus'), () => pending ? L10n.t('disconnecting_waiting_for_tx_confirmation') : L10n.t('disconnecting_draining_records'));
     $('txCycle').disabled = $('txSendOnce').disabled = true;
     if (state.tx.cycle && !txCancelCycle()) return;
     link.stop();
@@ -1811,12 +1844,12 @@
     $('recordToggle').disabled = true;
     if (['BUSY','STOPPED','PAUSED','RECORDING'].includes(recordState)) {
       recordingUI('OFF', () => L10n.t('disconnected_recording_not_confirmed'));
-      toast(L10n.t('export_unconfirmed_do_not_use_temporary'), true);
+      toast(() => L10n.t('export_unconfirmed_do_not_use_temporary'), true);
     } else recordingUI('OFF', '');
     var requested = disconnectTimer != null;
     clearTimeout(disconnectTimer);
     disconnectTimer = null;
-    if (requested) $('liveStatus').textContent = L10n.t('disconnected_2');
+    if (requested) L10n.notice($('liveStatus'), () => L10n.t('disconnected_2'));
     if (state.live.link) {
       if (!requested) state.live.link.stop();
       state.live.link.close();
@@ -1842,13 +1875,13 @@
     var frames = ses.length ? ses.slice() : (state.live.frames || []).slice();
     if (!frames.length) return false;
     var d = new Date(), p2 = function (n) { return (n < 10 ? '0' : '') + n; };
-    var name = (L10n.t('live_session') + " ") + p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
+    var clock = p2(d.getHours()) + ':' + p2(d.getMinutes()) + ':' + p2(d.getSeconds());
     // Reader threads timestamp before enqueueing. Restore chronological
     // order for playback; stable sort preserves equal-time arrival order.
     frames.sort(function (a, b) { return a.time - b.time; });
     var selected = liveChannelByKey(state.live.rxFilter);
     var trimmed = state.live.trimmedSession;
-    var entry = { name: name, frames: frames,
+    var entry = { get name() { return L10n.t('live_session') + ' ' + clock; }, frames: frames,
       meta: { format: 'live', labels: state.live.channels.map(function (c) { return c.label; }),
         selected: selected ? selected.index + 1 : null, trimmed: trimmed },
       get detail() { return frames.length + (" " + L10n.t('frames_live')) + (trimmed ? (" " + L10n.t('session_trimmed_3') + " ") + trimmed : ''); } };
@@ -1919,13 +1952,13 @@
       var tr = currentAscTrace();
       if (!tr) return;
       var partial = describe(tr);
-      note.textContent = '';
+      L10n.notice(note, '');
       save.disabled = false;
       job = { trace: tr, partial: partial };
       dialog.showModal();
     };
     dialog.onkeydown = function (e) { if (e.key === 'Escape') e.stopPropagation(); };
-    dialog.onclose = function () { if (!dialog.open) job = null; };
+    dialog.onclose = function () { if (!dialog.open) { job = null; L10n.notice(note, ''); } };
     save.onclick = async function () {
       if (!job || save.disabled) return;
       var active = job, tr = active.trace, s = tr.ascStatus;
@@ -1933,13 +1966,13 @@
       save.disabled = true;
       try {
         var parts = await Parsers.encodeClassicAsc(tr.frames, async function (progress) {
-          note.textContent = (L10n.t('generating') + " ") + Math.floor(progress * 100) + '%';
+          L10n.notice(note, () => (L10n.t('generating') + " ") + Math.floor(progress * 100) + '%');
           if (window.scheduler && window.scheduler.yield) await window.scheduler.yield();
           else await new Promise(function (resolve) { setTimeout(resolve, 0); });
           return current();
         });
         if (!current() || !parts) {
-          if (job === active && dialog.open) note.textContent = L10n.t('session_changed_no_output');
+          if (job === active && dialog.open) L10n.notice(note, () => L10n.t('session_changed_no_output'));
           return;
         }
         parts.splice(1, 0, '// retained=' + tr.frames.length + ' trimmed=' + tr.meta.trimmed +
@@ -1955,7 +1988,7 @@
         link.click();
         dialog.close();
       } catch (err) {
-        if (current()) note.textContent = L10n.t('export_failed') + err.message;
+        if (current()) L10n.notice(note, () => L10n.t('export_failed') + L10n.errorText(err));
       }
     };
   }
@@ -2114,7 +2147,7 @@
       state.live.trimmedSession += sesDrop;
       if (!state.live.capped) {
         state.live.capped = true;
-        toast(L10n.t('older_records_removed_at_the_300'));
+        toast(() => L10n.t('older_records_removed_at_the_300'));
       }
     }
   }
@@ -2367,7 +2400,7 @@
     var d = makeDemo();
     addDb('demo.dbc', d.db);
     addTrace(d.meta.filename, d.frames, d.meta);
-    toast(L10n.t('sample_loaded_1_dbc_message_1'));
+    toast(() => L10n.t('sample_loaded_1_dbc_message_1'));
   }
 
   /* Searchable guide */
@@ -2469,7 +2502,7 @@
       if (text.charCodeAt(0) === 0xFEFF) text = text.slice(1);
       cb(text, file.name);
     };
-    r.onerror = function () { toast(L10n.t('cannot_read_file'), true); };
+    r.onerror = function () { toast(() => L10n.t('cannot_read_file'), true); };
     r.readAsArrayBuffer(file);
     return r;
   }
@@ -2491,11 +2524,11 @@
   }
   async function readClp(file) {
     if (state.live.on || liveConnecting) {
-      toast(L10n.t('disconnect_before_offline_clp_playback'), true);
+      toast(() => L10n.t('disconnect_before_offline_clp_playback'), true);
       return;
     }
     if (!window.ClpPlayback) {
-      toast(L10n.t('missing_clp_reader_check_clp_js'), true);
+      toast(() => L10n.t('missing_clp_reader_check_clp_js'), true);
       return;
     }
     var job = pendingTraceParse = {}, button = $('cancelTraceImport');
@@ -2513,7 +2546,7 @@
       clpViewer.commit(source);
       host.scrollTop = 0;
     } catch (err) {
-      if (pendingTraceParse === job) toast((L10n.t('clp_not_opened_current_log_kept') + " ") + err.message, true);
+      if (pendingTraceParse === job) toast(() => (L10n.t('clp_not_opened_current_log_kept') + " ") + L10n.errorText(err), true);
     } finally {
       if (pendingTraceParse === job) {
         pendingTraceParse = null;
@@ -2551,7 +2584,7 @@
         return pendingTraceParse === job;
       });
     } catch (err) {
-      if (pendingTraceParse === job) toast(L10n.t('log_parse_failed') + err.message, true);
+      if (pendingTraceParse === job) toast(() => L10n.t('log_parse_failed') + L10n.errorText(err), true);
     } finally {
       tasks.port1.close();
       tasks.port2.close();
@@ -2565,7 +2598,7 @@
   function readTraceFile(file, cb) {
     if (!file) return;
     if (state.live.on || liveConnecting) {
-      toast(L10n.t('disconnect_the_bus_before_importing_a'), true);
+      toast(() => L10n.t('disconnect_the_bus_before_importing_a'), true);
       return;
     }
     cancelTraceRead();
@@ -2573,7 +2606,7 @@
     if (/\.clp$/i.test(file.name)) return readClp(file);
     var reader = pendingTraceRead = readFile(file, function (text, name) {
       if (state.live.on || liveConnecting) {
-        toast(L10n.t('log_import_canceled_for_live_connection'), true);
+        toast(() => L10n.t('log_import_canceled_for_live_connection'), true);
         return;
       }
       if (/\.asc$/i.test(name) && text.length >= 256 * 1024)
@@ -2581,7 +2614,7 @@
       else {
         var parsed;
         try { parsed = Parsers.parseTrace(text, name); }
-        catch (err) { toast(L10n.t('log_parse_failed') + err.message, true); return; }
+        catch (err) { toast(() => L10n.t('log_parse_failed') + L10n.errorText(err), true); return; }
         cb(parsed, name);
       }
     });
@@ -2662,20 +2695,21 @@
     var trcVersion = $('trcVersion');
     target.onchange = function () {
       $('trcOutput').classList.toggle('hidden', target.value !== 'trc');
-      $('convertNote').textContent = '';
+      L10n.notice($('convertNote'), '');
     };
     $('convertOpen').onclick = function () { closeDisplayMenus(); $('btnAbout').focus(); converter.showModal(); };
     converter.onclose = function () {
       job++;
       source.disabled = target.disabled = trcVersion.disabled = $('convertSave').disabled = false;
-      source.value = $('convertNote').textContent = '';
+      source.value = '';
+      L10n.notice($('convertNote'), '');
       trcVersion.value = '2.1';
-      $('convertDetected').textContent = L10n.t('auto_detect');
+      L10n.notice($('convertDetected'), () => L10n.t('auto_detect'));
     };
     source.onchange = async function () {
       var file = source.files[0], detected = $('convertDetected');
-      detected.textContent = L10n.t('auto_detect');
-      $('convertNote').textContent = '';
+      L10n.notice(detected, () => L10n.t('auto_detect'));
+      L10n.notice($('convertNote'), '');
       if (!file) return;
       target.value = /\.asc$/i.test(file.name) ? 'trc' : 'asc';
       target.onchange();
@@ -2684,20 +2718,20 @@
         if (source.files[0] !== file) return;
         var fmt = Parsers.detectFormat(header, file.name);
         var v = fmt === 'trc' && /^\s*;\s*\$FILEVERSION\s*=\s*(\d+\.\d+)\s*$/im.exec(header);
-        detected.textContent = fmt === 'trc' ? 'PCAN TRC' + (v ? ' ' + v[1] : '') :
-          fmt === 'asc' ? 'Vector ASC' : fmt === 'log' ? 'candump LOG' : L10n.t('unknown_2');
-      } catch (_) { if (source.files[0] === file) detected.textContent = L10n.t('cannot_read_file_2'); }
+        L10n.notice(detected, () => fmt === 'trc' ? 'PCAN TRC' + (v ? ' ' + v[1] : '') :
+          fmt === 'asc' ? 'Vector ASC' : fmt === 'log' ? 'candump LOG' : L10n.t('unknown_2'));
+      } catch (_) { if (source.files[0] === file) L10n.notice(detected, () => L10n.t('cannot_read_file_2')); }
     };
     $('convertSave').onclick = async function () {
       var file = source.files[0], note = $('convertNote'), id = ++job;
-      if (!file || file.size > 48 * 1024 * 1024) { note.textContent = L10n.t('choose_a_log_up_to_48'); return; }
+      if (!file || file.size > 48 * 1024 * 1024) { L10n.notice(note, () => L10n.t('choose_a_log_up_to_48')); return; }
       source.disabled = target.disabled = trcVersion.disabled = this.disabled = true;
-      note.textContent = L10n.t('reading');
+      L10n.notice(note, () => L10n.t('reading'));
       try {
         var text = await file.text();
         if (job !== id) return;
         var result = await Parsers.convertTrace(text, file.name, target.value, async function (progress) {
-          note.textContent = (L10n.t('converting') + " ") + Math.floor(progress * 100) + '%';
+          L10n.notice(note, () => (L10n.t('converting') + " ") + Math.floor(progress * 100) + '%');
           await new Promise(resolve => setTimeout(resolve, 0));
           return job === id;
         }, {
@@ -2710,9 +2744,10 @@
         link.download = file.name.replace(/\.[^.]+$/, '') + '-converted.' + target.value;
         link.click();
         setTimeout(function () { URL.revokeObjectURL(link.href); }, 30000);
-        note.textContent = (L10n.t('generated') + " ") + result.count + (" " + L10n.t('frames')) + (result.notice ? ' · ' + result.notice : '');
+        const {count, formatNotice} = result;
+        L10n.notice(note, () => (L10n.t('generated') + " ") + count + (" " + L10n.t('frames')) + (formatNotice() ? ' · ' + formatNotice() : ''));
       } catch (error) {
-        if (job === id) note.textContent = error.message;
+        if (job === id) L10n.notice(note, () => L10n.errorText(error));
       } finally {
         if (job === id) source.disabled = target.disabled = trcVersion.disabled = this.disabled = false;
       }
@@ -2726,10 +2761,10 @@
       else startPlayback(paused ? state.mode : 'standard');
     };
     $('btnAnimate').onclick = function () { startPlayback('animate'); };
-    $('btnStop').onclick = function () { stopPlayback(true); toast(L10n.t('stopped_and_returned_to_start')); };
+    $('btnStop').onclick = function () { stopPlayback(true); toast(() => L10n.t('stopped_and_returned_to_start')); };
     $('btnStep').onclick = stepPlayback;
     $('selSpeed').onchange = function () {
-      if (this.value === 'all') { state.instant = true; state.speed = 1; toast(L10n.t('all_data_press_play_to_show')); }
+      if (this.value === 'all') { state.instant = true; state.speed = 1; toast(() => L10n.t('all_data_press_play_to_show')); }
       else { state.instant = false; state.speed = parseFloat(this.value); }
     };
     $('chkLoop').onchange = function () { state.loop = this.checked; };
@@ -2858,7 +2893,7 @@
     $('btnFit').onclick = function () { view.zoomReset(); };   // Reset both axes.
     $('btnZoomSelect').onclick = function () {
       view.setToolMode(view.toolMode === 'select' ? null : 'select');
-      if (view.toolMode === 'select') toast(L10n.t('drag_boxes_to_zoom_click_again'));
+      if (view.toolMode === 'select') toast(() => L10n.t('drag_boxes_to_zoom_click_again'));
     };
     $('btnFitX').onclick = function () { view.fitX(); };
     $('btnFitY').onclick = function () { view.fitY(); };
@@ -2876,7 +2911,7 @@
       else if (key === 'enumAxis') {
         view.showEnumAxis = on;
         view.relayoutRanges();
-        toast(on ? L10n.t('show_dbc_labels_on_the_y') : L10n.t('show_numeric_y_labels'));
+        toast(() => on ? L10n.t('show_dbc_labels_on_the_y') : L10n.t('show_numeric_y_labels'));
       }
       syncDisplayOpts();
     }
@@ -3022,7 +3057,7 @@
       var btn = e.target.closest('[data-copy-export]');
       if (!btn) return;
       var path = exportsList[btn.dataset.copyExport].path;
-      try { await navigator.clipboard.writeText(path); toast(L10n.t('path_copied')); }
+      try { await navigator.clipboard.writeText(path); toast(() => L10n.t('path_copied')); }
       catch (_) { window.prompt(L10n.t('copy_the_export_path'), path); }
     };
     $('grantRetry').onclick = function () { probeManager(); };
@@ -3098,7 +3133,7 @@
     });
     bindAscExport();
     $('summaryOpen').onclick = function () {
-      $('summaryNote').textContent = '';
+      L10n.notice($('summaryNote'), '');
       $('summaryDialog').showModal();
     };
     $('summaryCopy').onclick = async function () {
@@ -3107,9 +3142,9 @@
       field.select();
       try {
         await navigator.clipboard.writeText(field.value);
-        $('summaryNote').textContent = L10n.t('copied');
+        L10n.notice($('summaryNote'), () => L10n.t('copied'));
       } catch (err) {
-        $('summaryNote').textContent = L10n.t('press_ctrl_c_or_c_to');
+        L10n.notice($('summaryNote'), () => L10n.t('press_ctrl_c_or_c_to'));
       }
     };
     $('quickStop').onclick = txStopCycle;
@@ -3197,12 +3232,12 @@
     $('fileDbc').addEventListener('change', function (e) {
       readFile(e.target.files[0], function (text, name) {
         var db = Parsers.parseDatabase(text, name);
-        if (!db.messages.length) { toast(L10n.t('no_messages_found_check_the_dbc'), true); return; }
+        if (!db.messages.length) { toast(() => L10n.t('no_messages_found_check_the_dbc'), true); return; }
         var exists = state.dbs.some(function (x) { return x.name === name; });
         var entry = addDb(name, db), issues = db.issues || [];
-        toast((exists ? L10n.t('replaced_database') : L10n.t('imported_database')) + name +
+        toast(() => (exists ? L10n.t('replaced_database') : L10n.t('imported_database')) + name +
           L10n.punct('(') + db.messages.length + (" " + L10n.t('messages_4') + " ") + db.signals.length + (" " + L10n.t('signals_3')) +
-          (issues.length ? ' · ' + issues[0] : '') +
+          (issues.length ? ' · ' + db.issues[0] : '') +
           (entry.txChange.stopped ? (" " + L10n.t('cyclic_tx_stopped_review_and_reselect')) :
             entry.txChange.invalidated ? (" " + L10n.t('tx_rows_deselected_review_and_reselect')) : ''),
           !!(issues.length || entry.txChange.stopped || entry.txChange.invalidated));
@@ -3213,13 +3248,13 @@
     $('fileTrace').addEventListener('change', function (e) {
       readTraceFile(e.target.files[0], function (parsed, name) {
         if (!parsed.frames.length) {
-          toast(L10n.t('no_valid_frames') + parsed.meta.skipped + (" " + L10n.t('unknown_lines')) + parsed.meta.unsupported + (" " + L10n.t('unsupported_lines')), true);
+          toast(() => L10n.t('no_valid_frames') + parsed.meta.skipped + (" " + L10n.t('unknown_lines')) + parsed.meta.unsupported + (" " + L10n.t('unsupported_lines')), true);
           return;
         }
-        var exists = state.traces.some(function (x) { return x.name === name; });
+        var exists = state.traces.some(function (x) { return x.meta?.format !== 'live' && x.name === name; });
         if (state.live.on) disconnectLive();
         addTrace(name, parsed.frames, parsed.meta); autoFitWidths();
-        toast((exists ? L10n.t('replaced_log') : L10n.t('imported_log')) + name + L10n.punct('(') + parsed.frames.length + (" " + L10n.t('frames')) +
+        toast(() => (exists ? L10n.t('replaced_log') : L10n.t('imported_log')) + name + L10n.punct('(') + parsed.frames.length + (" " + L10n.t('frames')) +
           (parsed.meta.skipped ? L10n.punct(';') + parsed.meta.skipped + (" " + L10n.t('unknown_lines_2')) : '') +
           (parsed.meta.unsupported ? L10n.punct(';') + parsed.meta.unsupported + (" " + L10n.t('unsupported_lines_2')) : '') + L10n.punct(')'),
           !!(parsed.meta.skipped || parsed.meta.unsupported));
@@ -3436,7 +3471,7 @@
       saveRxFilterStore();
       syncFilterUI();
       renderReceive(true);
-      toast(L10n.t('filter_off_showing_all_frames'));
+      toast(() => L10n.t('filter_off_showing_all_frames'));
     }
     $('rxFilter').onclick = function () {
       var sch = (rxFilter.selected && rxFilterScheme(rxFilter.selected)) ||
@@ -3517,7 +3552,7 @@
         saveRxFilterStore();
         renderFilterSchemes();
         if (wasActive) { syncFilterUI(); renderReceive(true); }
-        toast(L10n.t('deleted_filter') + name + '」');
+        toast(() => L10n.t('deleted_filter') + name + '」');
         return;
       }
       var sch = rxFilterScheme(name);
@@ -3532,7 +3567,7 @@
       renderFilterSchemes();
       renderReceive(true);
       closeFilterSchemesMenu();
-      toast(L10n.t('switched_to_filter') + name + '」');
+      toast(() => L10n.t('switched_to_filter') + name + '」');
     };
     $('filterNew').onclick = function () {
       filterChecked = new Set();
@@ -3543,9 +3578,9 @@
     };
     $('filterOverwrite').onclick = function () {
       var target = rxFilter.selected && rxFilterScheme(rxFilter.selected);
-      if (!target) return toast(L10n.t('select_a_filter_to_overwrite_first'), true);
+      if (!target) return toast(() => L10n.t('select_a_filter_to_overwrite_first'), true);
       var name = $('filterName').value.trim() || target.name;
-      if (name !== target.name && rxFilterScheme(name)) return toast(L10n.t('a_filter_already_exists') + name + '」', true);
+      if (name !== target.name && rxFilterScheme(name)) return toast(() => L10n.t('a_filter_already_exists') + name + '」', true);
       var prev = target.name;
       target.name = name;
       target.keys = Array.from(filterChecked);
@@ -3554,10 +3589,10 @@
       saveRxFilterStore();
       renderFilterSchemes();
       if (rxFilter.active) { syncFilterUI(); renderReceive(true); }
-      toast(L10n.t('overwrote') + name + '」');
+      toast(() => L10n.t('overwrote') + name + '」');
     };
     $('filterApply').onclick = function () {
-      if (!filterChecked.size) return toast(L10n.t('select_at_least_one_signal'), true);
+      if (!filterChecked.size) return toast(() => L10n.t('select_at_least_one_signal'), true);
       var name = $('filterName').value.trim() || nextFilterName();
       var keys = Array.from(filterChecked);
       var sch = rxFilterScheme(name);
@@ -3570,7 +3605,7 @@
       syncFilterUI();
       $('filterDialog').close();
       renderReceive(true);
-      toast(L10n.t('applied_filter') + name + L10n.t('showing_selected_values_only'));
+      toast(() => L10n.t('applied_filter') + name + L10n.t('showing_selected_values_only'));
     };
     // Drag the filter title independently of the resize handle.
     (function () {
@@ -3910,7 +3945,7 @@
     });
   }
   // A frame pin is independent of playback and A/B sample-and-hold cursors.
-  var pinnedFrame = null;
+  var pinnedFrame = null, pinnedMatch = null;
   // A channel filter creates a new array but retains the source frame objects.
   // Weak keys let removed logs and their bookmarks be collected together.
   var marksByTrace = new WeakMap();
@@ -4017,12 +4052,12 @@
   }
   function traceMatch(f) {
     if (state.live.on || !f || !Number.isFinite(f.time))
-      return { error: L10n.t('only_offline_trace_frames_can_be') };
+      return { get error() { return L10n.t('only_offline_trace_frames_can_be'); } };
     var index = lowerBoundTime(state.frames, f.time);
     while (index < state.frames.length && state.frames[index].time === f.time && state.frames[index] !== f) index++;
-    if (state.frames[index] !== f) return { error: L10n.t('frame_no_longer_in_this_log') };
+    if (state.frames[index] !== f) return { get error() { return L10n.t('frame_no_longer_in_this_log'); } };
     if ((f.channel == null ? 1 : f.channel) !== state.traceChannel)
-      return { error: (L10n.t('graphics_uses_another_channel_select') + " ") + rxChannelLabel(f) + (" " + L10n.t('first')) };
+      return { get error() { return (L10n.t('graphics_uses_another_channel_select') + " ") + rxChannelLabel(f) + (" " + L10n.t('first')); } };
     var match = traceSignalMatch(f);
     match.index = index;
     return match;
@@ -4035,7 +4070,7 @@
       var value = frameValue(sig, f);
       if (Number.isFinite(value)) return { sig: sig, value: value };
     }
-    return { error: L10n.t('no_matching_curve_select_a_signal') };
+    return { get error() { return L10n.t('no_matching_curve_select_a_signal'); } };
   }
   function traceAt(t) {
     if (state.live.on || !Number.isFinite(t)) return null;
@@ -4058,7 +4093,7 @@
   }
   function clearTracePin() {
     if (!pinnedFrame) return;
-    pinnedFrame = null;
+    pinnedFrame = pinnedMatch = null;
     updateBookmarkButton();
     view.traceTime = null;
     $('tracePin').classList.add('hidden');
@@ -4067,8 +4102,13 @@
   function locateWave(f) {
     if (state.live.on || (rxOverwrite && !rxFilter.active)) return;
     var match = traceMatch(f);
-    if (match.error) return toast(match.error, true);
+    if (match.error) return toast(() => match.error, true);
     showTracePin(f, match);
+  }
+  function renderTracePin(f, match) {
+    var text = rxChannelLabel(f) + ' · ' + hexId(Parsers.frameKey(f)) + ' · #' + (match.index + 1) +
+      ' · ' + f.time.toFixed(6) + ' s · ' + signalLabel(match.sig) + ' ' + Parsers.formatValue(match.sig, match.value);
+    $('tracePinText').textContent = $('tracePinText').title = text;
   }
   function showTracePin(f, match) {
     pinnedFrame = f;
@@ -4079,9 +4119,8 @@
       view.viewEnd = view.viewStart + span;
     }
     view.traceTime = f.time;
-    var text = rxChannelLabel(f) + ' · ' + hexId(Parsers.frameKey(f)) + ' · #' + (match.index + 1) +
-      ' · ' + f.time.toFixed(6) + ' s · ' + signalLabel(match.sig) + ' ' + Parsers.formatValue(match.sig, match.value);
-    $('tracePinText').textContent = $('tracePinText').title = text;
+    pinnedMatch = match;
+    renderTracePin(f, match);
     $('tracePin').classList.remove('hidden');
     openTracePane('image');
     $('traceReturn').focus({ preventScroll: true });
@@ -4089,12 +4128,12 @@
   }
   function locateRow(f) {
     if (state.live.on) return;
-    if (rxOverwrite && !rxFilter.active) return toast(L10n.t('turn_off_by_id_in_receive'), true);
-    if (!f) return toast(L10n.t('no_frame_for_this_channel_before'), true);
+    if (rxOverwrite && !rxFilter.active) return toast(() => L10n.t('turn_off_by_id_in_receive'), true);
+    if (!f) return toast(() => L10n.t('no_frame_for_this_channel_before'), true);
     var rid = rxIds.get(f);
     var row = rid && $('rxList').querySelector('[data-rid="' + rid + '"]');
     if (!row || rxChronSource !== state.frames || rxFrameById.get(rid) !== f)
-      return toast(L10n.t('frame_outside_trace_check_progress_cleared'), true);
+      return toast(() => L10n.t('frame_outside_trace_check_progress_cleared'), true);
     openTracePane('receive');
     row.scrollIntoView({ block: 'center', inline: 'nearest' });
     row.querySelector('.trace-link').focus({ preventScroll: true });
@@ -4359,7 +4398,7 @@
     rxPageIndex = index;
     if (!rxSort && $('rxFollow').checked && index + 1 < $('rxPage').length) {
       $('rxFollow').checked = false;
-      toast(L10n.t('follow_off_enable_follow_to_return'));
+      toast(() => L10n.t('follow_off_enable_follow_to_return'));
     }
     renderReceive(true);
     $('rxBody').scrollTop = 0;
@@ -4498,27 +4537,24 @@
     return parts.map(function (x) { return parseInt(x, 16); });
   }
   // Only local validation errors carry a formatter. Driver text remains opaque.
-  function txValidationError(format) {
-    return Object.assign(new Error(format()), { format });
-  }
   function txFrame(row) {
     var id = txParseId(row.idText), data = txParseData(row.dataText);
-    if (!Number.isFinite(id)) throw txValidationError(() => L10n.t('enter_a_complete_id_from_0'));
-    if (!data) throw txValidationError(() => L10n.t('enter_up_to_8_hex_bytes'));
+    if (!Number.isFinite(id)) throw L10n.error(() => L10n.t('enter_a_complete_id_from_0'));
+    if (!data) throw L10n.error(() => L10n.t('enter_up_to_8_hex_bytes'));
     var msg = state.msgById.get(id);
-    if (msg && msg.blocked) throw txValidationError(() => msg.blocked + L10n.t('cannot_transmit_this_message'));
-    if (msg && msg.fd) throw txValidationError(() => L10n.t('can_fd_detected_only_classic_can'));
-    if (msg && msg.frameFormatUnknown) throw txValidationError(() => L10n.t('unconfirmed_database_frame_format_transmission_blocked'));
+    if (msg && msg.blocked) throw L10n.error(() => msg.blocked + L10n.t('cannot_transmit_this_message'));
+    if (msg && msg.fd) throw L10n.error(() => L10n.t('can_fd_detected_only_classic_can'));
+    if (msg && msg.frameFormatUnknown) throw L10n.error(() => L10n.t('unconfirmed_database_frame_format_transmission_blocked'));
     // When the database only has a low-ID extended definition, refuse to guess standard.
     if (!msg && id <= 0x7FF && state.msgById.has(Parsers.messageKey(id, true))) {
-      throw txValidationError(() => L10n.t('extended_dbc_frame_append_x_e'));
+      throw L10n.error(() => L10n.t('extended_dbc_frame_append_x_e'));
     }
     if (msg && msg.mux) {
-      if (row.muxSelection == null) throw txValidationError(() => L10n.t('expand_the_message_and_select_a'));
+      if (row.muxSelection == null) throw L10n.error(() => L10n.t('expand_the_message_and_select_a'));
       var branch = Parsers.muxBranch(msg, data);
-      if (!branch || branch.value !== row.muxSelection) throw txValidationError(() => L10n.t('selector_or_length_does_not_match'));
+      if (!branch || branch.value !== row.muxSelection) throw L10n.error(() => L10n.t('selector_or_length_does_not_match'));
     } else if (msg && Number.isInteger(msg.dlc) && data.length !== msg.dlc) {
-      throw txValidationError(() => L10n.t('data_length_differs_from_dbc_dlc') + msg.dlc + L10n.t('close_2'));
+      throw L10n.error(() => L10n.t('data_length_differs_from_dbc_dlc') + msg.dlc + L10n.t('close_2'));
     }
     var chan = liveChannelByKey(row.channelKey) || (state.live.channels || [])[0] || null;
     return { id: id % 0x80000000, ext: id >= 0x80000000, data: data,
@@ -4532,7 +4568,7 @@
   }
   function txChooseMux(row, key) {
     var msg = state.msgById.get(txParseId(row.idText));
-    if (!msg || !msg.mux || !msg.mux.branches.has(key) || msg.fd) throw new Error(L10n.t('invalid_branch'));
+    if (!msg || !msg.mux || !msg.mux.branches.has(key) || msg.fd) throw L10n.error(() => L10n.t('invalid_branch'));
     if (row.muxSelection === key && txMuxBranch(row, msg)) return;
     var data = Parsers.selectMuxPayload(msg, key, txParseData(row.dataText));
     txSetRowEnabled(row, false); // Changing the layout must not auto-send a partially configured branch.
@@ -4554,9 +4590,9 @@
     var branch = msg && msg.mux ? txMuxBranch(row, msg) : null;
     var options = msg && msg.mux ? (branch ? branch.signals : []) : (msg ? msg.signals : []);
     var sig = options.find(function (s) { return signalToken(s) === name; });
-    if (!sig) throw new Error(L10n.t('signal_not_in_this_message_or'));
+    if (!sig) throw L10n.error(() => L10n.t('signal_not_in_this_message_or'));
     var data = txPayloadForSignal(row, msg);
-    if (!data) throw new Error(L10n.t('correct_data_or_check_dbc_dlc'));
+    if (!data) throw L10n.error(() => L10n.t('correct_data_or_check_dbc_dlc'));
     Parsers.encodeSignal(sig, sig.enum ? txResolveEnumInput(sig, value) : value, data, !!sig.enum);
     var dataText = txBytesText(data);
     var next = txFrame(Object.assign({}, row, { dataText: dataText }));
@@ -4565,7 +4601,7 @@
       var updated = Object.assign({}, running, { frame: next });
       if (!txBridgeCycle('upsert', { row: txCycleRow(updated) })) {
         txCycleConnectionLost(() => L10n.t('disconnected_changes_not_submitted'));
-        throw new Error(L10n.t('cannot_update_cyclic_frame'));
+        throw L10n.error(() => L10n.t('cannot_update_cyclic_frame'));
       }
       updated.pendingRequest = state.live.link.cycleRequestId;
       state.tx.cycle.set(row, updated);
@@ -4605,7 +4641,7 @@
         if (ok) return String(sum);
       }
     }
-    throw new Error(L10n.t('enter_a_number_or_choose_an'));
+    throw L10n.error(() => L10n.t('enter_a_number_or_choose_an'));
   }
   // Reserved enum entries (e.g. bitfield "Reserve (2048)") are hidden from
   // the dropdown only; the value stays sendable by typing the number.
@@ -4724,7 +4760,7 @@
       if (!state.tx.rows.length) { localStorage.removeItem(TX_SAVE_KEY); return; }
       localStorage.setItem(TX_SAVE_KEY, JSON.stringify(txConfigObject()));
     } catch (e) {
-      if (!txSaveNow.warned) { txSaveNow.warned = true; toast(L10n.t('tx_auto_save_failed_changes_may'), true); }
+      if (!txSaveNow.warned) { txSaveNow.warned = true; toast(() => L10n.t('tx_auto_save_failed_changes_may'), true); }
     }
   }
   function txSaveSoon() {
@@ -4787,7 +4823,7 @@
   // File export/import of the same config, for backup or another computer.
   // Import replaces rows and re-saves locally; cycle never auto-starts.
   function txExportConfig() {
-    if (!state.tx.rows.length) { toast(L10n.t('no_tx_setup_to_export'), true); return; }
+    if (!state.tx.rows.length) { toast(() => L10n.t('no_tx_setup_to_export'), true); return; }
     var d = new Date(), pad = function (n) { return ('0' + n).slice(-2); };
     var name = 'canoe-like-tx-' + d.getFullYear() + pad(d.getMonth() + 1) + pad(d.getDate()) + '.json';
     var url = URL.createObjectURL(new Blob([JSON.stringify(txConfigObject(), null, 2)], { type: 'application/json' }));
@@ -4795,17 +4831,17 @@
     a.href = url; a.download = name;
     document.body.appendChild(a); a.click(); a.remove();
     setTimeout(function () { URL.revokeObjectURL(url); }, 1000);
-    toast((L10n.t('tx_setup_exported') + " ") + name);
+    toast(() => (L10n.t('tx_setup_exported') + " ") + name);
   }
   function txImportConfigFile(file) {
     readFile(file, function (text) {
       var rows = txParseConfigText(text);
-      if (!rows) { toast(L10n.t('invalid_tx_json_or_over_512'), true); return; }
+      if (!rows) { toast(() => L10n.t('invalid_tx_json_or_over_512'), true); return; }
       if (state.tx.rows.length && !window.confirm((L10n.t('replace_current') + " ") + state.tx.rows.length + (" " + L10n.t('tx_rows')))) return;
       txPauseForEdit();
       txApplyConfigRows(rows);
       renderTx(); txSaveNow();
-      toast((L10n.t('imported') + " ") + rows.length + (" " + L10n.t('tx_rows_2')));
+      toast(() => (L10n.t('imported') + " ") + rows.length + (" " + L10n.t('tx_rows_2')));
     });
   }
   // Flush a pending debounced save so an edit-then-refresh is not lost.
@@ -4883,7 +4919,7 @@
   var txPendingAcks = [];
   function txStat(row) {
     if (!row.txStat) {
-      row.txStat = { count: 0, lastAt: 0, state: '', mode: '', error: '', bridgeSent: null, bus: '' };
+      row.txStat = { count: 0, lastAt: 0, state: '', mode: '', error: '', bridgeSent: null, bus: null };
     }
     return row.txStat;
   }
@@ -4917,7 +4953,9 @@
   }
   function txBusLabelForm(full, chanRef) {
     if (!state.live.on) return '';
-    var chan = txResolveChannel(chanRef);
+    return formatTxTarget(txResolveChannel(chanRef), full);
+  }
+  function formatTxTarget(chan, full) {
     if (!chan) return '';
     if (chan.interface === 'demo') {
       return (full ? 'demo / ' + chan.channel : chan.label) + (" " + L10n.t('simulation_no_hardware'));
@@ -4929,9 +4967,8 @@
     else if (chan.interface === 'socketcan') label += L10n.t('system_bitrate');
     return label;
   }
-  function txChannelLabelForRow(row) {
-    var chan = liveChannelByKey(row && row.channelKey) || (state.live.channels || [])[0];
-    return chan ? txBusLabel(chan) : '';
+  function txTarget(row) {
+    return liveChannelByKey(row && row.channelKey) || (state.live.channels || [])[0];
   }
   // Options for a row's channel dropdown: connected buses first; before
   // connecting, detected buses (plus demo CAN1/CAN2) so a row can be
@@ -5029,9 +5066,10 @@
     var title = cycling ? L10n.t('cyclic_tx') + period + ' ms' + L10n.punct(')')
       : error ? L10n.t('send_failed') : L10n.t('tx_status');
     if (st.bus || cycling) {
-      title += ("\n" + L10n.t('target')) + (st.bus || txChannelLabelForRow(row));
-      var fullBus = txBusFullLabel(liveChannelByKey(row.channelKey));
-      if (fullBus && fullBus !== (st.bus || txChannelLabelForRow(row))) title += L10n.punct('(') + fullBus + L10n.punct(')');
+      var target = st.bus || txTarget(row);
+      var shortBus = formatTxTarget(target, false), fullBus = formatTxTarget(target, true);
+      title += '\n' + L10n.t('target') + shortBus;
+      if (fullBus && fullBus !== shortBus) title += L10n.punct('(') + fullBus + L10n.punct(')');
     }
     title += ("\n" + L10n.t('confirmed_tx_total')) + st.count + (" " + L10n.t('frames'));
     if (st.lastAt) title += ("\n" + L10n.t('last')) + txClock(st.lastAt);
@@ -5083,15 +5121,16 @@
         st.state = 'ok';
         st.mode = 'once';
         st.error = '';
-        st.bus = txBusLabel(liveChannelByKey(ack.channel_key || (row && row.channelKey)));
+        st.bus = txResolveChannel(liveChannelByKey(ack.channel_key || row.channelKey));
         txRefreshRowStatus(row, true);
       }
       if (!txPendingAcks.length) {
-        toast((L10n.t('bridge_confirmed_tx_to') + " ") + txBusLabel(liveChannelByKey(ack.channel_key)));
+        const target = txResolveChannel(liveChannelByKey(ack.channel_key));
+        toast(() => L10n.t('bridge_confirmed_tx_to') + ' ' + formatTxTarget(target, false));
       }
       return;
     }
-    var message = ack.message ? () => L10n.diagnostic(ack.message) : () => L10n.t('unknown_error');
+    var message = ack.message ? () => wireText(ack) : () => L10n.t('unknown_error');
     if (row) txMarkError(row, message);
     if (state.tx.cycle) { txMarkCycleRowsError(message); txCancelCycle(); renderTx(); }
     toast(() => L10n.t('bridge_send_failed') + message(), true);
@@ -5136,7 +5175,7 @@
       st.bridgeSent = sent;
       st.mode = 'cycle';
       st.error = '';
-      st.bus = txChannelLabelForRow(row);
+      st.bus = txTarget(row);
       txRefreshRowStatus(row);
     });
   }
@@ -5330,18 +5369,18 @@
     if (periodic) {
       var t = String(row.period).trim();
       if (!/^\d+$/.test(t) || !Number.isSafeInteger(Number(t)) || Number(t) > 2147483647) {
-        throw txValidationError(() => L10n.t('period_must_be_an_integer_in'));
+        throw L10n.error(() => L10n.t('period_must_be_an_integer_in'));
       }
       period = Number(t);
       if (period === 0) return null;
-      if (period < 50) throw txValidationError(() => L10n.t('period_must_be_0_or_at'));
+      if (period < 50) throw L10n.error(() => L10n.t('period_must_be_0_or_at'));
     }
     if (state.live.on && row.channelKey && !liveChannelByKey(row.channelKey)) {
-      throw txValidationError(() => L10n.t('channel_offline') + row.channelKey + L10n.t('select_or_connect_a_channel'));
+      throw L10n.error(() => L10n.t('channel_offline') + row.channelKey + L10n.t('select_or_connect_a_channel'));
     }
     if (state.live.on && state.live.channels.length) {
       var target = liveChannelByKey(row.channelKey) || state.live.channels[0];
-      if (target.state === 'error') throw txValidationError(() => L10n.t('channel_disconnected') + target.label);
+      if (target.state === 'error') throw L10n.error(() => L10n.t('channel_disconnected') + target.label);
     }
     return { row: row, frame: txFrame(row), period: period };
   }
@@ -5353,7 +5392,7 @@
         var checked = txPrepareRow(row, periodic);
         if (checked) rows.push(checked);
       } catch (e) {
-        var err = txValidationError(() => L10n.t('tx_row') + ' ' + (i + 1) + ' ' + L10n.t('colon') +
+        var err = L10n.error(() => L10n.t('tx_row') + ' ' + (i + 1) + ' ' + L10n.t('colon') +
           (e.format ? e.format() : e.message));
         err.txRow = row;
         throw err;
@@ -5370,10 +5409,10 @@
       toast(e.format || e.message, true);
       return;
     }
-    if (!rows.length) { toast(L10n.t('no_tx_rows_enabled'), true); return; }
+    if (!rows.length) { toast(() => L10n.t('no_tx_rows_enabled'), true); return; }
     if (!state.live.on) {
       rows.forEach(function (r) { txMarkError(r.row, () => L10n.t('bus_disconnected_nothing_sent')); });
-      toast(L10n.t('bus_disconnected_sending_disabled'), true);
+      toast(() => L10n.t('bus_disconnected_sending_disabled'), true);
       return;
     }
     var n = 0;
@@ -5393,7 +5432,7 @@
       txRefreshRowStatus(rows[i].row);
       n++;
     }
-    toast(n === rows.length
+    toast(() => n === rows.length
       ? (L10n.t('submitted') + " ") + n + (" " + L10n.t('frames_awaiting_confirmation'))
       : (L10n.t('connection_unavailable_submitted') + " ") + n + ' / ' + rows.length + (" " + L10n.t('frames')), n !== rows.length);
   }
@@ -5414,15 +5453,16 @@
   function txStartCycle() {
     if (disconnectTimer != null) return;
     if (state.tx.cycle) {
-      toast(L10n.t('cyclic_tx_already_running') + state.tx.cycle.size + (" " + L10n.t('entries')));
+      const cycleSize = state.tx.cycle.size;
+      toast(() => L10n.t('cyclic_tx_already_running') + cycleSize + (" " + L10n.t('entries')));
       return;
     }
-    if (!state.live.on) { toast(L10n.t('connect_before_cyclic_tx'), true); return; }
+    if (!state.live.on) { toast(() => L10n.t('connect_before_cyclic_tx'), true); return; }
     if (!state.live.link || !state.live.link.supportsCycle) {
       state.tx.rows.forEach(function (row) {
         if (row.enabled) txMarkError(row, () => L10n.t('update_bridge_zip_for_cyclic_tx'));
       });
-      toast(L10n.t('local_cyclic_tx_requires_a_newer'), true);
+      toast(() => L10n.t('local_cyclic_tx_requires_a_newer'), true);
       return;
     }
     var rows;
@@ -5432,8 +5472,8 @@
       toast(e.format || e.message, true);
       return;
     }
-    if (!rows.length) { toast(L10n.t('no_enabled_cyclic_rows_period_0'), true); return; }
-    if (rows.length > 256) { toast(L10n.t('maximum_256_cyclic_rows'), true); return; }
+    if (!rows.length) { toast(() => L10n.t('no_enabled_cyclic_rows_period_0'), true); return; }
+    if (rows.length > 256) { toast(() => L10n.t('maximum_256_cyclic_rows'), true); return; }
     if (!txBridgeCycle('replace', { rows: rows.map(txCycleRow) })) {
       rows.forEach(function (r) { txMarkError(r.row, () => L10n.t('cyclic_request_not_delivered')); });
       txCycleConnectionLost(() => L10n.t('disconnected_cyclic_request_not_delivered'));
@@ -5448,11 +5488,11 @@
       st.bridgeSent = null;   // first bridge stats report credits from zero
       st.mode = 'cycle';
       st.error = '';
-      st.bus = txChannelLabelForRow(r.row);
+      st.bus = txTarget(r.row);
     });
     renderTx();
     txRefreshTxHint();
-    toast(L10n.t('submitted_cyclic_setup') + rows.length + (" " + L10n.t('rows_awaiting_confirmation')));
+    toast(() => L10n.t('submitted_cyclic_setup') + rows.length + (" " + L10n.t('rows_awaiting_confirmation')));
   }
   function txSetRowEnabled(row, enabled) {
     var cycle = state.tx.cycle;
@@ -5476,7 +5516,7 @@
         st.bridgeSent = null;
         st.mode = 'cycle';
         st.error = '';
-        st.bus = txChannelLabelForRow(row);
+        st.bus = txTarget(row);
       }
     } else if (cycle.has(row)) {
       if (!txBridgeCycle('remove', { key: txEnsureRid(row) })) {
@@ -5533,13 +5573,13 @@
     if (!state.tx.cycle) return;
     if (!txCancelCycle()) return;
     $('txList').querySelectorAll('.tx-cycle-on').forEach(function (el) { el.classList.remove('tx-cycle-on'); });
-    toast(L10n.t('tx_list_changed_requested_cyclic_stop'));
+    toast(() => L10n.t('tx_list_changed_requested_cyclic_stop'));
   }
   function txStopCycle() {
     if (!state.live.on || !state.live.link || !state.live.link.supportsCycle) return;
     var accepted = txCancelCycle(true);
     renderTx();
-    if (accepted) toast(L10n.t('requested_cyclic_stop'));
+    if (accepted) toast(() => L10n.t('requested_cyclic_stop'));
   }
   /* Automatic view font size with manual overrides and reset. */
   function autoViewFont(w) {
@@ -5808,7 +5848,7 @@
       txPauseForEdit();
       state.tx.rows = []; txExpanded.clear();
       renderTx(); txSaveNow();   // empty list removes the saved key at once
-      toast(L10n.t('tx_setup_cleared'));
+      toast(() => L10n.t('tx_setup_cleared'));
     };
     $('txExport').onclick = txExportConfig;
     $('txImport').onclick = function () { $('txImportFile').click(); };
@@ -5893,7 +5933,8 @@
         chanRow.channelKey = chanInp.value;
         txSaveSoon();
         txRefreshRowStatus(chanRow);
-        toast((L10n.t('tx_channel_changed_to') + " ") + chanInp.options[chanInp.selectedIndex].textContent);
+        const chosenChannel = chanInp.options[chanInp.selectedIndex].textContent;
+        toast(() => (L10n.t('tx_channel_changed_to') + " ") + chosenChannel);
         return;
       }
       var muxInp = e.target.closest && e.target.closest('[data-tx-mux]');
@@ -5902,8 +5943,8 @@
         if (!muxRow) return;
         try {
           txChooseMux(muxRow, muxInp.value);
-          toast(L10n.t('branch_selected_review_data_and_reselect'));
-        } catch (err) { toast(err.message, true); }
+          toast(() => L10n.t('branch_selected_review_data_and_reselect'));
+        } catch (err) { toast(err.format || err.message, true); }
         renderTx();
         return;
       }
@@ -5941,7 +5982,7 @@
           var sig = msg && msg.signals.find(function (s) { return signalToken(s) === sigInp.dataset.sig; });
           var oldText = sig ? txSignalDisplayText(sig, txPayloadForSignal(row, msg)) : '';
           sigInp.value = oldText;
-          toast(err.message + L10n.t('original_data_kept'), true);
+          toast(() => L10n.errorText(err) + L10n.t('original_data_kept'), true);
         }
         return;
       }
@@ -6011,16 +6052,19 @@
 
   /* ---------- boot: empty by default ---------- */
   L10n.init();
-  L10n.onChange(function (previous) {
+  L10n.onChange(function () {
     applyTips();
     if (lastSummary) $('summaryText').value = sessionSummary(lastSummary, lastSummary.status, lastSummary.ended);
     $('btnFullscreen').querySelector('.lbl').textContent = document.body.classList.contains('focus-mode')
       ? L10n.t('exit_full_screen') : L10n.t('full_screen');
     for (const id of ['liveStatus','managerHint','convertDetected','convertNote','summaryNote','ascNote','hwConfirmText','toast']) {
-      const element = $(id);
-      if (!element.childElementCount) element.textContent = L10n.relabel(element.textContent, previous);
+      L10n.refreshNotice($(id));
     }
-    if (toast.format) $('toast').textContent = toast.format();
+    if (pinnedFrame) renderTracePin(pinnedFrame, pinnedMatch);
+    var menu = $('fileMenu');
+    if (!menu.classList.contains('hidden')) {
+      openFileMenu(menu.dataset.kind, $(menu.dataset.kind === 'db' ? 'chipDbc' : 'chipTrace'));
+    }
     if ($('bookmarkDialog').open) {
       var draft = $('bookmarkLabel').value;
       renderBookmarks();
@@ -6063,9 +6107,12 @@
     showConnection(state.live.on ? state.live.channels : []);
     recordHint = L10n.t('run_canoe_like_bat_and_use');
     renderRecording(recordState, typeof recordingLabel === 'function' ? recordingLabel() : recordingLabel || '');
+    refreshChannelLabels();
     if (liveDevices && liveDevices.length) {
       deviceOptions(false);
       updateLiveChannelSummary();
+    } else if (!liveDevices) {
+      renderLiveChannelChoices();
     }
     if (location.hostname === '127.0.0.1' || location.hostname === 'localhost') {
       $('bridgeDownload').title = L10n.t('download_bridge_from_the_official_site');

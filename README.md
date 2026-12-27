@@ -424,7 +424,7 @@ FD is reserved by protocol fields `fd`, `brs`, future `data_bitrate` and adverti
 
 ### Language resources and contributions
 
-Run `node --test tests/i18n.test.cjs` for catalog and key checks. The regression workflow runs this test in the full Node suite. Static elements use `data-i18n` keys and dynamic labels use `L10n.t(key)`.
+Run `node --test tests/i18n.test.cjs` for catalog and key checks. The regression workflow runs this test in the full Node suite. Static elements use `data-i18n` keys and dynamic labels use `L10n.t(key)`. For persistent notices use `L10n.notice(element, () => ...)` with the original arguments. Never translate substrings or punctuation in rendered text.
 
 English is the canonical development and fallback language. Keep Simplified Chinese translations in the corresponding language pack, not business logic. Add matching keys and named placeholders for both languages whenever controls, status, help or error messages change. Keep identifiers, protocol values, file-format syntax and imported values language-independent. Maintain both versions of this README and the in-app manual together. Check both language layouts, script loading via file:// and local/hosted pages, and language resources in the release package. Never convert imported file content because of the chosen UI language.
 

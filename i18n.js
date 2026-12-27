@@ -11,11 +11,27 @@ var L10n = (function () {
   function t(key) { return packs[locale].text[key] ?? packs.en.text[key] ?? key; }
   // Wire codes take precedence. Legacy messages are translated only at
   // display boundaries. Neither the locale nor the text drives a command.
+  // Nested bridge-generated sentences (driver classification, export cause)
+  // translate only on an exact catalog match; user data stays literal.
+  function nested(value) {
+    if (typeof value !== 'string') return value;
+    for (const pack of Object.values(packs)) {
+      if (pack === packs[locale]) continue;
+      for (const [key, pattern] of Object.entries(pack.diagnostics)) {
+        if (pattern === value && packs[locale].diagnostics[key]) return packs[locale].diagnostics[key];
+      }
+    }
+    return value;
+  }
   function diagnostic(raw, code, args = []) {
     if (!raw || typeof raw !== 'string') return raw;
     const dict = packs[locale].diagnostics;
-    if (code && Object.hasOwn(dict, code) && Array.isArray(args) && (args.length || !dict[code].includes('{arg'))) {
-      return dict[code].replace(/\{arg(\d+)\}/g, (_, i) => code === 'export_failed' ? diagnostic(args[i]) : args[i]);
+    if (code) {
+      if (!Object.hasOwn(dict, code) || !Array.isArray(args)) return raw;
+      const template = dict[code];
+      if ([...template.matchAll(/\{arg(\d+)\}/g)].some(m => args[m[1]] == null)) return raw;
+      return template.replace(/\{arg(\d+)\}/g, (_, i) =>
+        code === 'export_failed' && i === '0' ? nested(args[i]) : args[i]);
     }
     for (const pack of Object.values(packs)) {
       if (pack === packs[locale]) continue;
@@ -31,7 +47,7 @@ var L10n = (function () {
           const idx = rest.indexOf(middle);
           if (idx < 0 || !rest.endsWith(suffix)) continue;
           const first = rest.slice(0,idx), second = rest.slice(idx+middle.length,rest.length-suffix.length);
-          return dict[key].replace(/\{arg(\d+)\}/g, (_, i) => i === '0' ? diagnostic(first) : second);
+          return dict[key].replace(/\{arg(\d+)\}/g, (_, i) => i === '0' && key === 's_driver_detail_s' ? nested(first) : i === '0' ? first : second);
         }
         if (rest.endsWith(right)) return dict[key].replace('{arg0}', () => rest.slice(0,rest.length-right.length));
       }
@@ -44,34 +60,20 @@ var L10n = (function () {
     if (locale === 'en') return mark;
     return {'(': '（', ')': '）', ':': '：', ';': '；', ',': '，'}[mark] ?? mark;
   }
-  // Only for existing, plain UI notices. Do not call on data or form values.
-  // Retained notices are often composites (prefix + count + suffix), so
-  // translate longest known fragments in place. Ambiguous fragments (same
-  // old text, different new text) and very short fragments are left alone:
-  // guessing would corrupt meaning or user names embedded in the notice.
-  function relabel(text, old) {
-    if (!text || old === locale || !packs[old]) return text;
-    const byValue = new Map();
-    for (const section of ['text', 'diagnostics']) {
-      for (const [key, value] of Object.entries(packs[old][section])) {
-        if (!value || value.includes('{arg')) continue;
-        const next = packs[locale][section][key];
-        if (next == null || next === value) continue;
-        if (byValue.has(value) && byValue.get(value) !== next) byValue.set(value, null);
-        else byValue.set(value, next);
-      }
-    }
-    const fragments = [...byValue.entries()]
-      .filter(([value, next]) => next != null && value.length >= 3)
-      .sort((a, b) => b[0].length - a[0].length);
-    let out = '', i = 0;
-    while (i < text.length) {
-      const hit = fragments.find(([value]) => text.startsWith(value, i));
-      if (hit) { out += hit[1]; i += hit[0].length; }
-      else { out += text[i]; i++; }
-    }
-    if (locale === 'en') out = out.replace(/[（）：；，]/g, m => ({'（': '(', '）': ')', '：': ': ', '；': '; ', '，': ', '}[m]));
-    return out;
+  // Keep a formatter only for the current notice in each persistent UI slot.
+  // A literal replaces the formatter, including when clearing a dialog.
+  function notice(el, value) {
+    el.noticeFormat = typeof value === 'function' ? value : null;
+    el.textContent = el.noticeFormat ? el.noticeFormat() : value;
+  }
+  function refreshNotice(el) {
+    if (el.noticeFormat) el.textContent = el.noticeFormat();
+  }
+  function error(format, Type = Error) {
+    return Object.assign(new Type(format()), {format});
+  }
+  function errorText(err) {
+    return typeof err.format === 'function' ? err.format() : err.message || String(err);
   }
   function guide() { return (packs[locale].guide || packs.en.guide).map(entry => ({...entry})); }
   function onChange(fn) { listeners.push(fn); }
@@ -111,5 +113,5 @@ var L10n = (function () {
     onChange(sync);
     menu.onchange = () => set(menu.value);
   }
-  return {t, diagnostic, relabel, punct, guide, bind, init, set, onChange, get locale() { return locale; }};
+  return {t, diagnostic, notice, refreshNotice, error, errorText, punct, guide, bind, init, set, onChange, get locale() { return locale; }};
 })();
