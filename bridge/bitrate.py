@@ -16,7 +16,7 @@ def parse_bitrate(value):
         if value.isascii() and value.isdecimal() and len(value) <= 7:
             value = int(value)
     if type(value) is not int or not 1 <= value <= MAX_BITRATE:
-        raise BitrateError("波特率必须是 1 至 1000000 bit/s 的整数")
+        raise BitrateError("Bitrate must be an integer from 1 to 1000000 bit/s")
     return value
 
 
@@ -52,4 +52,4 @@ def bus_bitrate_kwargs(interface, bitrate):
         timing = _pcan_exact_timing(bitrate, VALID_PCAN_CAN_CLOCKS, iterate)
         if timing is not None:
             return {"bitrate": bitrate, "timing": timing}
-    raise BitrateError("当前 PCAN 驱动不能精确使用 %d bit/s；未连接，也未改用其他速率" % bitrate)
+    raise BitrateError("The PCAN driver cannot use exactly %d bit/s. No connection or fallback was attempted." % bitrate)

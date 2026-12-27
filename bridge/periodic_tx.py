@@ -11,28 +11,28 @@ COMMANDS = {"tx_cycle_replace", "tx_cycle_upsert", "tx_cycle_remove", "tx_cycle_
 
 def checked_frame(payload):
     if not isinstance(payload, dict):
-        raise ValueError("无效的 CAN 报文")
+        raise ValueError("Invalid CAN frame")
     # Reserve frame-format flags without advertising or silently emulating FD.
     fd, brs = payload.get("fd", False), payload.get("brs", False)
     if type(fd) is not bool or type(brs) is not bool or fd or brs:
-        raise ValueError("当前只支持经典 CAN 发送，不能发送 CAN FD / BRS")
+        raise ValueError("Classic CAN transmission only. CAN FD / BRS is unsupported.")
     can_id, ext, data = payload.get("id"), payload.get("ext"), payload.get("data")
     if type(ext) is not bool or type(can_id) is not int or not 0 <= can_id <= (0x1FFFFFFF if ext else 0x7FF):
-        raise ValueError("CAN ID 或帧类型无效")
+        raise ValueError("Invalid CAN ID or frame type")
     if not isinstance(data, list) or len(data) > 8 or any(type(b) is not int or not 0 <= b <= 255 for b in data):
-        raise ValueError("经典 CAN Data 必须包含 0 至 8 个有效字节")
+        raise ValueError("Classic CAN Data must contain 0 to 8 valid bytes")
     frame = {"id": can_id, "ext": ext, "data": data.copy()}
     # Multi-channel routing rides inside the frame so periodic entries keep
     # their destination across upserts; old single-bus frames omit it.
     channel_key = payload.get("channel_key")
     if channel_key is not None:
         if not isinstance(channel_key, str) or not 1 <= len(channel_key) <= 96:
-            raise ValueError("发送通道无效")
+            raise ValueError("Invalid Tx channel")
         frame["channel_key"] = channel_key
     channel = payload.get("channel")
     if channel is not None:
         if type(channel) is not int or not 0 <= channel <= 63:
-            raise ValueError("发送通道无效")
+            raise ValueError("Invalid Tx channel")
         frame["channel"] = channel
     return frame
 
@@ -75,16 +75,16 @@ class PeriodicTx:
     @staticmethod
     def _key(value):
         if type(value) is not int or not 1 <= value <= 0x7FFFFFFF:
-            raise ValueError("无效的周期报文编号")
+            raise ValueError("Invalid cyclic row identifier")
         return value
 
     def _prepare(self, row, now, previous=None):
         if not isinstance(row, dict):
-            raise ValueError("无效的周期配置")
+            raise ValueError("Invalid cyclic configuration")
         key = self._key(row.get("key"))
         ms = row.get("period_ms")
         if type(ms) is not int or not 50 <= ms <= 0x7FFFFFFF:
-            raise ValueError("周期必须为 50 ms 至 2147483647 ms 的整数")
+            raise ValueError("Period must be an integer from 50 to 2147483647 ms")
         period = ms * 1_000_000
         due = previous.due_ns if previous and previous.period_ns == period else now + period
         frame = checked_frame(row.get("frame"))
@@ -130,7 +130,7 @@ class PeriodicTx:
         elif command == "tx_cycle_replace":
             rows = payload.get("rows")
             if not isinstance(rows, list) or not 1 <= len(rows) <= MAX_ROWS:
-                raise ValueError("周期配置必须有 1 至 256 条报文")
+                raise ValueError("Select 1 to 256 cyclic rows")
             # Per-row grading: valid rows start, invalid rows are rejected
             # individually instead of vetoing the whole batch.
             now = self._clock()
@@ -140,7 +140,7 @@ class PeriodicTx:
                 try:
                     k, entry = self._prepare(row, now)
                     if k in prepared:
-                        raise ValueError("周期配置中的报文编号重复")
+                        raise ValueError("Duplicate cyclic row identifier")
                     prepared[k] = entry
                 except (ValueError, RuntimeError) as exc:
                     rejected.append({"key": key if type(key) is int else None,
@@ -153,10 +153,10 @@ class PeriodicTx:
             old = self._rows.get(key) if type(key) is int else None
             key, entry = self._prepare(row, self._clock(), old)
             if old is None and len(self._rows) >= MAX_ROWS:
-                raise ValueError("周期报文已达 256 条")
+                raise ValueError("Limit of 256 cyclic rows reached")
             self._rows[key] = entry
         else:
-            raise ValueError("不支持的周期命令")
+            raise ValueError("Unsupported cyclic command")
         self._changed.set()
         return len(self._rows)
 

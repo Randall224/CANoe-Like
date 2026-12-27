@@ -69,7 +69,7 @@
       var x = self._x(e);
       self._downX = x;
       if (x < self.margin.left || x > self.width - self.margin.right) return;
-      // 中键拖动 = 平移；左右键留给游标 / 框选（以及后续功能），不平移
+      // Middle drag pans. Leave other buttons for selection and cursors.
       if (e.button === 1) {
         self.panStart = { x: x, start: self.viewStart, end: self.viewEnd };
         e.preventDefault();
@@ -93,7 +93,7 @@
       }
       e.preventDefault();
     });
-    // 右键暂不占用，保留浏览器默认行为
+    // Preserve the default context menu.
     c.addEventListener('auxclick', function (e) { if (e.button === 1) e.preventDefault(); });
     c.addEventListener('mousemove', function (e) {
       var x = self._x(e), r = c.getBoundingClientRect();
@@ -127,7 +127,7 @@
         }
         if (Math.abs(y2 - y1) > 4) self.zoomYRange(Math.min(y1, y2), Math.max(y1, y2));
         self.clampCursors();
-        // 区域放大保持激活，可以连续框选；退出由按钮再点一次完成
+        // Keep box zoom active for repeated selections.
       }
       self.dragCursor = null; self.panStart = null; self.selectStart = null;
     };
@@ -200,7 +200,7 @@
     if (!this.series.length) return;
     var self = this;
     this.series.forEach(function (sr, i) {
-      if (sr.cat) return; // 枚举型通道保持离散刻度，不做 Y 轴自适应
+      if (sr.cat) return; // Preserve categorical ticks.
       var pts = sr.points;
       if (!pts.length) return;
       var idx0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
@@ -213,13 +213,13 @@
     });
     this.scheduleRender();
   };
-  // 区域放大：把框选到的纵向像素区间映射为该通道新的 Y 范围（只作用于被框到的通道）
+  // Map selected pixels to each intersected lane's Y range.
   GraphicsView.prototype.zoomYRange = function (yTop, yBot) {
     if (!this.series.length) return;
     var T = this.margin.top, B = this.height - this.margin.bottom;
     var laneH = (B - T) / this.series.length;
     this.series.forEach(function (sr, i) {
-      if (sr.cat) return; // 枚举型通道的纵轴必须保持“一值一刻度”，不能被框选改掉
+      if (sr.cat) return; // Do not alter categorical tick spacing.
       var y0 = T + i * laneH;
       var laneTop = y0 + 10, laneBot = y0 + laneH - 8;
       if (yBot < laneTop || yTop > laneBot) return;
@@ -254,8 +254,8 @@
     this.clampCursors();
     this.scheduleRender();
   };
-  // 枚举型纵轴：只有“信号有枚举定义 + 数据能对应枚举 + 取值数量不多”才按含义标注纵轴，
-  // 否则仍然用数值刻度（避免连续量被硬拆成类别）
+  // Use enum labels only for a small set of recognized values.
+  // Otherwise keep the numeric scale.
   GraphicsView.prototype._enumLevels = function (sr) {
     var sig = sr.sig;
     if (!sig || !sig.enum) return null;
@@ -280,7 +280,7 @@
   GraphicsView.prototype.enumLabel = function (sr, v) {
     return sr.sig && window.Parsers.enumText(sr.sig, v) !== null ? window.Parsers.formatValue(sr.sig, v) : String(v);
   };
-  // 重新计算每条信号的纵轴范围：枚举型按“最低值-0.5 ~ 最高值+0.5”，使每个取值占一条刻度线
+  // Recompute each range, padding categorical endpoints by half a step.
   GraphicsView.prototype.relayoutRanges = function () {
     var self = this;
     this.series.forEach(function (sr) {
@@ -306,9 +306,9 @@
       var min = Infinity, max = -Infinity;
       sr.points.forEach(function (p) { if (p.v < min) min = p.v; if (p.v > max) max = p.v; });
       if (!isFinite(min)) { min = 0; max = 1; }
-      var flat = Math.abs(max - min) < 1e-9;   // 常量信号：纵轴按该值居中
+      var flat = Math.abs(max - min) < 1e-9;   // Center constant signals.
       return {
-        name: sr.name, sig: sr.sig, points: sr.points,
+        get name() { return sr.name; }, sig: sr.sig, points: sr.points,
         color: sr.color || PALETTE[i % PALETTE.length],
         dataMin: min, dataMax: max, rawMin: min, rawMax: max, flat: flat,
         min: min, max: max, cat: null
@@ -373,15 +373,15 @@
     if (!this.series.length) {
       ctx.fillStyle = '#9a9a9a'; ctx.font = '13px ' + getComputedStyle(document.body).fontFamily;
       ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-      ctx.fillText(this.emptyText || '请先导入数据，或在 About ▾ 里点「示例数据」开始', W / 2, H / 2 - 8);
+      ctx.fillText(this.emptyText || L10n.t('import_a_log_or_choose_help'), W / 2, H / 2 - 8);
       ctx.font = '11px ' + getComputedStyle(document.body).fontFamily;
-      ctx.fillText('支持 .asc / .trc / .log / .txt 日志与 .dbc / .sym 数据库', W / 2, H / 2 + 14);
+      ctx.fillText(L10n.t('logs_asc_trc_log_txt_databases'), W / 2, H / 2 + 14);
       return;
     }
 
     var self = this;
     var n = this.series.length;
-    // 枚举标签可能比数值长，左边界按最长标签自适应（78 ~ 220px）
+    // Reserve room for longer enum labels.
     var needW = 46;
     if (this.showEnumAxis) {
       ctx.font = '10px Consolas, monospace';
@@ -409,7 +409,7 @@
       var y0 = T + i * laneH;
       if (i % 2 === 1) { ctx.fillStyle = '#f8f8f8'; ctx.fillRect(L, y0, PW, laneH); }
       if (i === hoverLane && self.cursorMode) { ctx.fillStyle = 'rgba(10,110,189,.05)'; ctx.fillRect(L, y0, PW, laneH); }
-      // 通道分割线：绘图区内黑色，左/右留白区（纵轴刻度、边距）用淡色，不严格区分
+      // Use separate dividers for the plot and the axis margins.
       if (i > 0) {
         var sy = Math.round(y0) + 0.5;
         ctx.lineWidth = 1;
@@ -425,14 +425,14 @@
         ctx.textAlign = 'left'; ctx.textBaseline = 'top';
         ctx.fillText(sr.name, L + 6, y0 + 3);
         ctx.fillStyle = '#bcbcbc'; ctx.textAlign = 'center'; ctx.textBaseline = 'middle';
-        ctx.fillText('该信号在当前日志中无数据', L + PW / 2, y0 + laneH / 2 + 6);
+        ctx.fillText(L10n.t('no_samples_in_this_log'), L + PW / 2, y0 + laneH / 2 + 6);
         return;
       }
 
       var top = y0 + 10, bot = y0 + laneH - 8;
       var valToY = function (v) { return bot - (v - sr.min) / (sr.max - sr.min) * (bot - top); };
 
-      // 横向网格与纵轴刻度：有枚举定义时按取值逐条标注含义（Level 1 / Invalid …）
+      // Draw horizontal grid and ticks, with labels on categorical axes.
       var ticks;
       if (sr.cat) {
         ticks = [];
@@ -455,7 +455,7 @@
           ctx.lineWidth = 1;
           ctx.beginPath(); ctx.moveTo(L, Math.round(y) + 0.5); ctx.lineTo(R, Math.round(y) + 0.5); ctx.stroke();
         }
-        if (Math.abs(y - lastLabelY) < 11) return;  // 标签太密就隔条显示
+        if (Math.abs(y - lastLabelY) < 11) return;  // Thin dense labels.
         lastLabelY = y;
         ctx.font = '10px Consolas, monospace';
         ctx.textAlign = 'right'; ctx.textBaseline = 'middle';
@@ -477,19 +477,19 @@
         var i0 = Math.max(0, lowerBound(pts, self.viewStart) - 1);
         var i1 = Math.min(pts.length, upperBound(pts, self.viewEnd) + 1);
         var count = i1 - i0;
-        // 数据在屏幕上实际占据的像素范围（缩放后必须按时间映射，不能按点序号铺满）
+        // Project the actual time range of the data after zooming.
         var xFrom = Math.max(L, self.timeToX(pts[0].t));
         var xTo = Math.min(R, self.timeToX(pts[pts.length - 1].t));
         ctx.strokeStyle = sr.color; ctx.lineWidth = 1.4; ctx.lineJoin = 'round';
         ctx.beginPath();
         if (xTo < xFrom) {
-          // 数据完全不在视野内，不画
+          // No visible samples.
         } else if (xTo - xFrom < 1) {
-          // 整段数据被压缩到 1px 以内：画一条竖线示意
+          // A subpixel series is represented by one vertical stroke.
           var yAll = valToY(pts[0].v);
           ctx.moveTo(xFrom, yAll); ctx.lineTo(xFrom, yAll + 1);
         } else if (count > 2 * (xTo - xFrom)) {
-          // 密集段：逐像素列按“该列对应的时间区间”取 min/max，位置才随缩放正确变化
+          // Preserve min and max in each dense pixel column.
           var lastY = null;
           for (var px = Math.floor(xFrom); px <= Math.ceil(xTo); px++) {
             var t0 = self.xToTime(px), t1 = self.xToTime(px + 1);
@@ -501,11 +501,11 @@
               var yHi = valToY(mx), yLo = valToY(mn);
               var yFirst = valToY(pts[a].v), yLast = valToY(pts[b - 1].v);
               if (lastY != null) { ctx.moveTo(px - 1, lastY); ctx.lineTo(px, yFirst); }
-              if (yLo === yHi) yLo = yHi + 1;   // 平直段：给 1px 高度，否则零长度线段画不出来
+              if (yLo === yHi) yLo = yHi + 1;   // Give flat segments one pixel of height.
               ctx.moveTo(px, yHi); ctx.lineTo(px, yLo);
               lastY = yLast;
             } else if (lastY != null) {
-              ctx.moveTo(px - 1, lastY); ctx.lineTo(px, lastY);   // 列内无采样点：保持上一值
+              ctx.moveTo(px - 1, lastY); ctx.lineTo(px, lastY);   // Hold the last sample across empty columns.
             }
           }
         } else {
@@ -516,7 +516,7 @@
         }
         ctx.stroke();
 
-        // 观测圆点：只在鼠标所在的那一条信号通道里显示
+        // Show the sample marker only in the hovered lane.
         if (i === hoverLane) {
           var marks = [];
           if (self.cursorMode === 'A' && self.cursorA != null) marks.push({ t: self.cursorA, c: '#d81b60' });
@@ -575,7 +575,7 @@
 
     marker(this.traceTime, '#6441bc', null);
 
-    // hover tooltip: only when a cursor mode is active（不再画随鼠标移动的虚线游标）
+    // Enable hover readout only with an active cursor.
     if (this.cursorMode && this.hoverX != null && this.hoverX >= L && this.hoverX <= R) {
       var ht = this.xToTime(this.hoverX);
       var lines = ['t = ' + fmtTime(ht, span) + ' s'];

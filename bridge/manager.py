@@ -1,22 +1,14 @@
 #!/usr/bin/env python3
 # -*- coding: utf-8 -*-
-"""CANoe Like —— 本地桥接管理器
+"""Serve the local workspace, detect adapters and manage a single bridge subprocess.
+CANoe-Like.bat opens this manager and the browser together.
 
-职责：
-  1. 托管本页面的静态文件（只监听 127.0.0.1）；
-  2. 提供 /api/devices：检测 PCAN / Kvaser / USB-CAN(SLCAN) / Vector / SocketCAN；
-  3. 提供 /api/bridge/start|stop|status：按网页选择启动 / 停止 can_bridge.py。
-
-浏览器不能枚举本机硬件，也不能启动本地进程，所以“网页选设备 → 自动检测 →
-自动启动桥接”这条链路必须由这个本机小服务完成。直接双击 CANoe-Like.bat
-即可同时启动管理器和浏览器。
-
-接口（JSON）：
+JSON endpoints:
   GET  /api/ping
   GET  /api/devices
   POST /api/bridge/start   {"interface":"pcan","channel":"PCAN_USBBUS1","bitrate":250000}
-                            或 {"channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan",
-                            "channel":"PCAN_USBBUS1","bitrate":250000}, ...]}（多通道）
+                            or {"channels":[{"key":"pcan|PCAN_USBBUS1","interface":"pcan",
+                            "channel":"PCAN_USBBUS1","bitrate":250000}, ...]} (multiple channels)
   POST /api/bridge/stop    {"ticket":"<connect ticket returned by start>"}
   GET  /api/bridge/status
 """
@@ -47,23 +39,23 @@ from urllib.parse import parse_qs, unquote, urlparse
 HERE = Path(__file__).resolve().parent
 ROOT = HERE.parent
 BRIDGE_SCRIPT = HERE / "can_bridge.py"
-VERSION = "1.9"  # 与 bridge BRIDGE_VERSION 对齐
+VERSION = "1.9"  # Match BRIDGE_VERSION.
 OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 
-# 与 can_bridge.py 共用的驱动错误翻译（同目录，脚本方式运行时 sys.path[0] 就是这里）
+# Use the same driver classifications as the bridge.
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from bitrate import DEFAULT_BITRATE, BitrateError, bus_bitrate_kwargs, parse_bitrate
 try:
     from driver_errors import classify_open_error, is_virtual_device
-except Exception:  # 兜底：文件缺失时退化成原样显示错误
+except Exception:  # Keep the original error if classification is unavailable.
     def classify_open_error(detail):
         return "unknown", ""
 
     def is_virtual_device(name):
         return False
 
-# 允许免安装将 PCANBasic.dll 等厂商库直接放在 bridge\ 目录中
+# Allow local vendor libraries such as PCANBasic.dll.
 _here_str = str(HERE)
 if _here_str not in os.environ.get("PATH", "").split(os.pathsep):
     os.environ["PATH"] = _here_str + os.pathsep + os.environ.get("PATH", "")
@@ -73,18 +65,18 @@ if hasattr(os, "add_dll_directory"):
     except OSError:
         pass
 
-# 可被网页选择的真实硬件接口；demo 不依赖硬件，永远可用
+# Demo requires no hardware.
 INTERFACES = [
     ("pcan", "PCAN"),
     ("kvaser", "Kvaser"),
-    ("slcan", "USB-CAN / SLCAN（串口）"),
+    ("slcan", "USB-CAN / SLCAN (serial)"),
     ("vector", "Vector"),
     ("socketcan", "SocketCAN"),
 ]
 
 
 def _port_open(host, port, timeout=0.15):
-    """端口上是否已有服务在监听（用来判断桥接是否已就绪）。"""
+    """Check for a listener on the specified port."""
     try:
         with socket.create_connection((host, port), timeout=timeout):
             return True
@@ -93,7 +85,7 @@ def _port_open(host, port, timeout=0.15):
 
 
 def _create_win_job():
-    """Windows Job Object：管理器无论以何种方式退出（含直接关控制台窗口），自动结束子进程。"""
+    """Bind the child to a Windows Job Object so it exits with the manager."""
     if os.name != "nt":
         return None
     try:
@@ -142,7 +134,7 @@ def _create_win_job():
 
 
 class BridgeProc:
-    """管理一个 can_bridge.py 子进程。"""
+    """Manage one can_bridge.py process."""
 
     def __init__(self, ws_port=8765, origins=()):
         self.ws_port = ws_port
@@ -165,7 +157,7 @@ class BridgeProc:
             pass
         finally:
             if console:
-                print("[ASC] SESSION ENDED · 未见 VERIFIED 的区间请按未完成处理；重连不续录。",
+                print("[ASC] SESSION ENDED. Treat any interval without VERIFIED as incomplete. Reconnecting does not resume recording.",
                       file=sys.stderr, flush=True)
             try:
                 pipe.close()
@@ -175,10 +167,10 @@ class BridgeProc:
     def start(self, interface, channel, bitrate, channels=None, record_origin=None):
         with self.lock:
             if self.status()["running"]:
-                return False, "另一个页面已占用桥接，请在原页面断开后重试", {}
+                return False, "The bridge is in use. Disconnect the original page and retry.", {}
             self.stop()
             if _port_open("127.0.0.1", self.ws_port):
-                return False, "端口 %d 已被占用（可能有残留的 can_bridge 进程），请先关闭残留进程后重试" % self.ws_port, {}
+                return False, "Port %d is busy. Close any remaining can_bridge process and retry." % self.ws_port, {}
             cmd = [
                 sys.executable, str(BRIDGE_SCRIPT),
                 "--interface", str(interface),
@@ -214,7 +206,7 @@ class BridgeProc:
                     stderr=None if self.record_console else subprocess.STDOUT, encoding="utf-8", bufsize=1, **kwargs
                 )
             except Exception as exc:
-                return False, "启动桥接失败：%s" % exc, {}
+                return False, "Bridge startup failed: %s" % exc, {}
 
             if self._job and os.name == "nt":
                 try:
@@ -235,7 +227,7 @@ class BridgeProc:
                 if rc is not None:
                     detail = " | ".join(list(self.tail)[-6:])
                     self.proc = None
-                    return False, "桥接进程已退出（code %s）%s" % (
+                    return False, "Bridge exited (code %s)%s" % (
                         rc, "：" + detail if detail else ""
                     ), {}
                 if _port_open("127.0.0.1", self.ws_port):
@@ -255,7 +247,7 @@ class BridgeProc:
 
             detail = " | ".join(list(self.tail)[-6:])
             self.stop()
-            return False, "桥接启动超时（6 s）%s" % (
+            return False, "Bridge startup timed out (6 s)%s" % (
                 "：" + detail if detail else ""
             ), {}
 
@@ -275,8 +267,8 @@ class BridgeProc:
                 return False
             try:
                 if proc.poll() is None:
-                    # 优先发送 CTRL_BREAK_EVENT 让 can_bridge.py 有机会执行 bus.shutdown() / PCAN_Uninitialize()，
-                    # 避免直接 TerminateProcess 导致内核驱动句柄尚未释放时重连报 INITIALIZE 失败
+                    # Try CTRL_BREAK_EVENT before TerminateProcess
+                    # so that the child can release driver handles cleanly.
                     sent_graceful = False
                     if os.name == "nt" and hasattr(signal, "CTRL_BREAK_EVENT"):
                         try:
@@ -296,7 +288,7 @@ class BridgeProc:
                 pass
             self.proc = None
             self.info = {}
-            # 等监听端口释放，避免立刻重启时误判“已就绪”
+            # Wait for the listener to close before another startup.
             for _ in range(20):
                 if not _port_open("127.0.0.1", self.ws_port):
                     break
@@ -314,7 +306,7 @@ class BridgeProc:
 
 
 def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
-    """返回每个可选接口的可用通道；枚举后再实际打开一次确认硬件在线（已连接通道不重复探测）。"""
+    """Enumerate candidate devices and test opening individual channels."""
     active_running = bool(active_bridge and active_bridge.get("running"))
     active_iface = str(active_bridge.get("interface") or "") if active_running else ""
     active_ch = str(active_bridge.get("channel") or "") if active_running else ""
@@ -359,9 +351,9 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                     from can.interfaces.pcan.basic import PCANBasic
                     PCANBasic()
                 except Exception as exc:
-                    return key, [], "缺少或无法加载 PCANBasic.dll（请安装 PEAK PCAN-Basic API 并将 64 位 PCANBasic.dll 放入 C:\\Windows\\System32）：%s" % exc, {}
+                    return key, [], "Cannot load PCANBasic.dll. Install PEAK PCAN-Basic API and put the 64-bit DLL in C:\\Windows\\System32: %s" % exc, {}
             channels = []
-            names = {}   # 通道号 → 驱动给出的设备名，用来认出虚拟通道
+            names = {}   # Map channel numbers to driver names for virtual device detection.
             for cfg in configs:
                 if cfg.get("interface") and cfg.get("interface") != key:
                     continue
@@ -382,7 +374,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                     continue
                 found[key] = (channels, err, names)
         except TimeoutError:
-            pass  # 个别驱动探测卡住时，用已拿到的结果继续
+            pass  # Use partial results if one driver stalls.
         finally:
             # True timeout: do not wait for a hung driver thread.
             pool.shutdown(wait=False, cancel_futures=True)
@@ -397,8 +389,8 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             if ch and ch not in candidates:
                 candidates = [ch] + list(candidates)
 
-        # 驱动自带的虚拟通道（如 Kvaser Virtual CAN Driver）不是硬件：
-        # 它能被枚举出来，但打不开，既不能算"检测到设备"，也不该说成"被占用"。
+        # Enumeration alone is insufficient. Virtual devices bundled with
+        # drivers are not physical hardware or evidence of a working connection.
         virtual_names, real_candidates = [], []
         for ch in candidates:
             vname = names.get(str(ch), "")
@@ -437,32 +429,32 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             reason = rate_error
         elif err:
             dev_state = "error"
-            reason = "检测失败：" + err
+            reason = "Detection failed: " + err
         elif not has_can:
             dev_state = "error"
-            reason = "未安装 python-can"
+            reason = "python-can is not installed"
         elif virtual_names and not real_candidates:
-            # 只有虚拟通道：明确告诉用户"没插硬件"，不要拿原始报错吓人
+            # Explain when only virtual channels were detected.
             dev_state = "virtual"
-            reason = "只找到虚拟通道（%s），没有物理设备：插上设备后再检测，或改用演示信号" % " / ".join(virtual_names)
+            reason = "Only virtual channels found (%s). Connect hardware and rescan or select Demo." % " / ".join(virtual_names)
         elif real_candidates and first_error:
             kind, text = classify_open_error(first_error)
             dev_state = {
                 "busy": "busy", "param": "param",
                 "notfound": "none", "hw": "error", "driver": "error",
             }.get(kind, "error")
-            reason = "%s。原始错误：%s" % (text or "通道打不开", first_error[:90])
+            reason = "%s. Driver detail: %s" % (text or "Cannot open channel", first_error[:90])
         elif key == "slcan" and no_serial:
-            reason = "未检测到串口设备（安装 pyserial 可扫描 USB-CAN）"
+            reason = "No serial devices found. Install pyserial to scan USB-CAN."
         else:
-            reason = "未检测到设备（可能未连接或驱动未安装）"
+            reason = "No device detected. Check the connection and driver."
         devices.append({
             "id": key, "label": label, "available": bool(channels),
             "channels": channels, "reason": reason, "state": dev_state,
             "connected": is_self_connected,
         })
     devices.append({
-        "id": "demo", "label": "演示信号（无硬件）",
+        "id": "demo", "label": "Demo (no hardware)",
         "available": True, "reason": "", "state": "ok",
         "connected": active_running and any(iface == "demo" for iface, _ in active_pairs),
         "channels": ["demo1", "demo2"],
@@ -512,7 +504,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         if not self._allowed_request(require_origin=True):
-            self._send(403, {"ok": False, "error": "页面来源不受信任"})
+            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
             return
         self.send_response(204)
         self._cors()
@@ -532,7 +524,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if not self._allowed_request():
-            self._send(403, {"ok": False, "error": "页面来源不受信任"})
+            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
             return
         mgr = self.server.mgr
         if path == "/api/ping":
@@ -567,13 +559,13 @@ class ManagerHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._allowed_request(require_origin=True):
             self.close_connection = True
-            self._send(403, {"ok": False, "error": "页面来源不受信任"})
+            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
             return
         mgr = self.server.mgr
         data = self._body()
         if data is None:
             self.close_connection = True
-            self._send(400, {"ok": False, "error": "无效的请求"})
+            self._send(400, {"ok": False, "code": "invalid_request", "error": "Invalid request"})
             return
         if path == "/api/bridge/start":
             allowed = [key for key, _ in INTERFACES] + ["demo"]
@@ -582,23 +574,23 @@ class ManagerHandler(BaseHTTPRequestHandler):
             channels = data.get("channels")
             if channels is not None:
                 if not isinstance(channels, list) or not 1 <= len(channels) <= 8:
-                    self._send(400, {"ok": False, "error": "通道列表必须包含 1 至 8 条通道"})
+                    self._send(400, {"ok": False, "error": "Select 1 to 8 channels"})
                     return
                 normalized, seen = [], set()
                 try:
                     for entry in channels:
                         if not isinstance(entry, dict):
-                            raise ValueError("通道配置无效")
+                            raise ValueError("Invalid channel configuration")
                         entry_iface = str(entry.get("interface") or "")
                         if entry_iface not in allowed:
-                            self._send(400, {"ok": False, "error": "未知接口：" + entry_iface})
+                            self._send(400, {"ok": False, "error": "Unknown interface: " + entry_iface})
                             return
                         entry_channel = str(entry.get("channel") or "")
                         if entry_iface == "demo" and not entry_channel:
                             entry_channel = "demo%d" % (len(normalized) + 1)
                         key = str(entry.get("key") or "%s|%s" % (entry_iface, entry_channel))
                         if len(key) > 96 or key in seen or (entry_iface, entry_channel) in seen:
-                            raise ValueError("通道重复或标识无效：" + key)
+                            raise ValueError("Duplicate or invalid channel: " + key)
                         seen.add(key)
                         seen.add((entry_iface, entry_channel))
                         normalized.append({
@@ -619,7 +611,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
             else:
                 iface = str(data.get("interface") or "")
                 if iface not in allowed:
-                    self._send(400, {"ok": False, "error": "未知接口：" + iface})
+                    self._send(400, {"ok": False, "error": "Unknown interface: " + iface})
                     return
                 try:
                     bitrate = parse_bitrate(data.get("bitrate", DEFAULT_BITRATE))
@@ -631,7 +623,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 channels = [{"interface": "demo", "channel": first_channel or "demo1", "bitrate": bitrate}]
             with mgr.lock:
                 if mgr.status()["running"]:
-                    self._send(409, {"ok": False, "error": "另一个页面已占用桥接，请在原页面断开后重试"})
+                    self._send(409, {"ok": False, "code": "bridge_busy", "error": "The bridge is in use. Disconnect the original page and retry."})
                     return
                 origin = self.headers.get("Origin")
                 local = "http://" + self.headers["Host"]
@@ -641,7 +633,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
         elif path == "/api/bridge/stop":
             stopped = mgr.stop_client(data.get("ticket"))
             if stopped is None:
-                self._send(403, {"ok": False, "error": "只有持有连接的页面才能停止桥接"})
+                self._send(403, {"ok": False, "code": "owner_required", "error": "Only the owning page can stop the bridge"})
             else:
                 self._send(200, {"ok": True, "stopped": stopped})
         else:
@@ -650,11 +642,12 @@ class ManagerHandler(BaseHTTPRequestHandler):
     def _static(self, path):
         rel = unquote(path).lstrip("/") or "index.html"
         if self.server.mgr.record_console and rel not in {
+                "lang-en.js", "lang-zh-CN.js", "i18n.js",
                 "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
             self._send(404, {"ok": False, "error": "not found"})
             return
-        # 只托管打包自带页面（app/，源码目录为根目录）；旧 .page-cache 不再使用，
-        # 避免旧缓存遮住全量更新后的新版页面。
+        # Serve only the bundled frontend or the source tree equivalent.
+        # Avoid cached assets from a previous build.
         static_root = ROOT / "app" if (ROOT / "app" / "index.html").is_file() else ROOT
         static_root = static_root.resolve()
         target = (static_root / rel).resolve()
@@ -674,7 +667,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
 
 def _configure_stdio():
-    """Windows 终端/重定向可能是 cp1252/GBK，中文 print 不能让启动崩掉。"""
+    """Use UTF-8 for Windows terminals and redirected output, including paths and driver errors."""
     for stream in (sys.stdout, sys.stderr):
         try:
             stream.reconfigure(encoding="utf-8", errors="replace")
@@ -684,18 +677,18 @@ def _configure_stdio():
 
 def main():
     _configure_stdio()
-    ap = argparse.ArgumentParser(description="CANoe Like 本地桥接管理器")
+    ap = argparse.ArgumentParser(description="CANoe Like local bridge manager")
     ap.add_argument("--host", default="127.0.0.1")
-    ap.add_argument("--port", type=int, default=8766, help="网页/API 的 HTTP 端口")
-    ap.add_argument("--ws-port", type=int, default=8765, help="桥接推送帧的 WebSocket 端口")
-    ap.add_argument("--open-browser", action="store_true", help="启动后打开浏览器")
-    ap.add_argument("--page-url", default="", help="--open-browser 时打开的页面地址（默认本机页面；可填云端页面地址）")
+    ap.add_argument("--port", type=int, default=8766, help="Page/API HTTP port")
+    ap.add_argument("--ws-port", type=int, default=8765, help="Bridge WebSocket port")
+    ap.add_argument("--open-browser", action="store_true", help="Open the browser on startup")
+    ap.add_argument("--page-url", default="", help="Page URL for --open-browser (default: local page)")
     ap.add_argument("--verbose", action="store_true")
-    ap.add_argument("--record-console", action="store_true", help="仅本机页面，终端授权当前会话的 ASC 接收录制")
-    ap.add_argument("--demo-only", action="store_true", help="仅演示，不枚举设备")
+    ap.add_argument("--record-console", action="store_true", help="Local page only. Authorize session ASC recording in the terminal.")
+    ap.add_argument("--demo-only", action="store_true", help="Demo only. Do not enumerate devices.")
     ap.add_argument("--no-update", action="store_true",
-                    help="不自动更新，直接用本地现有版本")
-    ap.add_argument("--private-parent", help="仅 Linux 录制终端的私有目录")
+                    help="Use the verified local version without network updates")
+    ap.add_argument("--private-parent", help="Private Linux recording directory")
     args = ap.parse_args()
     if args.record_console and (args.host != "127.0.0.1" or args.page_url or
                                 not sys.stdin.isatty() or not sys.stderr.isatty()):
@@ -703,12 +696,12 @@ def main():
     if args.private_parent and (not (args.record_console or args.demo_only) or sys.platform != "linux"):
         ap.error("private parent only supported on Linux with recording console or Demo")
 
-    # 更新只做一次：全量自动更新（含页面与 bridge）由 CANoe-Like.bat
-    # 在启动管理器前完成，这里不再单独联网同步页面。
+    # The BAT checks for updates before manager startup.
+    # Do not fetch a second copy of the page here.
     try:
         httpd = ThreadingHTTPServer((args.host, args.port), ManagerHandler)
     except OSError as exc:
-        print("[ERR] 无法监听 {}:{}：{}".format(args.host, args.port, exc), file=sys.stderr)
+        print("[ERR] Cannot listen on {}:{}: {}".format(args.host, args.port, exc), file=sys.stderr)
         raise SystemExit(1)
     port = httpd.server_port
     local_hosts = {"127.0.0.1:%d" % port, "localhost:%d" % port}
@@ -738,11 +731,11 @@ def main():
                 pass
     url = "http://127.0.0.1:%d/" % args.port
     print("CANoe Like bridge manager %s" % VERSION)
-    print("  页面/API: %s" % url)
-    print("  桥接 WS : ws://127.0.0.1:%d" % args.ws_port)
+    print("  Page/API: %s" % url)
+    print("  Bridge WS: ws://127.0.0.1:%d" % args.ws_port)
     if args.record_console:
-        print("  ASC 默认关闭。连接后在本窗口确认开始。断开前先 STOP，等 VERIFIED。")
-    print("  按 Ctrl+C 退出（会自动停止桥接）")
+        print("  ASC is off by default. Confirm start here after connecting. Before disconnecting type STOP and wait for VERIFIED.")
+    print("  Press Ctrl+C to exit and stop the bridge")
     browser_timer = None
     if args.open_browser:
         browser_timer = threading.Timer(0.05, webbrowser.open, args=[args.page_url or url])

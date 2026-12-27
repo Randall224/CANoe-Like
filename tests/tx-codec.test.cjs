@@ -8,7 +8,7 @@ const vm = require('node:vm');
 const root = path.join(__dirname, '..');
 const read = file => fs.readFileSync(path.join(root, file), 'utf8');
 const codec = { window: {} };
-vm.runInNewContext(read('parsers.js'), codec, { filename: 'parsers.js' });
+require('./language.cjs').run(read('parsers.js'), codec, { filename: 'parsers.js' });
 const P = codec.window.Parsers;
 const signal = (length, { signed = false, byteOrder = 'little', startBit = byteOrder === 'little' ? 0 : 7, factor = 1, offset = 0 } = {}) =>
   ({ length, signed, byteOrder, startBit, factor, offset });
@@ -196,7 +196,7 @@ function appHarness(savedTx, savedFilter) {
   const receive = source.indexOf("$('rxOverwrite').onchange =");
   const limit = source.indexOf("$('rxLimit').onchange =", receive);
   assert.ok(receive > 0 && limit > receive);
-  vm.runInNewContext(source.slice(0, boot) + source.slice(input, focus) +
+  require('./language.cjs').run(source.slice(0, boot) + source.slice(input, focus) +
     source.slice(receive, limit) +
     '  window.rxCache = {rxLayoutOrder, rxLatest, rxRowEls, rxIdExpanded, order:()=>rxOrder, rxPageKeys, changeRxPage};' +
     '  window.filterApi = { renderReceive, syncFilterUI, loadRxFilterStore, buildFilterSigs, toggleRxSort,' +
@@ -297,7 +297,7 @@ test('receive header puts Time first and every column has a resizer', () => {
 
 test('online page greys out recording with a launcher hint', () => {
   const html = read('index.html'), css = read('style.css'), js = read('app.js');
-  const hint = '录制需运行 CANoe-Like.bat，在本机页面使用';
+  const hint = 'Run CANoe-Like.bat and use its local page to record';
   // Initial (unconnected / online) state is already grey; hint is hover-only.
   assert.match(html, new RegExp('class="record-bar record-unavailable hidden" id="recordControls"[^>]*title="' + hint + '"'));
   for (const id of ['recordToggle', 'recordStop', 'recordExport', 'historyButton'])
@@ -335,10 +335,10 @@ test('transmit select-all toggles every row and reports partial state', () => {
 
 test('live dialog channels are a multi-select dropdown, resizable, labels do not truncate', () => {
   const html = read('index.html'), css = read('style.css');
-  assert.doesNotMatch(html, /<span>多通道<\/span>/);
-  assert.match(html, /<span>通道<\/span>[\s\S]*id="liveChannelDropdownBtn"[\s\S]*id="liveChannelSummary"[\s\S]*id="liveChannelPanel"[^>]*hidden[\s\S]*id="liveChannelChoices"[\s\S]*id="liveChannel"/);
+  assert.doesNotMatch(html, /<span[^>]*>(?:Multiple channels|多通道)<\/span>/);
+  assert.match(html, /<span data-i18n="channel_2">Channel<\/span>[\s\S]*id="liveChannelDropdownBtn"[\s\S]*id="liveChannelSummary"[\s\S]*id="liveChannelPanel"[^>]*hidden[\s\S]*id="liveChannelChoices"[\s\S]*id="liveChannel"/);
   // No global default bitrate: manual channel carries its own rate select.
-  assert.doesNotMatch(html, /默认波特率|id="liveBitrate"|id="liveCustomBitrate"/);
+  assert.doesNotMatch(html, /Default bitrate|默认波特率|id="liveBitrate"|id="liveCustomBitrate"/);
   assert.match(html, /id="liveChannel"[\s\S]*id="liveManualBitrate"[\s\S]*id="liveManualCustomBitrate"/);
   assert.match(css, /\.tx-select-all \{[^}]*width: 100%; max-width: var\(--tx-enable-w\)/);
   assert.doesNotMatch(css, /\.tx-select-all \{[^}]*--tx-enable-w\) \+ 6px/);
@@ -404,7 +404,7 @@ test('browser submits one validated periodic list, never browser-driven frames; 
 
 test('closed or failed WebSocket does not accept a send', () => {
   const context = { window: {} };
-  vm.runInNewContext(read('live.js'), context);
+  require('./language.cjs').run(read('live.js'), context);
   const link = new context.window.LiveLink();
   assert.equal(link.sendFrame({}), false);
   link.ws = { readyState: 1, send() { throw Error('closed'); } };
@@ -1317,7 +1317,7 @@ test('disconnect requests a final cycle snapshot, counts it once and bounds the 
 });
 test('graphics uses last sample at or before the cursor, including ties and endpoints', () => {
   const env = {window:{}};
-  vm.runInNewContext(read('graphics.js'),env);
+  require('./language.cjs').run(read('graphics.js'),env);
   const G = env.window.GraphicsView;
   const points = [0,1,1,3].map((t,v)=>({t,v}));
   const values = [-1,0,.999,1,2,3,4].map(t=>G.sampleAt([{points}],t)[0].value);
@@ -1326,7 +1326,7 @@ test('graphics uses last sample at or before the cursor, including ties and endp
 
 test('fit X retains a usable span for single point traces', () => {
   const env = {window:{}};
-  vm.runInNewContext(read('graphics.js'),env);
+  require('./language.cjs').run(read('graphics.js'),env);
   const v = Object.create(env.window.GraphicsView.prototype);
   Object.assign(v,{series:[{points:[{t:3,v:7}]}],margin:{left:10,right:10},width:500,
     scheduleRender(){},clampCursors(){}});
@@ -1677,7 +1677,7 @@ test('a superseded ASC read cannot replace the latest selection, even on failure
   }
   const boot=source.lastIndexOf('  /* ---------- boot: empty by default ---------- */');
   assert.ok(start>0 && boot>start);
-  vm.runInNewContext(source.slice(0,boot)+source.slice(start,source.indexOf('\n  }',start))+
+  require('./language.cjs').run(source.slice(0,boot)+source.slice(start,source.indexOf('\n  }',start))+
     'addTrace=(name,frames)=>imported.push(frames[0].data[0]);autoFitWidths=()=>{};toast=m=>notices.push(m);input.connect=setLiveConnecting;})();',
     {window:{addEventListener(){}},document:{getElementById:()=>input},FileReader:Reader,
       Parsers:P,TextDecoder,imported,input,notices,MessageChannel:Tasks});
@@ -1967,7 +1967,7 @@ test('Receive orders expanded signals by occupied byte and bit without changing 
 test('Graphics follows selected cards across messages and keeps hidden card palette slots', () => {
   const {api} = appHarness(), s = api.state;
   const env = {window:{}};
-  vm.runInNewContext(read('graphics.js'),env);
+  require('./language.cjs').run(read('graphics.js'),env);
   const view = Object.create(env.window.GraphicsView.prototype);
   Object.assign(view,{series:[],relayoutRanges(){},fitAll(){}});
   api.setView(view);
@@ -2373,4 +2373,24 @@ test('DBC and SYM templates retain decimal source literals through wide edits', 
   assert.deepEqual(P.encodeSignal(big,'184467440737095516.15',Array(8).fill(0)),max);
   assert.throws(()=>P.encodeSignal(big,'184467440737095516.16',max),/超出/);
   assert.deepEqual(max,Array(8).fill(255));
+});
+
+test('blocked TX row keeps the failed definition and reformats its reason on locale change', () => {
+  const { api } = appHarness();
+  const bad = P.parseDatabase('BO_ 291 Pair: 1 Node\n SG_ Broken : 8|8@1+ (1,0) [0|255] "" Node\n', 'bad.dbc');
+  api.state.msgById.set(291, bad.messages[0]);
+  const r = row('291', 'AA');
+  api.state.tx.rows = [r];
+  api.txSendOnce();
+  const zh = api.txStatusInfo(r).text;
+  assert.match(zh, /DBC 信号位置/);
+  try {
+    codec.L10n.set('en');
+    assert.match(api.txStatusInfo(r).text, /Invalid DBC position/);
+    assert.doesNotMatch(api.txStatusInfo(r).title, /[\u4e00-\u9fff]/);
+    assert.equal(r.txStat.count, 0);
+  } finally {
+    codec.L10n.set('zh-CN');
+  }
+  assert.equal(api.txStatusInfo(r).text, zh);
 });

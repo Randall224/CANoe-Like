@@ -205,7 +205,7 @@ class Recording(unittest.TestCase):
         commands = queue.Queue()
         stages = []
 
-        def report(state, count, path=None, message=None):
+        def report(state, count, path=None, message=None, code=None, args=None):
             stages.append(state)
             if state == 'RECORDING':
                 t = 1 if len(stages) == 1 else 3
@@ -217,7 +217,8 @@ class Recording(unittest.TestCase):
             elif state == 'STOPPED':
                 self.assertIsNone(s.rx_recorder)
                 if message:
-                    self.assertIn('取消' if 'FINALIZING' not in stages else '已存在', message)
+                    self.assertEqual(code, 'export_canceled' if 'FINALIZING' not in stages else 'export_failed')
+                    self.assertIn('Canceled' if 'FINALIZING' not in stages else 'already exists', message)
                     commands.put('record_export')
                     return
                 self.assertFalse(list(self.tmp.rglob('Receive.asc')))

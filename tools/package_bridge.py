@@ -13,6 +13,9 @@ ROOT = Path(__file__).resolve().parents[1]
 # purpose -- app/ page, bridge/ service, docs/ notes, one launcher at top.
 FILES = (
     ("index.html", "app/index.html"),
+    ("lang-en.js", "app/lang-en.js"),
+    ("lang-zh-CN.js", "app/lang-zh-CN.js"),
+    ("i18n.js", "app/i18n.js"),
     ("app.js", "app/app.js"),
     ("live.js", "app/live.js"),
     ("style.css", "app/style.css"),
@@ -21,6 +24,7 @@ FILES = (
     ("clp.js", "app/clp.js"),
     ("@icon", "app/CANoe-Like.ico"),  # generated below, no binary in repo
     ("SESSION_ASC.md", "docs/SESSION_ASC.md"),
+    ("SESSION_ASC.zh-CN.md", "docs/SESSION_ASC.zh-CN.md"),
     ("bridge/record_console.py", "bridge/record_console.py"),
     ("bridge/asc_record.py", "bridge/asc_record.py"),
     ("bridge/win_record_store.py", "bridge/win_record_store.py"),

@@ -137,7 +137,7 @@ def capture(s, commands, directory):
         requested = False
         try:
             interval.attach()
-            notify('RECORDING', interval.start, folder, '· STOP + Enter 停止录制，保持连接')
+            notify('RECORDING', interval.start, folder, '- STOP + Enter to stop recording and stay connected')
             last = time.monotonic()
             for cmd in commands:
                 if not interval.healthy() or rec.error or interval.errors() != interval.baseline:
@@ -152,7 +152,7 @@ def capture(s, commands, directory):
             counts, ok = interval.detach(requested)
             try:
                 if ok:
-                    notify('FINALIZING', counts, '· 校验期间请勿断开')
+                    notify('FINALIZING', counts, '- Stay connected during verification')
             finally:
                 path = rec.finish(interval.start, counts, ok)
         notify('VERIFIED', counts, folder / path.name)
@@ -164,7 +164,7 @@ def run(s, base):
         while not s.record_closed.is_set():
             # A line left in the console cannot authorize a later interval/session.
             key = 'START ' + secrets.token_hex(3)
-            notify('OFF · 仅录当前会话接收数据 · 输入', key, '后回车')
+            notify('OFF - current session Rx only. Type', key, 'then press Enter')
             for cmd in commands:
                 if s.record_closed.is_set():
                     return
@@ -175,9 +175,9 @@ def run(s, base):
             try:
                 capture(s, commands, base)
             except Exception as exc:
-                notify('INCOMPLETE · 未确认完成', str(exc))
+                notify('INCOMPLETE - completion unconfirmed', str(exc))
     except Exception:
-        notify('OFF · 终端不可用')
+        notify('OFF - terminal unavailable')
 
 
 def enable(s, base):
@@ -202,7 +202,7 @@ def choose_target(closed):
                     proc.terminate()
                     return None
         if proc.returncode:
-            raise RuntimeError('无法打开另存为，请检查 Python 的 Tcl/Tk 和本机桌面')
+            raise RuntimeError('Cannot open Save As. Check Python Tcl/Tk and the local desktop.')
         name = json.loads(data)
         return Path(name) if name else None
 
@@ -213,20 +213,20 @@ def save_copy(source, target, closed):
     import shutil
     from asc_record import create, file_digest, sync
     if not target.is_absolute() or target.suffix.lower() != '.asc':
-        raise ValueError('请选择本机 .asc 文件名')
+        raise ValueError('Choose a local .asc filename')
     if sys.platform == 'win32':
         import ctypes
         if (len(target.drive) != 2 or ':' in target.name
                 or ctypes.windll.kernel32.GetDriveTypeW(target.anchor) != 3):
-            raise ValueError('请选择本机固定磁盘')
+            raise ValueError('Choose a fixed local disk')
     folder = target.parent
     if sys.platform == 'linux':
         check_linux_mount(folder)
     if (folder.resolve(strict=True) != folder or Path(__file__).resolve().parents[1] in target.parents
             or any((d/'.git').is_file() or (d/'.git/HEAD').exists() for d in target.parents)):
-        raise ValueError('请选择程序、仓库和链接目录之外的本机目录')
+        raise ValueError('Choose a local folder outside the app, repository and linked directories')
     if target.exists():
-        raise FileExistsError('文件已存在，请另取新名称')
+        raise FileExistsError('File already exists. Choose another name.')
     expected = json.loads((source.parent/'verify.json').read_bytes())['sha256']
     stage = folder / ('.canoe-' + secrets.token_hex(12) + '.part')
     out = create(stage)
@@ -235,7 +235,7 @@ def save_copy(source, target, closed):
             shutil.copyfileobj(src, out, 256 * 1024)
             sync(out)
         if file_digest(stage) != expected or closed.is_set():
-            raise OSError('连接已断开或副本校验失败')
+            raise OSError('Disconnected or copy verification failed')
         if sys.platform == 'win32':
             from win_record_store import publish_new
             publish_new(stage, target)
@@ -277,7 +277,7 @@ def collect(session, controls, report):
                         report(state, total)
                 if state == 'PAUSED' and cmd == 'record_stop':
                     if not any(total):
-                        raise RuntimeError('没有收到可导出的报文')
+                        raise RuntimeError('No frames to export')
                     rec.seal()
                     state = 'STOPPED'
                     report(state, total)
@@ -289,7 +289,7 @@ def collect(session, controls, report):
                         report('STOPPED', total, message=str(exc))
                         continue
                     if not target:
-                        report('STOPPED', total, message='已取消，仍可导出')
+                        report('STOPPED', total, message='Canceled. Export is still available.', code='export_canceled')
                         continue
                     report('FINALIZING', total)
                     try:
@@ -298,7 +298,8 @@ def collect(session, controls, report):
                         save_copy(verified, target, session.record_closed)
                     except (OSError, RuntimeError, ValueError) as exc:
                         # Runs are available only while this session remains open.
-                        report('STOPPED', total, message='导出失败，请保持连接，排除故障后重试：%s' % exc)
+                        report('STOPPED', total, message='Export failed. Stay connected, resolve the problem and retry: %s' % exc,
+                               code='export_failed', args=[str(exc)])
                         continue
                     report('VERIFIED', total, target)
                     return
@@ -309,7 +310,7 @@ def collect(session, controls, report):
                     cmd = controls.get(timeout=.1)
                 except queue.Empty:
                     cmd = None
-            raise RuntimeError(rec.error or '通道中断或接收计数异常')
+            raise RuntimeError(rec.error or 'Channel interrupted or receive count mismatch')
         finally:
             if state == 'RECORDING':
                 gate.detach(False)
@@ -326,12 +327,14 @@ async def record_local(session, controls):
         if message['state'] != 'RX' or updates.empty():
             updates.put_nowait(message)
 
-    def report(state, counts, path=None, message=None):
+    def report(state, counts, path=None, message=None, code=None, args=None):
         update = dict(type='record', state=state, count=sum(counts))
         if path:
             update['path'] = str(path)
         if message:
             update['message'] = message
+        if code:
+            update.update(code=code, args=args or [])
         loop.call_soon_threadsafe(enqueue, update)
 
     def worker():

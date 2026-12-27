@@ -5,7 +5,7 @@
   const hex = n => n.toString(16).padStart(2, '0');
   const seconds = us => Math.floor(us / 1e6) + '.' + String(us % 1e6).padStart(6, '0');
   function check(job) {
-    if (job.cancelled) throw Error('已取消');
+    if (job.cancelled) throw Error(L10n.t('canceled'));
   }
   // CLPAGE01: one descriptor per page, no resident per-frame time or order table.
   const ROW = 28, DESC = 56;
@@ -17,24 +17,24 @@
     check(job);
     const bytes = new Uint8Array(await file.slice(at,at+length).arrayBuffer());
     check(job);
-    requireThat(bytes.length === length, '文件被截断');
+    requireThat(bytes.length === length, L10n.t('truncated_file'));
     return bytes;
   }
   async function verify(bytes, hash, job) {
     const digest = new Uint8Array(await crypto.subtle.digest('SHA-256',bytes));
     check(job);
-    requireThat(digest.every((v,i)=>v===hash[i]), '文件摘要不符');
+    requireThat(digest.every((v,i)=>v===hash[i]), L10n.t('checksum_mismatch'));
   }
   async function single(file, job) {
     const header = await slice(file,0,16,job);
-    requireThat(new TextDecoder().decode(header.slice(0,8))==='CLPAGE01','无法识别此单文件');
+    requireThat(new TextDecoder().decode(header.slice(0,8))==='CLPAGE01',L10n.t('unrecognized_single_file'));
     const view = new DataView(header.buffer);
     const n = view.getUint32(8,true), count = view.getUint32(12,true);
     const offset = 48 + count*DESC;
     requireThat(n && count <= 8192 && count === Math.ceil(n/PAGE) &&
-      file.size === offset + n*ROW, '文件长度或页数错误');
+      file.size === offset + n*ROW, L10n.t('invalid_size_or_page_count'));
     const bytes = await slice(file,0,offset,job);
-    requireThat(header.every((v,i)=>v===bytes[i]), '文件已变更');
+    requireThat(header.every((v,i)=>v===bytes[i]), L10n.t('file_changed'));
     await verify(bytes.subarray(0,offset-32),bytes.subarray(offset-32),job);
     const directory = new DataView(bytes.buffer,16);
     const blocks = [];
@@ -43,7 +43,7 @@
       const first = key(directory,at), last = key(directory,at+12);
       requireThat([first,last].every(([t,s])=>t<2**52 && s>=1 && s<=n) &&
         (i*PAGE===n-1 ? !compare(first,last) : compare(first,last)<0) &&
-        (!i || compare(blocks[i-1].last,first)<0), '目录时间顺序错误');
+        (!i || compare(blocks[i-1].last,first)<0), L10n.t('index_out_of_order'));
       blocks.push({first,last,hash:bytes.subarray(40+at,72+at)});
     }
     return {file,source:file.name,n,offset,blocks,verified:0};
@@ -63,12 +63,12 @@
       requireThat((prev ? compare(prev,pair)<0 : !compare(block.first,pair)) &&
         seq>=1 && seq<=set.n && us<2**52 && (channel===1 || channel===2) &&
         flags<8 && id<(extended?2**29:2048) && dlc<=8 && !bytes[at+19] &&
-        !bytes.subarray(at+20+len,at+ROW).some(Boolean), '页内帧格式或顺序错误');
+        !bytes.subarray(at+20+len,at+ROW).some(Boolean), L10n.t('invalid_frame_or_page_order'));
       rows.push({us,seq,id,channel,extended,rtr,dlc,dir:flags&4?'Tx':'Rx',
         data:Array.from(bytes.subarray(at+20,at+20+len))});
       prev = pair;
     }
-    requireThat(!compare(prev,block.last),'页尾与目录不符');
+    requireThat(!compare(prev,block.last),L10n.t('last_frame_differs_from_index'));
     if (!block.ok) { block.ok=true; set.verified++; }
     return {start,end,rows};
   }
@@ -79,7 +79,7 @@
   // File identity, never filename, owns every block and cursor. Validate the
   // directory and first page off-screen before touching the active workspace.
   async function prepare(file,job) {
-    requireThat(window.isSecureContext && window.crypto?.subtle, '当前环境不支持安全摘要校验');
+    requireThat(window.isSecureContext && window.crypto?.subtle, L10n.t('secure_digest_unavailable'));
     const set=await single(file,job);
     set.page=await page(set,0,job);
     check(job);
@@ -89,15 +89,17 @@
     const root=host.attachShadow({mode:'open'});
     root.append(document.getElementById('clpTemplate').content.cloneNode(true));
     const $=id=>root.getElementById(id);
-    let current, previous, pending, playing=false, raf, anchor, origin;
-    function status(text,error=false) {
+    let dbName, current, previous, pending, playing=false, raf, anchor, origin;
+    let statusLabel;
+    function status(label,error=false) {
+      statusLabel = label;
       $('status').classList.toggle('error',error);
-      $('status').textContent=text;
+      $('status').textContent=label();
     }
     function coverage() {
       const s=current;
-      $('coverage').textContent='逐页校验 '+s.verified+'/'+s.blocks.length+
-        (s.verified===s.blocks.length ? ' · 各页已校验' : ' · 未读页未经验证');
+      $('coverage').textContent=(L10n.t('pages_checked') + " ")+s.verified+'/'+s.blocks.length+
+        (s.verified===s.blocks.length ? (" " + L10n.t('all_pages_verified')) : (" " + L10n.t('unread_pages_unverified')));
     }
     function atTime(i) {
       const p=current.page;
@@ -107,13 +109,13 @@
     }
     async function locate(set,seq,job) {
       for (let i=0;i<set.n;i+=PAGE) {
-        if (!(i%(PAGE*32))) status('按原序号查找 · '+i+' / '+set.n);
+        if (!(i%(PAGE*32))) status(() => (L10n.t('find_original') + " ")+i+' / '+set.n);
         const p=await page(set,i,job);
         check(job);
         const k=p.rows.findIndex(f=>f.seq===seq);
         if (k>=0) return p.start+k;
       }
-      throw Error('找不到原序号');
+      throw Error(L10n.t('original_sequence_not_found'));
     }
     // At most 16 future pages (8192 rows).
     // Its private queue belongs to a single play generation. Cancelled readers
@@ -137,7 +139,7 @@
             if (!r.cancelled && run === r && !pending && r.set.file) {
               pause();
               restore();
-              status('预读失败 · '+error.message+(current.failed?'，已停播，仅保留已读页':'，保留原回放'),true);
+              status(() => (L10n.t('prefetch_failed') + " ")+error.message+(current.failed?L10n.t('stopped_only_read_pages_retained'):L10n.t('current_playback_retained')),true);
               return;
             }
             slot.error = error;
@@ -153,7 +155,7 @@
     }
     function pause() {
       if (run) {
-        if (!pending && current.index < current.n - 1) status(current.source + ' · 已暂停');
+        if (!pending && current.index < current.n - 1) status(() => current.source + (" " + L10n.t('paused')));
         run.cancelled = true;
         run.pages.length = 0;
         if (run.wake) run.wake();
@@ -161,7 +163,7 @@
       }
       playing = false;
       cancelAnimationFrame(raf);
-      $('play').textContent = '播放';
+      $('play').textContent = L10n.t('play');
       $('play').setAttribute('aria-pressed', 'false');
     }
     function restore() {
@@ -190,8 +192,8 @@
       const waiting = auto && !auto.pages[0]?.ready;
       $('controls').disabled = true;
       $('cancel').hidden = !!auto && !waiting;
-      if (!auto) status('加载回放页…');
-      if (waiting) status('缓冲中 · 等待校验下一页，回放时钟暂停');
+      if (!auto) status(() => L10n.t('loading_page'));
+      if (waiting) status(() => L10n.t('buffering_clock_paused_for_page_verification'));
       try {
         const set = current;
         const hit=typeof index==='object' && index.point;
@@ -207,12 +209,12 @@
           }
           const slot = auto.pages.shift();
           if (slot.error) throw slot.error;
-          requireThat(slot.index === index && auto === run && set === auto.set, '回放顺序不符');
+          requireThat(slot.index === index && auto === run && set === auto.set, L10n.t('incorrect_playback_order'));
           staged = slot.ready;
         } else staged = await page(set, index, job);
         check(job);
-        requireThat(set===current, '数据源已切换');
-        if (hit) requireThat(staged.rows[index-staged.start].seq===hit.seq, '采样原序号不匹配');
+        requireThat(set===current, L10n.t('source_changed'));
+        if (hit) requireThat(staged.rows[index-staged.start].seq===hit.seq, L10n.t('sample_sequence_mismatch'));
         current.page = staged;
         $('seek').max = current.n - 1;
         $('seq').max = current.n;
@@ -229,14 +231,14 @@
           fill(auto);
           raf = requestAnimationFrame(tick);
         } else {
-          status(set.source + ' · 目录已校验 · ' + set.n + ' 帧');
+          status(() => set.source + (" " + L10n.t('index_verified') + " ") + set.n + (" " + L10n.t('frames')));
           if (resume && !document.hidden) start();
         }
       } catch (e) {
         if (job!==pending) return;
         if (auto) pause();
         if (!job.cancelled) restore();
-        status((job.cancelled && document.hidden ? '页面已隐藏，回放已暂停 · 请手动继续' : job.cancelled ? '已取消' : '加载失败 · ' + e.message) + (current?.failed ? '，已停播，仅保留已读页' : current ? '，保留原回放' : ''), true);
+        status(() => (job.cancelled && document.hidden ? L10n.t('page_hidden_playback_paused_resume_manually') : job.cancelled ? L10n.t('canceled') : (L10n.t('load_failed') + " ") + e.message) + (current?.failed ? L10n.t('stopped_only_read_pages_retained') : current ? L10n.t('current_playback_retained') : ''), true);
         $('seek').value = current?.index || 0;
       } finally {
         if (job!==pending) return;
@@ -246,10 +248,14 @@
         if (restoreSeek) $('seek').focus({preventScroll:true});
       }
     }
-    function drawRows() {
+    function pageLabel() {
       const {start, end, rows} = current.page;
-      $('page').textContent = '时间顺位 ' + (start + 1) + '–' + end + ' / ' + current.n +
-        ' · 同刻按原序号 · 预读不足时暂停计时';
+      $('page').textContent = (L10n.t('time_rank') + " ") + (start + 1) + '–' + end + ' / ' + current.n +
+        (" " + L10n.t('sequence_breaks_ties_clock_pauses_for'));
+    }
+    function drawRows() {
+      const {start, rows} = current.page;
+      pageLabel();
       $('rows').innerHTML = rows.map((f,i) => {
         const seq = f.seq;
         const data = f.rtr ? 'RTR' : f.data.map(hex).join(' ').toUpperCase();
@@ -267,29 +273,29 @@
       if (/\.sym$/i.test(name)) {
         for (const line of text.split(/\r?\n/)) {
           if (/^\s*Type\s*=/i.test(line))
-            requireThat(/^\s*Type\s*=\s*(Standard|Extended)\s*(?:\/\/.*)?$/i.test(line), '不支持此 SYM 帧类型');
+            requireThat(/^\s*Type\s*=\s*(Standard|Extended)\s*(?:\/\/.*)?$/i.test(line), L10n.t('unsupported_sym_frame_type'));
           if (!/^\s*(?:Var|Sig)\s*=/i.test(line)) continue;
           for (const m of line.split('//')[0].matchAll(/\s\/[fo]:("[^"]*"|\S*)/ig)) {
             const number = m[1].replace(/^"|"$/g,'');
             requireThat(/^[+-]?(?:\d+\.?\d*|\.\d+)(?:e[+-]?\d+)?$/i.test(number) &&
-              Number.isFinite(Number(number)), 'SYM 缩放参数无效');
+              Number.isFinite(Number(number)), L10n.t('invalid_sym_scaling'));
           }
         }
       }
       const db = Parsers.parseDatabase(text, name);
       requireThat(!db.issues?.length, db.issues?.[0]);
-      requireThat(db.signals.length > 0 && db.signals.length <= 5000, '需要 1–5000 个可识别信号');
+      requireThat(db.signals.length > 0 && db.signals.length <= 5000, L10n.t('expected_1_5_000_recognized_signals'));
       for (const m of db.messages) {
-        requireThat(!m.fd && !m.frameFormatUnknown && m.dlc <= 8, '仅支持明确的 Classic CAN 帧格式');
+        requireThat(!m.fd && !m.frameFormatUnknown && m.dlc <= 8, L10n.t('an_explicit_classic_can_format_is'));
         requireThat(!m.idRange && !m.unresolved && !m.unrecognizedLen &&
           (!m.variableRxLength || (db.format === 'sym' && !m.mux)),
-          '需要单 ID、完整引用和可识别长度，仅非复用 SYM 支持可变接收长度');
+          L10n.t('requires_one_id_resolved_references_and'));
         const names = new Set();
         for (const s of m.signals) {
           const key = s.key || s.name;
-          requireThat(!names.has(key), '信号名称重复');
+          requireThat(!names.has(key), L10n.t('duplicate_signal_name'));
           names.add(key);
-          requireThat(s.float || s.length <= 53, '暂不绘制超过 53 位的整数');
+          requireThat(s.float || s.length <= 53, L10n.t('integers_over_53_bits_cannot_be'));
         }
       }
       return db;
@@ -301,7 +307,7 @@
       if (!file) return;
       const job = ++dbJob;
       try {
-        requireThat(/\.(dbc|sym)$/i.test(file.name) && file.size <= 2*1024*1024, '请选择 ≤ 2 MiB 的 DBC 或 SYM');
+        requireThat(/\.(dbc|sym)$/i.test(file.name) && file.size <= 2*1024*1024, L10n.t('choose_a_dbc_or_sym_up'));
         const bytes = await file.arrayBuffer();
         if (job !== dbJob) return;
         let text;
@@ -310,13 +316,14 @@
         const db = database(text, file.name);
         const options = db.signals.map((s,i) => new Option(
           Parsers.idText(s.messageId) + ' · ' + s.messageName + ' · ' + (s.label || s.name), i));
-        $('signal').replaceChildren(new Option('请选择信号',''), ...options);
+        $('signal').replaceChildren(new Option(L10n.t('choose_a_signal'),''), ...options);
+        dbName = file.name;
         signals = db.signals;
         $('signal').value = '0';
-        $('dbInfo').textContent = file.name + ' · ' + signals.length + ' 个信号';
+        $('dbInfo').textContent = file.name + ' · ' + signals.length + (" " + L10n.t('signals'));
         chooseSignal();
       } catch (err) {
-        if (job === dbJob) $('dbInfo').textContent = '未替换当前定义 · ' + err.message;
+        if (job === dbJob) $('dbInfo').textContent = (L10n.t('kept_current_definitions') + " ") + err.message;
       }
     };
     function chooseSignal() {
@@ -417,12 +424,12 @@
       if (first===mid-2 && blocks[first-1]?.last[0]>=lo ||
           last===mid+2 && blocks[last+1]?.first[0]<=hi) limited=true;
       const failed=needed.some(b=>g.cache.get(b)===null);
-      const note=failed?'邻页校验失败，波形不完整':missing!=null?'邻页加载中':'';
+      const note=failed?L10n.t('adjacent_page_failed_verification_partial_graph'):missing!=null?L10n.t('loading_adjacent_pages'):'';
       label.classList.toggle('error',failed || limited);
       const left=limited ? points[0].us : lo;
       const right=limited ? points[points.length-1].us : hi;
-      label.textContent = seconds(left)+' – '+seconds(right)+' s · 时间顺位 '+(points[0].order+1)+
-        '–'+(points[points.length-1].order+1)+(limited?' · 密度超限，每侧仅显示最近 1,024 帧':'')+
+      label.textContent = seconds(left)+' – '+seconds(right)+(" " + L10n.t('s_time_rank') + " ")+(points[0].order+1)+
+        '–'+(points[points.length-1].order+1)+(limited?(" " + L10n.t('density_limit_nearest_1_024_frames')):'')+
         (note?' · '+note:'');
       const scale=Math.max(-min,max)||1;
       const x=us=>right===left ? 600 : 10+1180*(us-left)/(right-left);
@@ -462,10 +469,10 @@
       $('pos').textContent = '#' + seq + ' · ' + seconds(f.us) + ' s';
       $('seek').value = index;
       const value = sample(f);
-      $('reading').textContent = !selected ? '请从顶栏导入 DBC / SYM，选择一个信号查看波形' : Parsers.idText(selected.messageId) +
-        ' · CAN1 蓝 / CAN2 绿 · 光标前后各 1 秒 · CAN' + f.channel +
-        (value == null ? ' 无匹配采样' : ' ' + value + ' ' + (selected.unit || '')) +
-        ' · ← → 选点，回车返回 Trace';
+      $('reading').textContent = !selected ? L10n.t('import_dbc_sym_above_and_select') : Parsers.idText(selected.messageId) +
+        (" " + L10n.t('can1_blue_can2_green_1_s')) + f.channel +
+        (value == null ? (" " + L10n.t('no_matching_sample')) : ' ' + value + ' ' + (selected.unit || '')) +
+        (" " + L10n.t('select_enter_for_trace'));
       $('rows').querySelector('[aria-current]')?.removeAttribute('aria-current');
       const tr = $('rows').children[index - start];
       tr.setAttribute('aria-current','true');
@@ -486,18 +493,19 @@
     function pace() {
       const elapsed = performance.now() - run.began;
       const actual = elapsed > 0 ? (atTime(current.index) - run.first) / (1000 * elapsed) : 0;
-      status(current.source + ' · ' + current.n + ' 帧 · 本段均速 ' + actual.toFixed(2) +
-        '× · 缓冲 ' + run.buffers + ' 次');
+      const buffers = run.buffers;
+      status(() => current.source + ' · ' + current.n + (" " + L10n.t('frames_average') + " ") + actual.toFixed(2) +
+        (L10n.t('buffering') + " ") + buffers + (" " + L10n.t('times')));
     }
     function start() {
       if (document.hidden || !current || current.failed) return;
       playing = true;
-      $('play').textContent = '暂停';
+      $('play').textContent = L10n.t('pause');
       $('play').setAttribute('aria-pressed', 'true');
       anchor = performance.now();
       origin = atTime(current.index);
       run = {set:current, pages:[], next:current.page.end, first:origin, began:anchor, buffers:0};
-      status(current.source + ' · 正在播放 · 目标 ' + $('rate').value + '×');
+      status(() => current.source + (" " + L10n.t('playing_target') + " ") + $('rate').value + '×');
       fill(run);
       raf = requestAnimationFrame(tick);
     }
@@ -529,7 +537,7 @@
       if (document.hidden && playing) {
         if (pending?.auto) pending.cancelled = true;
         pause();
-        status('页面已隐藏，回放已暂停 · 请手动继续');
+        status(() => L10n.t('page_hidden_playback_paused_resume_manually'));
       }
     }
     $('play').onclick = () => {
@@ -544,7 +552,7 @@
     $('next').onclick = () => jump(current.index + 1);
     $('go').onclick = () => {
       const seq = $('seq').valueAsNumber;
-      if (!Number.isInteger(seq) || seq < 1 || seq > current.n) return status('原序号超出范围',true);
+      if (!Number.isInteger(seq) || seq < 1 || seq > current.n) return status(() => L10n.t('sequence_out_of_range'),true);
       load({seq});
     };
     $('rows').onclick = e => { if (e.target.dataset.index) jump(+e.target.dataset.index); };
@@ -585,7 +593,7 @@
     };
     function interrupt() {
       dbJob++;
-      if (pending) { pending.cancelled=true; status('已取消读页'); }
+      if (pending) { pending.cancelled=true; status(() => L10n.t('page_read_canceled')); }
       pause();
       pending=null;
       $('cancel').hidden=true;
@@ -604,17 +612,29 @@
       $('list').scrollTop=0;
       drawRows();
       show(0);
-      status('目录已校验 · '+set.n+' 帧');
+      status(() => (L10n.t('index_verified_2') + " ")+set.n+(" " + L10n.t('frames')));
       $('play').focus();
     }
     function clear() {
       interrupt();
       forgetGraph();
-      current=previous=selected=null;
+      current=previous=selected=statusLabel=null;
       signals=[];
-      $('signal').replaceChildren(new Option('请选择信号',''));
-      $('dbInfo').textContent='未载入数据库';
+      $('signal').replaceChildren(new Option(L10n.t('choose_a_signal'),''));
+      $('dbInfo').textContent=L10n.t('no_database');
       $('rows').replaceChildren();
+    }
+    if (root.querySelectorAll) {
+      L10n.bind(root);
+      L10n.onChange(() => {
+        if (!current) return;
+        $('play').textContent = playing ? L10n.t('pause') : L10n.t('play');
+        $('signal').options[0].text = L10n.t('choose_a_signal');
+        if (signals.length && dbName) $('dbInfo').textContent = dbName + ' · ' + signals.length + ' ' + L10n.t('signals');
+        if (statusLabel) $('status').textContent=statusLabel();
+        pageLabel();
+        show(current.index);
+      });
     }
     return {commit,interrupt,clear,visibility,loadDb() {
       if (pending || !current || current.failed) return;

@@ -1,509 +1,395 @@
 # CANoe Like
 
-在浏览器里导入 DBC / SYM 与 CAN 日志（ASC / TRC / LOG），按原始时间戳回放，用游标读数、看曲线变化，
-需要时接真实 CAN 总线做实时监视与发送。
+English | [简体中文](README.zh-CN.md)
 
-页面本身是零依赖的 HTML / CSS / JS + Canvas，没有构建步骤，双击 `index.html` 就能用；
-同一份页面也托管在 **https://canoe-like.pages.dev/**（Cloudflare Pages），打开就能导入本地文件做离线回放。
-接真实硬件时，本机需要跑一个 Python 桥接程序——见「在线版」与「实时总线」两节。
+Analyze CAN traffic in your browser: load DBC or SYM databases and ASC, TRC or LOG traces, replay frames at their original timestamps, inspect signals with cursors and plots, or connect to a real CAN bus for monitoring and transmission.
 
----
+The frontend is dependency-free HTML, CSS, JavaScript and Canvas. No build step is required. Open `index.html` directly or use the hosted version at **https://canoe-like.pages.dev/** (Cloudflare Pages). A local Python bridge is required to access physical CAN hardware.
 
-## 快速开始
+## Interface language
+
+Use the language selector (English / 简体中文) in the title bar to switch between English and Simplified Chinese. The initial choice follows the browser language; subsequent visits remember the user's choice where browser storage is available. Changing the interface language does not change the current CAN session, recording, playback, or transmission settings. Imported message names, signal names, units, enumerations, comments, file names and frame bytes remain unchanged. Bridge and launcher diagnostics use English; operating-system and third-party driver messages may retain their original language.
+
+## Quick start
 
 ```bash
-# 方式一：直接双击 index.html（纯静态，file:// 也能跑）
+# Option 1: open index.html directly (offline functions also work over file://).
 
-# 方式二：起一个本地静态服务（推荐，避免个别浏览器的 file:// 限制）
-python -m http.server 8080
-# 然后打开 http://127.0.0.1:8080/
+# Option 2: run a local static server to avoid browser-specific file:// restrictions.
+python -m http.server 8080 --bind 127.0.0.1
+# Open http://127.0.0.1:8080/
 
-# 方式三：直接用在线版（无需任何文件）
-# https://canoe-like.pages.dev/     ← 导入本地 DBC / 日志照常可用
+# Option 3: use the hosted page without downloading the repository.
+# https://canoe-like.pages.dev/
 ```
 
-打开后是**空白界面**（不自动加载示例）：
+The workspace starts **empty**; it does not automatically load sample data.
 
-1. 顶部点 **导入 DBC/SYM**，导入数据库（如 `xxx.dbc`）；
-2. 顶部点 **导入数据**，导入日志（如 `xxx.asc`）；
-3. 左栏展开报文 → 勾选需要的信号 → 中栏出现信号卡片，右侧按卡片顺序绘制曲线。普通日志导入后也可增删信号。
-4. 点常驻栏（左端模式选「回放」）的 **播放**，或速度选 **全部数据** 直接看全段；
-5. 用标题栏的 **接收 / 发送** 打开对应视图；
-   要接真实总线则双击 `CANoe-Like.bat` 后点 **总线**。
+1. Select **Import DBC/SYM** and open a database file, such as `xxx.dbc`.
+2. Select **Import data** and open a trace, such as `xxx.asc`.
+3. Expand a message in the left pane; select signals to create cards in the middle pane and plot them in the same order. Signals can also be added or removed after importing a conventional trace.
+4. Select **Playback** in the persistent toolbar, then click **Play**, or choose **All data** in the speed menu to inspect the entire trace.
+5. Use **Receive** and **Transmit** in the title bar to open those views. To access a physical bus, run `CANoe-Like.bat` and select **Bus**.
 
-手头没有数据文件时，点标题栏 **帮助 ▾ → 示例数据**，会载入内置的 1 报文 / 4 信号 / 1501 帧演示数据。
-**帮助 ▾ → 工具说明…** 打开一份可搜索的操作手册（支持关键词模糊匹配，如「游标」「receive」「缩放」，拖动标题栏可移动窗口）。
-手册分九章，点左侧目录切换章节，输入关键词可搜索全部章节。
-录制也在解压后双击 `CANoe-Like.bat` 打开的本机页面里，详见[录制说明](SESSION_ASC.md)。
-首次双击 `CANoe-Like.bat` 会在同目录生成带图标的 **CANoe Like** 快捷方式，之后双击它即可。
+**Help → Sample data** loads a built-in example (1 DBC message, 4 signals and 1,501 frames). **Help → User guide** opens a searchable nine-chapter manual; drag its title bar to move it and use its chapter list or keyword search to navigate. For recording from the local page, see [Session recording](SESSION_ASC.md). The first launch of the BAT creates a CANoe Like shortcut with an icon in the same directory.
 
-仓库里不含任何 DBC 与日志文件，需要自备。
+No customer databases or traces are included in the repository. Supply your own.
 
 ---
 
-## 界面结构
+## Workspace
 
-```
-┌────────────────────────────────────────────────────────────────┐
-│ CANoe Like │ 波形 接收 发送 │ DBC ▾  数据 ▾ │ 导入 DBC/SYM · 导入数据   │
-│ 总线 │ 布局 ▾ 帮助 ▾ │ 离线 / 实时                                       │
-├────────────────────────────────────────────────────────────────┤
-│ 回放/录制 ▾  播放控件或录制控件 · 当前任务状态 │
-├──────────────┬──────────────┬──────────────────────────────────┤
-│ 所有报文数据  │ 选中的信号    │ 波形  □ —                        │
-│ (DBC 报文)   │ (信号卡片)    │ 单游标 双游标 框选 全域 X Y 全屏    │
-│              │              │ ┌─ Canvas 曲线 ────────────────┐ │
-│              │              │ ├─ 上下分隔条（可拖拽） ──────┤ │
-│              │              │ │ 接收 │ 分隔 │ 发送          │ │
-│              │              │ └──────────────────────────────┘ │
-│              │              │ 右侧窄栏：被最小化的视图标签     │
-└──────────────┴──────────────┴──────────────────────────────────┘
+```text
+┌──────────────────────────────────────────────────────────────────┐
+│ CANoe Like · Graphics / Receive / Transmit · DBC / Data             │
+│ Import DBC/SYM · Import data · Bus · Layout · Language · Help      │
+├──────────────────────────────────────────────────────────────────┤
+│ Playback / Recording · task controls and status                    │
+├─────────────────┬─────────────────┬──────────────────────────────┤
+│ All messages    │ Selected signals│ Graphics · □ / —              │
+│ (database)      │ (signal cards)  │ Cursor / zoom / full screen   │
+│                 │                 │ Canvas plot                  │
+│                 │                 ├──────────────────────────────┤
+│                 │                 │ Receive       │ Transmit     │
+└─────────────────┴─────────────────┴──────────────────────────────┘
 ```
 
-三栏之间的分隔条可以拖动调宽。左侧两栏**默认各 300 px**，导入 DBC / 日志后按内容自适应
-（左栏看最长报文名与信号名，中栏看已选信号名与来源行）；**手动拖过宽度的那一栏从此固定**，
-自适应不会再覆盖它，另一栏仍可继续自动调整。
+Drag dividers to resize the panes. The two left panes initially use 300 px each, and adapt to database/message/signal content after import. Dragging an individual pane manually fixes its width until reset; the other can still adapt.
 
-标题栏下方的**常驻栏**在连接时切到录制，导入日志或断开后切到回放。手动切换只改变显示，点旁边的任务状态可切回。即使没有主动录制，正常断开后仍能回放最近最多 30 万帧的临时缓存，刷新即清空。
+The persistent toolbar below the title bar switches to Recording on connection and to Playback on importing a trace or disconnecting. Manually changing modes affects only the displayed controls; clicking the adjacent task status returns to the active task. A normal disconnect preserves up to the latest 300,000 cached frames for replay even without explicit recording. Reloading the page clears the cache.
 
-**游标、缩放、全屏是 Image 自己的工具栏**，排在 Image 标题栏下面，跟着 Image 一起出现、一起收起
-（Image 关掉时它们整条都不在了）。
+Cursor, zoom and full-screen controls belong to Graphics and only appear when that view is open. Deselecting all three right-side views hides the third pane, leaving the message and signal panes and the persistent toolbar. Select Graphics again to restore it.
 
-把 **波形 / 接收 / 发送（Image / Receive / Transmit）三个视图全部取消选中**，第三栏整块消失（常驻栏仍在），
-只剩左栏与中栏，中栏占满剩余宽度；再点标题栏的 `波形` 就回来。
+### Right-side views
 
-### 右侧三视图（Image / Receive / Transmit）
-
-三个视图都排在常驻栏下方，各自带标题栏（□ 最大化 / — 最小化）：
-
-| 视图 | 内容 |
+| View | Content |
 |---|---|
-| **波形（Image）** | 工具栏（单游标 / 双游标 / 框选 / 全域 / X / Y / 全屏）+ Canvas 曲线区 + 底部时间行 |
-| **接收（Receive）** | 时间、通道、方向、ID、DBC 报文名、Data 字节；ID 在 DBC 中有定义时，行首 `+` 可展开该帧解码出的全部信号与值（与左栏一致，如 `SON_FuelLevel_D = OFF (0)`），`−` 收回；**只有点击 `+/-` 才展开 / 收回，点行内其他位置无效**。DBC 中没有该 ID 时不显示 `+/-` |
-| **发送（Transmit）** | 报文发送列表：每行含使能、发送通道（CAN1/CAN2…）、ID（`0x123` / 十进制；低 ID 扩展帧写 `0x123x`）、DBC 名、Data 字节、周期 ms；可添加 / 删除、单次发送、周期发送。ID 在 DBC 中有定义时行首 `+` 展开**按信号名赋值**的编辑区（枚举信号用下拉选名称），改值自动写回 Data；Data 也可直接编辑并反向刷新信号 |
+| **Graphics** | Cursor, zoom and full-screen toolbar; Canvas plot; time/status line. |
+| **Receive** | Time, channel, direction, ID, database message name and raw bytes. For a defined ID, click the row's `+` to expand decoded signal names and values, e.g. `SON_FuelLevel_D = OFF (0)`; click `−` to collapse. Clicking the rest of the row does not expand it. Undefined IDs have no expansion control. |
+| **Transmit** | Enable, CAN channel, ID (hex or decimal; write `0x123x` for a low-ID extended frame), database name, Data and cycle in ms. Add or remove rows, send once or periodically. For a defined ID, expand the row to edit signals; enumeration names are selectable. Editing signals updates Data, and editing Data refreshes signals. |
 
-Receive 标题栏可切换两种显示方式（启用 **信号筛选** 时改为信号值列表，见下节）：
+Receive has two display modes (except when Signal Filter is active):
 
-- **按 ID 覆盖**（默认）：同一 ID 只占一行，新帧原地更新，展开后能持续观察信号值变化；
-- **逐帧**：按时间一条条列出，默认最近 2000 帧，可在「报文容量」输入框设定 100~10000，增量追加不卡顿。
+- **By ID** (default): one row per ID; new frames update that row, including expanded signal values.
+- **Frame by frame** (clear By ID): display frames in time order, retaining the latest 2,000 by default. Set the capacity from 100 to 10,000. Frames are appended incrementally.
 
-点击 Receive 表格中 **ID** 或 **名称** 列标题（启用信号筛选后仅显示时间、通道和信号值，不支持列排序），在 **升序 ▲ → 降序 ▼ → 原顺序** 之间循环。两列互斥；名称按数据库报文名排序（如 `Frame2` 在 `Frame10` 前），未定义名称的报文排在末尾。实时与离线、按 ID 覆盖与逐帧模式都适用。只改变显示顺序，不改变实收帧、会话记录和逐帧容量淘汰顺序；排序键相同的行仍沿用原顺序。按列排序时暂不自动滚动到末尾。
+Click the ID or Name header to cycle through ascending, descending and original order; only one sort column is active. Names use natural ordering (Frame2 before Frame10); unknown names appear last. Sorting applies offline/live and in both display modes. It changes only display order, not incoming frames, recording, or frame eviction order; ties retain original order. Automatic scroll-to-end is suspended during sorting. Signal Filter lists do not support column sorting.
 
-**导入日志后列表立即铺满整份日志**（播放位置停在起点时按整份显示）；按「播放」从头回放时列表回到
-跟随播放位置、随播放重新积累。逐帧模式下鼠标停在列表里会暂停自动重建，避免刚点开的 `+` 被新帧顶掉。
+After a trace is imported, Receive initially displays the whole trace. Starting playback from the beginning resumes playback-position following and rebuilds the displayed history as the trace advances. Hovering over a frame-by-frame list suspends automatic rebuilding so expanded rows are not displaced.
 
-Receive 与 Transmit 标题栏各有 **A− / 自 / A+** 字号控件：「自」= 随窗口宽度自适应（默认），
-手动调过之后「自」高亮，点一下回到自适应。列宽与行高都跟着字号走。
+Receive and Transmit have A− / Auto / A+ font controls. Auto adapts to window width. After manually adjusting size, Auto is highlighted; click it to restore automatic sizing. Row height and column widths adapt to font size.
 
-### 信号筛选：只看指定信号的值
+### Signal Filter
 
-拖动时间或通道列标题右边缘调整列宽，双击边缘恢复默认。
+Drag the right edge of the time or channel header to resize its column; double-click the edge to restore the default.
 
-点「接收」标题栏的 **信号筛选**，离线回放与实时总线都可按信号筛选接收列表；**只影响 Receive 显示**，
-不改波形、中栏卡片、书签或导出 ASC。
+Select **Filter** in Receive to display selected signal values during live monitoring or offline replay. This changes **only Receive**, not plots, signal cards, bookmarks or ASC exports.
 
-- 管理窗口可**拖动标题栏移动**、拖右下角调整大小；报文**默认折叠**，点 `▸` 展开信号，竖排显示 DBC 注释，
-  鼠标停在信号名上可看长度、起始位、字节序、因子/偏移和范围；
-- 搜索框按 ID / 报文名 / 信号名过滤，命中信号时自动展开并高亮，`×` 清空（与左栏一致）；
-- 勾选信号、填方案名后点 **启用筛选**：列表变为一行一个 `时间 / 通道 / 信号 = 值`（如 `SON_FuelLevel_D = OFF (0)`），点时间仍可定位波形；
-  时间 / 通道 两列可拖动表头分隔线调宽（双击恢复默认）；
-- 可保存多套方案：在 **筛选方案 ▾** 下拉点选即切换启用，每项末尾 `×` 删除；**新建**清空勾选建新方案，
-  **覆盖保存**把当前勾选与名称写回下拉选中的方案；
-- 点 **停用筛选** 或 信号筛选 按钮旁的 `×` 恢复全部显示，已保存方案不删。方案存在本标签页，刷新保留、关闭标签页清除。
+- Drag the filter window's title bar to move it, or its bottom-right corner to resize. Messages are initially collapsed. Expand a message to view signals and database comments. Hover over a signal to inspect length, start bit, byte order, factor/offset and range.
+- Search by ID, message or signal name. Matching signals open their message and are highlighted. Use `×` to clear.
+- Select signals, enter a profile name and enable the filter. Receive displays one row per signal as time, channel, and signal = value (e.g. `SON_FuelLevel_D = OFF (0)`). Clicking time still locates the plot; the Time and Channel columns are resizable.
+- Save multiple profiles. The profile menu switches and activates profiles; its `×` removes a profile. New clears selections for a new profile; overwrite/save replaces the selected profile with the current selections and name.
+- Disable the filter using its disable control or the `×` beside Filter. Existing profiles remain. Profiles are scoped to the browser tab, survive reload, and are cleared when that tab is closed.
 
-其他行为：
+Additional layout and view behavior:
 
-- 标题栏 **Image / Receive / Transmit** 是“选中 / 取消选中”开关：**默认只选中 Image**，另外两个完全不显示、
-  也不出现在边栏；选中才出现，再点一次取消则彻底消失。三个全部取消时，第三栏整体收起（常驻栏不受影响）。
-- **布局** 可选波形在上、收发并排，三栏上下排列，或波形在左、收发上下。拖动分隔线调整大小，双击恢复单线比例。浏览器允许时记住布局和各自比例。点 **恢复默认布局与比例** 清除偏好。窄窗（≤1000 px）默认单视图切换，明确选择布局后可同时开启多个视图。
-- 每个视图标题栏有 **□ 最大化**（占满第三栏）和 **— 最小化**。最小化只针对**已选中**的视图：
-  它被收进第三栏**最右侧窄栏**，点标签恢复。
-- Transmit 的发送按钮只在 Real Bus 连接时可用；离线时禁用并提示「未连接总线」。
-- Receive 和 Transmit 展开后的信号与 **Name 列**左对齐，以 `信号名 = 值` 显示；Transmit 的值仍可编辑。
+- Title-bar view toggles select and deselect views. Only Graphics is selected initially. Deselecting removes the view, including its sidebar label. Deselecting all three collapses the entire third pane.
+- **Layout** offers Graphics above side-by-side Receive/Transmit, three vertically stacked views, or Graphics left with Receive/Transmit stacked. Drag dividers to change proportions; double-click to reset an individual divider. Preferences are retained where browser storage permits. Reset restores the default layout and ratios. Narrow windows (≤1,000 px) default to one view at a time unless a layout is explicitly selected.
+- Each selected view can maximize to fill the right pane or minimize into its narrow right sidebar. Click a tab to restore.
+- Transmit controls are disabled when the bus is disconnected.
+- Expanded decoded signals align with the Name column in both Receive and Transmit. Transmit values remain editable.
 
-### 已导入文件：切换与删除
+### Imported files
 
-顶部两个文件 chip（`DBC xxx` / `数据 xxx`）同时也是**文件列表**入口：
+The DBC and Data chips in the title bar open their respective file lists. The active file is marked with a dot. Selecting another database rebuilds the message list; selecting another trace reloads the time axis and clears cursors. Use `×` to remove an entry. Removing the active file activates a remaining entry, or returns to an empty workspace when none remain. Importing a file with the same name replaces the existing entry.
 
-- 点一下弹出已导入的同类文件，当前生效的那份有 ● 标记；
-- 点其它文件即切换（DBC 会重建报文列表，日志会重载时间轴并清空游标）；
-- 每行右侧 `×` 删除该文件；删掉当前生效的会自动切到剩下的一份，全删则回到空白状态；
-- 同名文件再导入视为替换，不会重复堆积。
+### All messages
 
-### 左栏：所有报文数据
+The left pane is database-driven rather than a frame history. Rows show ID, name, DLC and signal count.
 
-- 列表来自**导入的 DBC**，不是逐帧日志；每行显示 `ID / 报文名 / DLC / 信号数`。
-- 行首的 `▸` 展开该报文的**全部信号**：行内是 `信号名` + 灰色 `DBC 注释`（没有注释就只显示名字）；
-  名字列按当前展开信号里最长的名字定宽，**注释统一对齐**，超长名字用省略号。
-- 名字列与注释之间有一条**常显的灰色分隔线，可以直接拖动**调整间距（悬停 / 拖动时变蓝）；
-  分隔线**按展开块分段**，只覆盖信号行，不压到报文（ID）行；右边始终给注释留 60 px；
-  **双击恢复按内容自适应**。
-- **字长、起始位等不占行内空间**：只有**已勾选**的信号才显示详情，而且**只有鼠标放到信号名上才弹出**
-  （放在勾选框、注释上都不弹）；鼠标离开即收起，取消勾选时立刻关掉。
-- 提示右上角的 `×` 可以永久关掉它，关掉后不再自动弹出，**取消勾选再勾选**才会恢复。
-  报文行悬停显示 `ID · 报文名 · DLC · 信号数` 与报文注释。
-- 搜索框支持模糊匹配 **报文 ID / 报文名 / 信号名**；命中信号时自动展开对应报文并高亮，`×` 一键清空。
-- 点击表头 `ID` 或 `Name` 切换升序 / 降序（▲▼ 指示）。
-- 标题栏左侧的 `‹` 把整栏折叠起来，收进左侧共用的竖栏（点名字展开）；全屏时用左边缘的 `报文` 标签拉出。
+- Expand with `▸` to show all signal names and their database comments. The name column fits the longest currently expanded signal name, aligns comments, and truncates overly long names with an ellipsis.
+- Drag the gray divider between names and comments to change the width; double-click to restore auto sizing. The divider is segmented at message boundaries and leaves at least 60 px for comments.
+- Signal metadata appears in a tooltip for selected signals only, when hovering on the name (not checkbox or comment). It disappears when the pointer leaves or the signal is deselected. Dismissing with `×` suppresses the tooltip until deselecting and selecting that signal again. Hovering over a message shows ID, name, DLC, number of signals and message comments.
+- Fuzzy search matches message ID, message name and signal name, expands signal matches and highlights them. Clear with `×`.
+- Click ID or Name headers to sort ascending/descending.
+- Collapse the pane using `‹`; click its left-edge vertical label to restore. In full screen, use the Messages drawer.
 
-### 中栏：选中的信号
+### Selected signals
 
-每个信号一张卡片：信号名、来源（`来自 0x105 · BCM_105h`）、**当前 / Min / Max**。
-「显示 / 隐藏」只影响是否画到图像上，不影响卡片本身存在；右上角 `×` 删除该信号（等同于在左栏取消勾选）。
+Each card shows the signal name, source (e.g. `0x105 · BCM_105h`), current value, minimum and maximum. Show/Hide affects only plotting. Removing a card is equivalent to deselecting its signal.
 
-「当前」取**游标位置**的值（有游标时），否则取播放时间；Min / Max 是该信号在整段数据里的极值。
+Current is the value at the cursor when present, otherwise the playback position. Min/Max are the extrema over the data segment. Collapse using `‹`; when both left panes are collapsed, a 24 px vertical rail remains. In full screen, use the Signals drawer.
 
-标题栏左侧的 `‹` 把这一栏折叠起来：两栏都折叠时，左侧只剩**一条 24 px 竖栏**，
-里面上下排着「所有报文数据」「选中的信号」，点名字即可展开。全屏时用左边缘的 `信号` 标签拉出抽屉。
+### Plot and playback
 
-### 图像与回放
+The persistent toolbar controls playback: Play/Pause/Resume playback, Stop, Step, Animate, speed (0.25×–10× or All data), Loop, and animation interval.
 
-控制分两处，按作用范围分开：
+The Graphics toolbar controls plotting: Cursor (single), Dual (two cursors), Box zoom, Fit, X, Y and Full screen. Layout contains axis and other display options; the full-screen toolbar provides the same display options.
 
-- **标题栏下方的常驻栏**——左端选「回放」：
-  `播放（暂停、继续播放） / 停止 / 单步 / 动画`、速度（`0.25× ~ 10×`，以及 `全部数据`）、循环、Animate 的 `间隔`；
-- **Image 标题栏下面的图像工具栏**——只管图像，随 Image 开闭：
-  `单游标 / 双游标`、`框选 / 全域 / X / Y`（区域放大、全域适应、X 轴适应、Y 轴适应，按钮只写缩写，中文在悬停提示里）、`全屏`。
-
-`纵轴含义` 等显示开关在标题栏的 **布局 ▾** 下拉里（见「控件分布」）；全屏时图像工具栏上也会出现一个，与标题栏那个同步。
-
-| 操作 | 效果 |
+| Interaction | Effect |
 |---|---|
-| 滚轮 | 以鼠标位置为中心缩放时间轴 |
-| **中键拖动** | 平移视图（左键留给游标 / 框选，空闲时不平移） |
-| 左键拖动 | 游标模式下拖动游标；区域放大模式下框选矩形 |
-| 双击图像 | 全域适应 |
-| 点「单游标」 | 出现一条游标线，可拖动读数；再点取消 |
-| 点「双游标」 | 两条游标同时出现，各自可拖动，底部显示 Δt；再点取消 |
-| 区域放大（框选） | 在图上框选**任意矩形**，横向缩放时间、纵向缩放幅值；**可连续框选**，再点按钮退出 |
-| 全屏 | 图像铺满整屏（常驻栏收起，图像工具栏留在图像顶部：游标 / 缩放 / Display / 退出全屏），两侧面板收进左边缘 `报文` `信号` 抽屉；`Esc` 退出 |
+| Mouse wheel | Zoom the time axis around the pointer. |
+| Middle-button drag | Pan the view; left-button drag is reserved for cursors or box zoom. |
+| Left-button drag | Move a cursor or draw a zoom rectangle in the relevant mode. |
+| Double-click plot | Fit all. |
+| Single cursor | Show one movable cursor; select again to remove it. |
+| Dual cursor | Show two independently movable cursors and Δt; select again to remove them. |
+| Box zoom | Select any rectangle to zoom in both time and amplitude; repeat until exiting the mode. |
+| Full screen | Fill the screen while retaining the Graphics toolbar; left panels become drawers. Press Esc to leave (first Esc closes an open menu). |
 
-底部一行：最左 `t = … s` 是**当前回放时间**（随播放变化，不是鼠标读数）；
-右边 `Begin / End / Div` 是日志起点、终点、刻度间隔，双游标时右侧显示 `Δt`。
+The bottom time line shows `t = … s`, the actual playback position, not the pointer position. Start, End and Step show trace bounds and tick spacing; dual cursors show Δt.
 
----
+## Controls at a glance
 
-## 控件分布
-
-| 位置 | 控件 | 说明 |
+| Location | Control | Purpose |
 |---|---|---|
-| 标题栏 · 最左 | **CANoe Like** | 品牌块：SVG 图标 + 名称用同一个描边框住，读作一个整体 |
-| 标题栏 · 文件右侧 | **波形 / 接收 / 发送** | 实心蓝为选中，最小化时保留右侧标签 |
-| 标题栏 · 中间 | **DBC / 数据** 芯片 | 当前数据库与数据文件；胶囊形状，点击切换 / 删除 |
-| 标题栏 · 品牌右侧 | **导入 DBC/SYM、导入数据** | 直接打开本机文件 |
-| 标题栏 · 右侧 | **总线** | 连接配置、通道状态与断开 |
-| 标题栏 · 右侧 | **布局 / 帮助** | 工作区排列与显示选项，格式转换和工具说明 |
-| 标题栏 · 最右 | **离线 / 实时** | 连接状态 |
-| Receive 标题栏 · 通道之后 | **信号筛选 / ×** | 打开 信号筛选 管理窗口；启用后高亮并显示方案名，点 `×` 停用 |
-| Image 工具栏 · 双游标之后 | **框选 / 全域 / X / Y** | 区域放大、全域适应、X 轴适应、Y 轴适应 |
-| Image 工具栏 · 右端 | **全屏** | Image 铺满整屏（常驻栏收起、工具栏留在图像顶部），`Esc` 退出（若下拉菜单开着，第一次 `Esc` 只收菜单） |
+| Title bar | CANoe Like | Application brand and icon. |
+| Title bar | Graphics / Receive / Transmit | View toggles. Solid blue indicates an active selection. |
+| Title bar | DBC / Data chips | Change or remove imported files. |
+| Title bar | Import DBC/SYM / Import data | Open local files. |
+| Title bar | Bus | Connection settings, channel status and disconnect. |
+| Title bar | Layout / Help / Language | Workspace and display options, converter and guide, UI language. |
+| Title bar | Offline / Live | Connection state. |
+| Receive header | Filter / × | Manage or disable filters; an active filter displays its profile name. |
+| Graphics toolbar | Box zoom / Fit / X / Y | Plot zoom and fit. |
+| Graphics toolbar | Full screen | Fill the display, Esc to exit. |
 
-所有按钮均有鼠标悬停说明。游标的清除用「单游标 / 双游标」按钮再点一次即可。
+Buttons provide tooltips. Toggle the corresponding cursor button again to clear its cursor(s).
 
----
+## Enumeration labels on the Y-axis
 
-## 纵轴显示信号含义
+Discrete signals with DBC value tables (`VAL_`) may display value labels, e.g. `OFF (0)`, `Level 1 (1)`, … `Invalid (4)`, rather than bare numbers.
 
-有 DBC 枚举定义（`VAL_`）的离散信号，纵轴不再显示裸数字，而是逐值标注含义：
-
-```
-Invalid (4)      ← 值 4
-Level 3 (3)
-Level 2 (2)
-Level 1 (1)
-OFF (0)          ← 值 0
-```
-
-判断条件（同时满足才启用）：
-
-1. 信号有 `VAL_` 枚举定义；
-2. 日志里的取值全是整数；
-3. 不同取值不超过 16 个；
-4. 至少一个取值命中枚举表。
-
-不满足就用普通数值刻度（车速、温度这类连续量不会被打成类别）。左边界宽度按最长标签自适应，
-枚举通道的纵轴不参与「区域放大」和「Y 轴适应」，保证一值一刻度。
-标题栏 **布局 ▾ → 纵轴含义** 可整体关闭该行为。
+This applies only if a value table exists, all logged values are integers, there are at most 16 distinct values, and at least one value exists in the table. Otherwise the ordinary numeric axis is retained for continuous signals such as speed and temperature. The left margin fits the longest label. Enumeration lanes are excluded from amplitude box zoom and Y-axis fit so each value has one tick. Layout's axis-meaning option controls this behavior globally. Imported enumeration labels remain data, regardless of UI language.
 
 ---
 
-## 支持的格式
+## Supported formats
 
-| 类型 | 支持 | 说明 |
+| Format | Support | Remarks |
 |---|---|---|
-| `*.dbc` | 是 | 支持标准/扩展帧、整数、IEEE 浮点、枚举及 Intel/Motorola；支持单选择器精确值复用；不支持的布局仅显示原始帧并拦截发送 |
-| `*.sym` | 部分 | 支持常见信号、枚举及单选择器精确值复用；复杂或不一致的布局不猜测。信号卡在分支未激活或帧长不匹配时显示 `--`。缺值的 SYM `/f:`、`/o:`、`/e:` 或不完整的 DBC 缩放系数会阻止相关报文的信号编辑 |
-| `*.asc` | 是 | 经典 Vector ASCII 日志，支持 `base hex` 和 `base dec`，`timestamps relative` 按文件中各通道的记录顺序累加时间差。进制或时间基准冲突时，导入和转换均会提示拆分文件。兼容 `1 10A Rx d 8 ...` 这种方向写在 ID 与 `d` 之间的写法 |
-| `*.trc` / `*.log` / `*.txt` / `*.csv` | 是 | 支持常见 PCAN TRC 1.x / 2.x 数据帧，含 TRC 1.0 无方向列；CSV 如 `0.125,0x123,01 02`，亦支持经典 candump 日志；报文行长度不合法则跳过，提示区分无法识别的行和未支持类型（不含表头） |
-| `*.blf` | 否 | 二进制格式，未实现 |
-| Real Bus | 是 | 通过本机桥接服务 `bridge/can_bridge.py` 接真实硬件，见下一节 |
+| `*.dbc` | Yes | Standard/extended IDs, integers, IEEE floats, value tables, Intel/Motorola, exact single-selector multiplexing. Unsupported layouts retain raw frames and block transmission. |
+| `*.sym` | Partial | Common signals, value tables and exact single-selector multiplexing. Complex or inconsistent layouts are not guessed. Inactive branch or length mismatch displays `--`. Missing values in `/f:`, `/o:`, `/e:` or incomplete DBC scaling factors prevent signal editing of affected messages. |
+| `*.asc` | Yes | Classic Vector-style ASCII; `base hex`, `base dec`. Relative timestamps accumulate per channel in file order. Conflicting bases or time modes require splitting the file for import/conversion. Direction after ID, as in `1 10A Rx d 8 ...`, is supported. |
+| `*.trc`, `*.log`, `*.txt`, `*.csv` | Yes | Common PCAN TRC 1.x / 2.x and Classic candump; TRC 1.0 lacks a direction column. CSV example: `0.125,0x123,01 02`. Invalid-length rows are skipped; import notices separate unrecognized rows from unsupported records (excluding headers). See compatibility details below. |
+| `*.blf` | No | Binary format not implemented. |
+| Real Bus | Yes | Local bridge `bridge/can_bridge.py` accesses hardware. |
 
-### 普通日志互通范围
+### Conventional trace interoperability
 
-点「导入数据」选择本地文件。核对导入提示中的跳过数和未支持数。没有有效报文时保留原回放。测试基于合成文件，未验证商业软件本身。
+Import data opens local files. Review skipped/unsupported row counts. If no valid frames are present, the current playback is retained. Tests used synthetic files, not the commercial tools themselves.
 
-- Vector 风格 ASC 支持 Classic CAN 数据行，如 `0.1 2 Dx Tx d 0`。可在 ID 与方向之间带单个符号名。用 x 标识扩展 ID。按记录时间显示，不使用日历日期。远程帧、错误事件和 CAN FD ASC 不作数据样本。
-- [PEAK TRC](https://www.peak-system.com/produktcd/Pdf/English/PEAK_CAN_TRC_File_Format.pdf) 验过 1.0–1.3 和 2.0、2.1、3.0 的常见 CAN 数据行。后者按文件内 $COLUMNS 读取，O 为毫秒偏移。缺总线列按通道 1，1.0 无方向，列表默认 Rx 不能证明实际接收。3.0 只验证 DT，未支持 XL。2.x 可读取部分 FD 数据，不能还原 ESI 等全部元数据。RR、错误、状态事件不当数据帧。
-- [candump](https://github.com/linux-can/can-utils/blob/master/candump.c) 使用带数值时间戳的 Classic 日志，例如 `(1.234567) can0 123#00FF T` 或 `(1.234567) can0 RX - - 123 [2] 00 FF`。无方向按 Rx 显示。can0 对应通道 1，纯 vcan 文件同理。混合时仅读 canN，vcanN 计入未支持。请选择绝对秒或相对起点的秒数，逐帧增量时间无法自动识别。无时间、FD 双井号、远程帧和着色终端输出不在支持范围。
-- 其他带数字后缀的接口名可先在本机转换。已测试 python-can 4.6.1 自带的 `can_logconvert input.log new.asc`，请用全新输出名。对 slcan0、slcan1 的紧凑 Classic 日志，转换后导入 ASC，首帧归零，时间到微秒，通道变为 1、2。原接口名丢失，数字后缀相同会混路。不要用于混合同后缀接口、时间回退或要求保留绝对时间的记录。
+- Vector-style ASC accepts Classic CAN data records such as `0.1 2 Dx Tx d 0`. One symbol name between ID and direction is allowed, and `x` denotes an extended ID. Display uses numeric record timestamps, not calendar dates. RTR, error events and CAN FD ASC are not data samples.
+- [PEAK TRC](https://www.peak-system.com/produktcd/Pdf/English/PEAK_CAN_TRC_File_Format.pdf): tested common CAN data layouts for 1.0–1.3, 2.0, 2.1 and 3.0. Later formats use the file's `$COLUMNS`; O is a millisecond offset. Missing bus column defaults to channel 1. Version 1.0 has no direction; the displayed default Rx does not establish actual reception. Only DT tested for 3.0, not XL. Some 2.x FD records can be read but not all metadata such as ESI can be recovered. RTR, errors and status events are not treated as data frames.
+- [candump](https://github.com/linux-can/can-utils/blob/master/candump.c): timestamped Classic logs such as `(1.234567) can0 123#00FF T` or `(1.234567) can0 RX - - 123 [2] 00 FF`. Missing direction displays Rx. can0 maps to channel 1; vcan-only files behave likewise. Mixed files accept canN only and count vcanN as unsupported. Use absolute or relative-to-start seconds; per-frame delta times cannot be inferred. Untimestamped, double-hash FD, RTR and colored terminal output are unsupported.
+- Other interfaces with numeric suffixes may first be converted locally. Tested with python-can 4.6.1: `can_logconvert input.log new.asc` (use a new output name). Compact Classic logs from slcan0/slcan1 import as ASC with the first frame at zero, microsecond precision and channels 1/2. Original interface names are lost; identical numeric suffixes merge channels. Do not use this route for mixed interfaces sharing suffixes, backward timestamps or traces requiring absolute times.
 
-> 如果把可导入的真实数据库或抓包临时放进仓库，请统一放在已忽略的 `local-data/` 下。CSV、TXT 属于通用格式，仓库其他目录不会按后缀忽略；提交前请核对暂存文件。
-
----
-
-## 在线版（Cloudflare Pages）
-
-前端已托管在 **https://canoe-like.pages.dev/**，纯静态，任何能上网的电脑打开就能用，不用安装。
-
-| 能力 | 在线版 |
-|---|---|
-| 导入本地 DBC / SYM 与日志，回放、游标、缩放、Receive / Transmit 查看 | ✅ 完全可用（文件只在本机读取，不会上传） |
-| 示例数据、工具说明 | ✅ |
-| Real Bus 接真实总线 | ⚠️ 需要本机跑桥接程序，并在浏览器里**允许访问本地网络** |
-
-### 给别人用：只需要一个桥接程序包
-
-对方**不需要整份仓库**，只要 `bridge.zip`：
-
-1. 打开 <https://canoe-like.pages.dev/>；
-2. **帮助 ▾ → 桥接程序** 下载 `bridge.zip`（含启动脚本、桥接组件、依赖清单和 x64 的 `PCANBasic.dll`）；
-3. **完整解压**到任意目录（例如放到 D 盘的某个文件夹），不要在压缩包预览窗口里直接双击；
-4. 装 **Python 3.9+**（推荐 3.12 x64），安装第一屏勾选 **Add python.exe to PATH**；
-5. 双击 `CANoe-Like.bat`：它会**自检**——找不到 Python 会直接告诉你下载地址；
-   缺 `python-can` / `websockets` 时**不会自动安装**，而是停下并列出可直接复制的 `pip install` 命令，
-   在解压目录里执行完、再双击一次 bat；
-6. 管理器起来后打开本地页面，点 **总线** → 选接口 → 连接。
-   若网页提示桥接版本旧，请关闭旧桥接窗口，下载、完整解压最新版，再启动。
-
-自检通过后会显示 `[RUN] Starting the bridge manager on 127.0.0.1:8766.`，窗口停在
-`Close this window or press Ctrl+C to stop.` 是正常的；缺 Python 或依赖时窗口会给出下载地址或
-可复制的 `pip install` 命令（不会自动安装）。
-
-### 首次连接要授权（新版 Chrome / Edge）
-
-在线页面是公网 https，去访问 `127.0.0.1` 属于「本地网络访问」，浏览器会弹窗询问
-**「是否允许 xxx 访问本地网络中的设备」**：
-
-- 点 **允许** → 对话框里点 **重试**（或再点一次 **总线**），即可检测到管理器；
-- 点 **拒绝**、或直接关掉弹窗 → 提示「连不上本机桥接」，实时总线整条链路不可用。
-
-被拒过一次后浏览器会记住：到地址栏左侧的站点设置里把「本地网络访问」改成允许，再点 **重试**。
-
-双击 `CANoe-Like.bat` 默认打开**同源的本地页面**（实时收发和录制都可用）；`CANoe-Like.bat --online` 改打开在线页面（不能录制），`--local` 与默认相同、为兼容保留。
-
-### 更新部署
-
-仓库里不含 Cloudflare 配置文件，托管是在 Cloudflare 控制台侧建的（Pages 项目取 `main` 分支的静态文件）。
-推送到 `main` 后页面会自动重建；若项目是手动上传模式，则需要重新上传根目录的
-`index.html` / `style.css` / `app.js` / `graphics.js` / `parsers.js` / `live.js` / `clp.js` / `version.json` / `bridge.zip`。
+> Put any temporary real databases or captures in ignored `local-data/`. CSV and TXT are general formats and are not ignored by extension elsewhere in the repository. Check staged files before committing.
 
 ---
 
-## 日志格式转换
+## Hosted version (Cloudflare Pages)
 
-点「帮助 → 格式转换」，选择文件与目标格式，点「转换并下载」。不需要连接桥接，不上传或替换源文件。单个文件限 48 MiB、100 万帧，转换范围小于普通回放。仅支持 Classic CAN 数据帧、1–16 通道、微秒精度。无法识别的记录、FD、RTR、错误帧、缺少方向的 ASC 等会停止转换。
+**https://canoe-like.pages.dev/** is a static site. Local database/trace import, playback, cursors, zoom, Receive/Transmit inspection, sample data and guide work without installation. Imported files are read locally, not uploaded. Real Bus requires a local bridge and browser permission for local network access.
 
-- Vector 风格 ASC 支持通道、ID、方向、d、DLC 和字节组成的数据行。相对时间逐条累加，输出绝对秒数。带额外物理层字段的行不转换。
-- PCAN TRC 自动识别 1.0–1.3、2.0、2.1、3.0，以及无版本头且各行布局一致的 1.x。2.x / 3.0 须有版本和标准 `$COLUMNS`，只转普通 DT 帧。无总线列按通道 1，1.0 需确认按 Rx 写出，无法还原真实方向。
-- 例如，选择 PCAN-View 1.1 文件，目标选 ASC 或 LOG 即可。选择 PCAN TRC 作为目标时，可指定 1.1、1.2、1.3、2.0、2.1（默认）或 3.0，也可在 TRC 版本间转换。1.1 和 2.0 仅能保存通道 1，1.1 时间须对齐 0.1 毫秒。不满足时会拒绝，建议改用 2.1。TRC 保留毫秒偏移，输出以 1970 年为零点。
-- candump LOG 使用带时间戳的紧凑格式，can0 对应第 1 路。未标方向默认 Rx。输出用 R/T 区分方向，部分工具可能忽略方向。
+### Share the tool using only the bridge package
 
-按时间升序，同刻保留原序。只转换帧和数值时间，不转存日期、注释或设备名。使用本项目和 python-can 4.6.1 验证，未在商业软件中实测。
+1. Open <https://canoe-like.pages.dev/>.
+2. Choose **Help → Get bridge** to download `bridge.zip` (includes the launcher, bridge, dependency list and x64 `PCANBasic.dll`).
+3. Extract the entire ZIP to a folder. Do not run it from the archive preview.
+4. Install Python 3.9+ (3.12 x64 recommended) and select Add python.exe to PATH at installation.
+5. Run `CANoe-Like.bat`. If Python is absent it shows its download address; if python-can or websockets is absent it stops and prints copyable pip commands without installing automatically. Install missing dependencies and run the BAT again.
+6. Once the manager starts, select Bus and choose an interface/channel. If an outdated bridge is reported, close it, download and fully extract the current package, then restart.
 
-## 本机同会话录制（软件 Demo 试用）
+`[RUN] Starting the bridge manager on 127.0.0.1:8766.` followed by `Close this window or press Ctrl+C to stop.` is normal.
 
-解压新版 `bridge.zip` 后双击 `CANoe-Like.bat`，本机页面连接总线，在常驻栏左端切到「录制」再点「开始录制」。中途可暂停和继续。「停止录制」结束本次，保持连接点「导出 ASC」，导出后才能开始新录制。在本机另存为窗口选择目录和新文件名（默认 Receive.asc）。取消或导出时空间不足，请保持连接，排除问题后重试。等「已保存 ASC」再断开，断开或刷新后仍可在同一本机页面切到「录制」，从「导出记录」复制路径，用「导入数据」打开。默认不录，在线页面无写盘权限。详见[范围与限制](SESSION_ASC.md)。
+### First connection permission (Chrome / Edge)
 
-## 实时总线（Real Bus）
+A public HTTPS page accessing 127.0.0.1 may require browser local-network permission. Allow the request, then retry in the Bus dialog. Denying or dismissing it prevents the hosted real-bus connection. If denied earlier, change Local network access in the browser's site settings and retry. System/browser-native permission wording depends on its own language.
 
-浏览器拿不到 USB CAN 设备（PCAN / Kvaser / USB-CAN 都是厂商驱动 + 私有 USB 协议），
-所以实时模式走一个**本机桥接管理器**：
+The BAT opens the same-origin local page by default; this supports recording as well as real-time receive/transmit. `--online` opens the hosted page (no recording). `--local` is equivalent to the default.
 
+### Deployment
+
+Cloudflare Pages configuration is outside the repository and uses static files from main; pushes trigger a rebuild. For a manually managed Pages deployment, upload the complete frontend assets (HTML, CSS, scripts including `lang-en.js`, `lang-zh-CN.js` and `i18n.js`) together with `version.json` and `bridge.zip`; do not omit the language resources when updating the site.
+
+---
+
+## Trace format conversion
+
+Select **Help → Convert logs**, choose an input and output format, then convert and download. No bridge is required; input is neither uploaded nor overwritten. One file is limited to 48 MiB and 1,000,000 frames. This is narrower than ordinary playback: Classic CAN data frames, channels 1–16, microsecond precision. Unknown records, FD, RTR, errors and ASC records missing direction abort conversion.
+
+- Vector-style ASC supports channel, ID, direction, d, DLC and data bytes; relative timestamps are accumulated and exported as absolute seconds. Records with extra physical-layer fields are not converted.
+- PCAN TRC auto-detects 1.0–1.3, 2.0, 2.1, 3.0 and consistent headerless 1.x layouts. 2.x/3.0 require their version and standard `$COLUMNS`; only ordinary DT frames convert. Missing bus column defaults to 1; input 1.0 requires confirmation to write Rx because true direction is unavailable.
+- For example, convert a PCAN-View 1.1 input to ASC or LOG. TRC output versions include 1.1, 1.2, 1.3, 2.0, 2.1 (default), and 3.0. Conversion between TRC versions is supported. Output 1.1 and 2.0 accept channel 1 only; 1.1 requires 0.1 ms-aligned timestamps. Other inputs are refused rather than silently merged or rounded; choose 2.1. TRC stores millisecond offsets with 1970 as its origin.
+- Compact timestamped candump LOG maps can0 to channel 1. Missing direction defaults to Rx. Output uses R/T direction tokens, which some tools may ignore.
+
+Conversion sorts by timestamp and preserves original order for equal timestamps. It transfers frames and numeric timestamps, not calendar dates, annotations or device names. Verified with this project and python-can 4.6.1, not commercial tools.
+
+## Local session recording (software Demo trial)
+
+Extract the newer `bridge.zip`, run `CANoe-Like.bat`, connect the local page, select **Record** on the left side of the persistent toolbar, and start. Pause/resume is supported. Stop ends the current recording; keep the connection active and export ASC before starting a new recording. Choose a directory and a new file name in the native Save As dialog (default Receive.asc). If canceled or disk space is insufficient, keep the connection, address the issue and retry. Wait for ASC saved before disconnecting. Later, use **Record → Exports** in the same local page to copy the path and Import data to reopen it. Recording is off by default; the hosted page cannot record to disk. See [scope and limitations](SESSION_ASC.md).
+
+## Real Bus
+
+USB CAN devices (PCAN, Kvaser, USB-CAN) require vendor drivers and protocols not directly available to the browser. A local manager coordinates the bridge.
+
+```text
+CAN device ──USB──> can_bridge.py ──WebSocket──> Browser
+                           ↑ start/stop
+                 bridge/manager.py ──HTTP API──> Browser
 ```
-CAN 设备 ──USB──> can_bridge.py ──WebSocket──> 浏览器页面
-                       ↑ 启动/停止
-             bridge/manager.py  ──HTTP API───> 浏览器页面
-```
 
-管理器负责：检测本机有哪些 CAN 硬件、按网页选择启动 / 停止 `can_bridge.py`、托管本页面。
-它只监听 `127.0.0.1`，不对外网开放。管理器就在本仓库的 `bridge/` 目录里；
-只想把工具发给别人时，用在线页面 **帮助 ▾ → 桥接程序** 下载的 `bridge.zip` 即可（见上一节）。
+The manager detects hardware, controls the bridge according to the page settings, and hosts the static frontend. It listens only on 127.0.0.1. It is in the `bridge/` directory; the hosted bridge package is enough for distribution.
 
-### 1. 安装依赖
+### 1. Dependencies
 
 ```bash
-pip install -r bridge/requirements.txt     # python-can + websockets
+pip install -r bridge/requirements.txt
 ```
 
-`python-can` 用来枚举 / 打开真实硬件。`demo` 接口本身不依赖 `python-can`（直接运行 `can_bridge.py --interface demo` 时只需 `websockets`），
-但 `CANoe-Like.bat` 的自检要求两个库都已安装，缺一个就会被拦下并给出 pip 命令。
-SLCAN（USB-CAN 串口）若要自动扫描串口，另装 `pyserial`。
+python-can enumerates and opens hardware. Direct `can_bridge.py --interface demo` requires only websockets; the BAT checks for both dependencies regardless of interface. Install pyserial separately for automatic SLCAN serial scanning.
 
-### 2. 一键启动
+### 2. Launch
 
-双击 **`CANoe-Like.bat`**：管理器先绑定本机端口，成功后才打开浏览器。默认打开**本地页面**（含录制）。
-默认从正式站点检查 `version.json`。下载的 `bridge.zip` 要通过大小、SHA-256 和内容检查，完整备份后才替换。备份失败不替换原件，替换失败尝试回退。离线时也会按打包顺序重算本机包文件的构建指纹，核对页面、桥接、启动器和随包文档是否属于同一版本。指纹用于识别混装，不能认证来源。
+Run `CANoe-Like.bat`. The manager binds its local port before opening the browser, defaulting to the local page with recording. The updater checks the production site's `version.json`. It verifies downloaded package size, SHA-256 and contents, and completes backup before replacing files. Backup failure leaves originals untouched; replacement failure attempts rollback. Offline startup also recalculates the ordered local package fingerprint to verify the page, bridge, launcher and bundled docs belong to the same release. This fingerprint detects mixed installations, not publisher authenticity.
 
-- **锁或文件占用**　等待另一次启动完成，关闭占用程序后重试。若新包已校验通过，仅清理更新日志失败，可以启动。下次正常启动会重试清理已确认的日志，保留旧备份。
-- **异常日志或缺失备份**　已核验完整的版本可继续使用，保留异常现场，暂停自动更新。若包不完整且无法安全恢复，则停止启动。恢复更新或解决阻塞请按下方「旧版迁移」换新目录，保留原目录、用户数据、日志和备份，不要手删事务文件。
+- **Lock or files in use:** wait for another startup or close the program holding files, then retry. If the verified new package is complete and only update-journal cleanup failed, startup is allowed. A later normal startup retries confirmed journal cleanup while preserving the old backup.
+- **Damaged journal or missing backup:** an independently verified complete package may run; retain the evidence and suspend auto-update. Incomplete packages that cannot be restored safely must stop. To recover, use the fresh-folder migration below. Preserve the original directory, user data, log and backups; do not manually remove transaction files.
+- The local Help → Get bridge downloads from production and requires the Internet. The V2 hosted page offers the corresponding preview package.
 
-本机页面的「帮助 → 桥接程序」从正式站点下载，需要联网。V2 在线页面提供对应预览包。
+**Historical migration:** if older builds (e.g. `build-2baee5ae9ec6`, `build-e786b29e1f5c`) repeatedly reject the update because root `version.json` is missing, download the package from the hosted Help menu, fully extract to a new directory and run its BAT. Preserve the old directory; do not move manifest files manually.
 
-**旧版迁移**　若反复提示「更新包缺少关键文件：version.json」（如 `build-2baee5ae9ec6`、`build-e786b29e1f5c`），请从在线页「帮助 → 桥接程序」重新下载，完整解压到新目录，运行新目录的 BAT。保留旧目录，不要手工搬动版本文件。
-
-**验证 V2**　从 V2 页面下载并全新解压，运行 `CANoe-Like.bat --local --no-update`，按 `bridge/version.json` 核对构建号。普通双击会检查正式站点，可能换回正式版。`--no-update` 或 `CANOE_NO_UPDATE=1` 仅跳过联网更新，请只对已知完整副本使用，不能绕过本机校验。
-也可以在命令提示符运行：
+**Test V2:** download from the V2 page, extract into a fresh directory, run `CANoe-Like.bat --local --no-update`, and verify the build in `bridge/version.json`. Ordinary double-click can check production and switch back. `--no-update` and `CANOE_NO_UPDATE=1` skip the network update only and do not bypass local integrity checking. Use only a known complete package.
 
 ```bat
-REM 只检查文件、解释器和依赖，不开浏览器或端口
+REM Check files, interpreter and dependencies without browser or port
 CANoe-Like.bat --check
-REM 打开在线页面（不能录制）
+REM Open hosted page (no local recording)
 CANoe-Like.bat --online
-REM 仅跳过联网更新，仍校验解压包
+REM Skip network update only; still verify the local package
 CANoe-Like.bat --no-update
-REM 只启动管理器
+REM Start manager only
 CANoe-Like.bat --no-browser
 ```
 
-这个 bat 会先做三项自检，不会把问题留给你猜：
-
-| 检查 | 结果不满足时 |
+| Preflight | Failure handling |
 |---|---|
-| 桥接组件是否齐全 | 提示先完整解压，别在压缩包预览中双击 |
-| 能否找到 Python 3.9+ | 优先试项目 `.venv` / `venv`，再查当前虚拟环境、PATH、`py -3` 和常见安装目录 |
-| `python-can` / `websockets` 能否 import | 优先选已装齐依赖的解释器，并显示版本、位数和路径；否则显示导入错误与对应解释器的 pip 安装命令，**不自动安装** |
+| Bridge files present | Extract the complete package, not run from ZIP preview. |
+| Python 3.9+ | Searches project .venv/venv, active virtual environment, PATH, py -3 and common install directories. |
+| python-can / websockets import | Prefer an interpreter with both; prints version, bitness and path, or import errors plus interpreter-specific pip commands. No automatic installation. |
 
-三项都过了才启动管理器。也可手动启动：
+Both preflight and package integrity must pass before launching. Alternatively start the manager manually:
 
 ```bash
-python bridge/manager.py --open-browser                                        # 本地页面
-python bridge/manager.py --open-browser --page-url https://canoe-like.pages.dev/   # 在线页面
+python bridge/manager.py --open-browser
+python bridge/manager.py --open-browser --page-url https://canoe-like.pages.dev/
 ```
 
-管理器的静态托管目录里没有前端文件时（例如旧版精简桥接包），本地页面会 404，
-直接打开在线页面即可。
+If an old bridge-only package lacks static assets, the local page returns 404; open the hosted page instead.
 
-管理器默认 HTTP 端口 `8766`，桥接 WebSocket 端口 `8765`；可用 `--port` / `--ws-port` 改。
-一次只允许一个页面连接：另一标签页不会中断已连接页面。先在原页面断开，再到另一页连接。网页关闭或连接断开后，桥接释放总线。断开后可在原页面重新连接，周期发送需手动启动。
-管理器只接受自己托管的本地页面、官方站点和通过 `--page-url` 明确指定的来源。独立运行桥接时，其他本地页面来源用 `--allow-origin` 放行，例如 `python bridge/can_bridge.py --allow-origin http://127.0.0.1:8080`；`file://` 页面仅用于离线功能。
+HTTP defaults to port 8766 and WebSocket to 8765; use `--port` and `--ws-port` to change them. Only one page may own a connection: another tab cannot interrupt the owner; disconnect there before connecting elsewhere. Closing/disconnecting releases the bus. Reconnection in the same page is allowed; periodic transmission must be restarted manually.
 
-### 3. 网页端连接
+The manager accepts its own local origin, production, and origins explicitly provided through `--page-url`. For standalone bridge use `--allow-origin`, e.g. `python bridge/can_bridge.py --allow-origin http://127.0.0.1:8080`. A `file://` page is for offline functions only.
 
-1. 先导入 DBC（信号要靠数据库解码）；
-2. 点标题栏的 **总线**，对话框会自动检测管理器与硬件；
-3. 在**接口**下拉里选 PCAN / Kvaser / USB-CAN / Vector / SocketCAN / demo：
-   - 检测到的接口标 `✓`，`通道` 自动填入可用通道；
-   - 未检测到的接口按原因简写：`（未检测到）` / `（仅虚拟通道）` / `（被占用）` / `（打不开）` / `（出错）`，
-     选中后提示行给出完整原因（含驱动原始错误码）；
-   - 也可点 **检测设备** 重新检测（切换波特率会自动重测）；
-   - 每条通道在通道下拉里各自选波特率，手动通道旁边也有自己的波特率选择，没有全局默认波特率；新检测到的通道初始用上次选择的波特率（首次 250 kbit/s）。保留 125 / 250 / 500 / 1000 kbit/s，选择「自定义…」后直接输入整数 **bit/s**（例如 `200000`）。留空、格式不正确或超出经典 CAN 范围会报错，不会用默认值代替。自定义需要支持 `custom_bitrate_v1` 的新版桥接。
-   - 支持范围依赖接口和驱动。PCAN 无法精确配置时会明确拒绝而非改用 500 kbit/s；SocketCAN 的实际速率仍由 Linux 接口设置。
-4. 点 **连接**：
-   - 管理器自动启动桥接进程，然后网页连上 WebSocket；
-   - 若选中的硬件**未检测到**，会询问「本机没有检测到 XXX 硬件，是否改用演示信号（demo）？」
-     - **使用 demo** → 以 `demo` 接口启动桥接；
-     - **取消** → 本次连接退出，不启动任何桥接进程；
-5. 右上角状态变 `Live`，左栏展开报文、勾选信号，图像开始滚动；中栏卡片同步显示当前值 / Min / Max；
-6. 再点 **总线** → **断开**：同时断开数据并停止桥接进程。
+### 3. Connect in the browser
 
-**断开后**，本页把保留的帧存为 `实时会话 HH:MM:SS`（顶部数据按钮可切换或删除）。
-Receive 保持断开那一刻的内容（按 ID 覆盖 = 各 ID 的最后值；取消覆盖 = 整段报文按时间列出），
-图像也能继续查看，回放按钮同时恢复可用。页面最多保留最近 10 段会话，刷新或关页会清空。
+1. Import DBC/SYM for signal decoding.
+2. Select Bus; the dialog detects manager and hardware.
+3. Choose PCAN, Kvaser, USB-CAN, Vector, SocketCAN or demo.
+   - Detected interfaces have a check mark and the Channel menu lists usable channels.
+   - Undetected interfaces show a brief reason (not detected, virtual only, busy, could not open, error). Selecting one shows details, including original driver error codes.
+   - Detect Devices repeats detection; changing bitrate re-probes.
+   - Choose bitrate per physical or manually entered channel. Newly detected channels use the last selected bitrate (initially 250 kbit/s). Presets are 125/250/500/1000 kbit/s; Custom accepts an integer in bit/s (e.g. `200000`). Empty, invalid or out-of-range input is rejected rather than replaced by a default. Custom bitrate requires a bridge supporting `custom_bitrate_v1`. Hardware and driver capabilities determine support; PCAN rejects rates it cannot configure exactly; SocketCAN's actual rate is configured by Linux.
+4. Connect starts the bridge process and establishes WebSocket. If the hardware is not detected, explicitly choose Demo to start the software interface, or Cancel to leave without starting the bridge.
+5. Live status appears. Expand messages to select signals; the plot scrolls and cards update current/min/max.
+6. Select Bus → Disconnect to close the data connection and stop the bridge.
 
-**带走冻结记录**。在顶部选中已断开的实时会话，点底栏 **导出 ASC**，核对会话、帧数和提示后点 **下载 ASC**。可在生成时取消。浏览器只在本机生成文件，不会自动保存或上传。文件含原始报文字节，请妥善保管。
+After disconnect, retained frames form a Live Session with its time in the Data list. Receive preserves the last view (overwrite: latest values, frame-by-frame: time order), plots remain inspectable and playback is available again. The page retains at most 10 sessions, cleared by reload or closing the page.
 
-- 导出全部通道保留的帧，不受所选通道、Receive 过滤、覆盖模式和回放位置影响。显示窗口滚动不影响导出。已裁剪或丢弃的帧无法恢复。
-- 文件名中的 `partial` 提示存在裁剪、丢弃、拒收或通道故障，`unverified` 表示末批未确认。文件头注释记录保留数、裁剪数、已报告的软件丢弃和核对状态。末批核对只比较页面和桥接计数，适配器丢帧未知。
-- 支持 Classic CAN 数据帧（0–8 字节）。按冻结顺序写出会话时间（秒，精确到微秒）、通道序号、标准或扩展 ID、Rx/Tx、DLC 和数据。遇到 CAN FD、BRS、长度不符或时间无法精确表示等情况会取消整次导出。已标识的 RTR 远程帧不能导出，旧桥接可能未提供此标志。
-- 用 **导入数据** 重新打开 ASC，按日志通道查看。文件不保存设备名、数据库、书签或界面设置。重新导入按普通日志处理，不恢复会话摘要。仅验证本项目读回。
+**Export a frozen live session.** Select the disconnected session in the Data list, click Export ASC, check session, frame count and notices, and choose Download ASC; cancel during generation if needed. Files are generated locally, not automatically saved or uploaded. Handle raw frames appropriately.
 
-| 接口 | 通道写法 | 说明 |
+- Export includes all retained channels regardless of displayed channel, filter, overwrite mode or playback position. Rolling display does not affect export; cropped/dropped frames cannot be restored.
+- Filename marker `partial` means cropping, loss, rejected frames or channel faults; `unverified` means the final batch was not confirmed. Header comments show retained/cropped counts, reported software drops and check status. The last-batch check compares page and bridge counts only; adapter losses remain unknown.
+- Classic CAN data frames only (0–8 bytes). Frozen order, session time in seconds to microseconds, channel, standard/extended ID, Rx/Tx, DLC and bytes are retained. FD, BRS, length mismatch or an unrepresentable exact timestamp aborts the export. Identified RTR frames cannot be exported; old bridges may not report the RTR flag.
+- Import data reopens the ASC as a conventional trace. Device names, databases, bookmarks, UI settings and session summaries are not restored. Readback was verified in this project only.
+
+| Interface | Channel example | Requirement |
 |---|---|---|
-| `pcan` | `PCAN_USBBUS1` / `PCAN_USBBUS2` | 需要安装 PEAK 驱动 |
-| `kvaser` | `0` / `1` | 通道号，需 Kvaser 驱动 |
-| `slcan` | `COM3` / `/dev/ttyUSB0` | USB-CAN 模块的串口（SLCAN/LAWICEL 协议），建议装 pyserial |
-| `vector` | `0` | Vector 驱动 + XL 库 |
-| `socketcan` | `can0` | 仅 Linux |
-| `demo` | 留空 | 无硬件时生成演示信号（0x123，200 帧/秒） |
+| pcan | PCAN_USBBUS1 / PCAN_USBBUS2 | PEAK driver. |
+| kvaser | 0 / 1 | Kvaser driver and channel number. |
+| slcan | COM3 / /dev/ttyUSB0 | SLCAN/LAWICEL serial USB-CAN; pyserial recommended. |
+| vector | 0 | Vector driver + XL library. |
+| socketcan | can0 | Linux only. |
+| demo | (empty) | No hardware; generates demo signals (0x123, 200 frames/s). |
 
-**检测的判据**：先用 `python-can.detect_available_configs()` 枚举候选通道，再对每个通道
-实际打开一次总线确认硬件在线——只装了驱动但没插设备（例如 Kvaser 驱动会列出 0/1）会被排除。
+Detection enumerates candidates with `python-can.detect_available_configs()` and opens each candidate once to confirm access. A driver installed without physical hardware, such as Kvaser listing channels 0/1, may be excluded.
 
-**没开管理器 / 没授权**：对话框会分两种情况提示——
+Without manager or permission: a local page reports manager not detected and exposes a manual bridge address; for example, run `python bridge/can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000` before connecting. The hosted page instead explains local-network permission and provides Retry.
 
-- 本地页面：提示「未检测到桥接管理器」，并显示桥接地址栏；此时可自行运行
-  `python bridge/can_bridge.py --interface pcan --channel PCAN_USBBUS1 --bitrate 500000` 再点连接；
-- 在线页面：提示「连不上本机桥接：可能是浏览器还没放行访问本地网络中的设备」，并给出
-  **授权说明 + 重试** 按钮。
+### Live behavior
 
-### 实时模式的行为
+Update the page and bridge together. Capabilities (`custom_bitrate_v1`, `tx_cycle_v1`, `tx_stats_v1`) are negotiated rather than inferred from version. Older bridges cannot report the last transmission statistics window before a stop.
 
-建议页面与桥接包一起更新（页面按 `custom_bitrate_v1` / `tx_cycle_v1` / `tx_stats_v1` 能力协商，不靠版本号判断）。旧桥接无法补报停止前最后一个统计窗口的发送次数。
-
-- Receive 选「全部」时保留各通道的原始行，选项注明曲线和信号卡片使用的通道。切到某一路后，曲线、卡片和游标都使用该路。断开时保留所选通道，可再选「全部」查看跨通道时间顺序。
-- 「距上次 Rx」只看该路接收。接收异常达到掉线判据后，该路取消使能、停止周期，其他通道继续。周期行发送失败时只停该行，不自动重试。要停止全部周期，点「停止周期」或底栏「停止全部周期」，等待桥接确认。重连不会自动恢复。桥接的公共推送或周期调度任务异常退出时，整个连接停止，请检查桥接提示后重连。不同通道独立调度，已交给驱动的在途帧无法撤回，旧任务的迟到结果单独提示。
-- 桥接统计的 dropped 仅计丢弃的接收帧。Tx 记录丢弃表示确认发送的显示记录丢失，不代表发送失败。会话裁剪和未知通道拒收另计。
-
-- 图像按「显示窗口」（5 / 10 / 30 / 60 s）滚动，只保留 `窗口 + 5 s` 的帧，内存不会涨；
-  同时保留近期会话，超过 308,192 帧时裁到 300,000 帧。断开后「实时会话」显示裁剪数。需要全程存档时请另行记录。
-- 回放按钮（播放（暂停、继续播放） / 停止 / 单步 / 动画）在实时模式下禁用；
-- 游标、区域放大、纵轴含义照常可用；**信号筛选** 在实时模式下同样可用，按所选信号显示一行一个信号值；
-- **Transmit** 在连接后可单次 / 周期发送：DBC 中有的 ID 可按信号名赋值，改值自动编码回 Data；
-- 状态栏实时显示累计帧数与帧率，桥接端丢帧会标注「丢 N」。
+- Receive All retains original rows across channels and indicates the channel used by the plot and cards. A selected channel applies consistently to plots, cards and cursors; disconnect retains the channel selection, and All can restore merged order.
+- Time since last Rx applies to the individual channel. If repeated receive errors meet the disconnect threshold, the affected channel is disabled and periodic transmission stops; other channels continue. A failed periodic row stops without automatic retry. **Stop cyclic / Stop all cyclic** must receive bridge confirmation; reconnect never resumes automatically. A failed shared push/scheduler task closes the entire connection; inspect the bridge message and reconnect. Channels are scheduled independently. Frames already delivered to a driver cannot be recalled; late results from an old task are reported separately.
+- Bridge `dropped` counts receive drops only. Tx-record loss means a display record for a confirmed send was lost, not transmission failure. Session cropping and unknown-channel rejection are separate.
+- Graphics scrolls over a 5/10/30/60 s display window and retains window + 5 s. Recent session cache trims from over 308,192 frames to 300,000. The disconnected session reports its crop count; use recording for complete capture.
+- Playback controls are disabled while live. Cursors, zoom, enumeration-axis labels and Signal Filter remain available.
+- Transmit supports one-shot and periodic transmission while connected; editing a defined signal encodes the new raw data.
+- The status bar displays cumulative frames, rate and bridge drops.
 
 ---
 
-## 文件结构
+## Project layout
 
-| 文件 | 职责 |
+| Path | Responsibility |
 |---|---|
-| `index.html` | 页面骨架：标题栏（品牌 + 视图切换 + 文件 chip + 导入 + 菜单）、常驻栏、三栏、Image 内的工具栏与画布、对话框 |
-| `style.css` | 全部样式（浅色工程风） |
-| `parsers.js` | DBC/SYM 与 ASC/TRC/LOG 解析、信号解码 / 编码回 Data、值表格式化 |
-| `graphics.js` | Canvas 绘图：分通道曲线、游标、缩放、枚举纵轴、区域选择 |
-| `live.js` | 实时总线的 WebSocket 客户端（连接状态、帧 / 统计、TX 发送） |
-| `clp.js` | 单文件 CLP（CLPAGE01）分页只读回放与逐页校验 |
-| `app.js` | 三栏联动、回放引擎、实时模式、右侧三视图、信号筛选、中栏卡片、按钮绑定、操作手册数据 |
-| `bridge/can_bridge.py` | CAN ↔ WebSocket 桥接服务（python-can / demo 后端，多通道 RX 推送 + TX 发送） |
-| `bridge/periodic_tx.py` | 桥接端按连接管理周期发送，支持单条启停和下一周期更新 |
-| `bridge/manager.py` | 本地桥接管理器：硬件检测、启动 / 停止桥接、托管页面、录制与导出 |
-| `bridge/self_update.py` | 启动时比对官方 `version.json` 版本号，不一致或缺关键页面文件时下载 `bridge.zip` 全量自动更新，校验/回退/保留用户文件 |
-| `bridge/` 其余模块 | `bitrate.py`（波特率策略）、`driver_errors.py`（驱动错误翻译）、`asc_record.py` / `record_console.py` / `win_record_store.py`（本机录制与 ASC 导出）、`launcher_check.py` / `launcher_shortcut.py`（启动器自检与快捷方式）、`requirements.txt` |
-| `bridge/PCANBasic.dll` | PEAK 的 PCAN-Basic 用户态库；实际 PCAN 设备仍需正确安装 PEAK 驱动 |
-| `CANoe-Like.bat` | 一键启动：先自检 Python 与依赖（缺库时给出 pip 命令，不自动安装），再启动管理器并打开浏览器 |
-| `bridge.zip` | 给别人的桥接程序包（页面 `app/`、桥接组件 `bridge/`、文档 `docs/`、启动脚本），从在线页面的帮助菜单下载 |
-| `version.json` | 当前包名与 `bridge.zip` 的 SHA256 / 大小，供启动自动更新比对 |
-| `SESSION_ASC.md` | 本机同会话录制 ASC 的使用步骤、范围与验收说明 |
-| `tests/` · `tools/` | 前端与桥接回归测试；`tools/package_bridge.py` 打包/校验、`tools/demo_soak.py` 双通道长稳检查 |
-| `.github/workflows/` | 回归测试与 Windows 打包冒烟 CI |
+| `index.html` / `style.css` | Static workspace structure and unified light engineering UI. |
+| `parsers.js` | DBC/SYM and ASC/TRC/LOG parsing, signal decoding/encoding and value-table formatting. |
+| `graphics.js` | Canvas signal lanes, cursors, zoom and enumeration axes. |
+| `live.js` | WebSocket client, connection state, frames/statistics and TX. |
+| `clp.js` | CLPAGE01 paged read-only replay and per-page verification. |
+| `app.js` | Workspace coordination, replay, live/receive/transmit, filters, signal cards, controls and guide. |
+| `lang-en.js`, `lang-zh-CN.js`, `i18n.js` | English source/fallback, Simplified Chinese translations and language-selection support. |
+| `bridge/can_bridge.py` | CAN/WebSocket bridge using python-can or demo with multiple RX channels and TX. |
+| `bridge/periodic_tx.py` | Connection-scoped periodic scheduling, per-row start/stop and next-cycle updates. |
+| `bridge/manager.py` | Device detection, bridge lifecycle, local web hosting, recording and export. |
+| `bridge/self_update.py` | Release discovery, integrity-checked package updates, rollback and user-file preservation. |
+| Other `bridge/` modules | Bitrate policy, driver errors, ASC recording, Windows storage, console recording, launcher check/shortcut, dependencies. |
+| `bridge/PCANBasic.dll` | PEAK PCAN-Basic user-space library; a compatible installed device driver is still required. |
+| `CANoe-Like.bat` | Launcher and dependency preflight; no automatic dependency install. |
+| `bridge.zip`, `version.json` | Downloadable package (app/, bridge/, docs/, launcher), manifest, SHA-256 and size for updater checks. |
+| `SESSION_ASC.md`, `SESSION_ASC.zh-CN.md` | Recording steps, scope and acceptance boundaries. |
+| `tests/`, `tools/` | Frontend, bridge and package checks; demo soak script. |
+| `.github/workflows/` | Regression and Windows package smoke CI. |
 
----
+## Known limitations and engineering behavior
 
-## 已知限制
+- Conventional trace import loads the entire trace into memory (an earlier test read 170,000 frames in about 0.5 s); large-file chunking is not implemented for these traces. The CLP trial below uses a different paged approach.
+- Only database-defined signals are decoded; undefined IDs remain visible in Receive as raw IDs and bytes. Text inputs are decoded as strict UTF-8 first, falling back to GBK; interface translation never changes the input file. The time axis uses original numeric seconds, not calendar timestamps.
+- Real CAN requires the local bridge. Multiple channels are opened in one bridge session with channel tags; Receive can filter CAN1/CAN2, Transmit selects a channel per row, load/drops are per channel. Kvaser virtual channels can be enumerated without hardware but cannot be opened; this is not a busy hardware condition.
+- Hosted Real Bus requires browser local-network permission; the same-origin local page does not.
+- A period of 0 participates only in single-shot sending; otherwise minimum cycle is 50 ms. Local bridge schedules by monotonic time (`tx_cycle_v1`, `tx_stats_v1`). No backlog bursts or automatic restart on reconnect, and OS/driver/bus arbitration prevent hard real-time guarantees. Old bridges must be updated rather than using browser timers. Unchecking a periodic row stops only that row; rechecking a valid row within a running periodic session may resume just that row. Numeric DBC signal edits commit on Enter or blur, enumerations on selection. Valid edits to active rows take effect on their next period; inactive rows are not automatically started. Editing ID, data, period or row structure pauses periodic sending pending review and restart.
+- Validate full ID (decimal or 0x hex), at most 8 bytes and matched database DLC before sending. IDs over 0x7FF are extended; explicitly mark lower extended IDs, e.g. `0x123x`. Submitted means the message was given to WebSocket, not that it was sent on the bus.
+- New TX rows are unchecked and have no default ID. Replacing, changing or removing the active DBC/SYM clears row enables even when no cycle is active. Raw Data is retained; review before reenabling. Valid undefined raw IDs may still be enabled manually. Already submitted bridge frames cannot be recalled.
+- Step advances one frame at a time from the first frame, preserving original order for equal timestamps. A length mismatch retains raw bytes in Receive but does not contribute invalid decoded values to cards/plots.
+- Ordinary SYM messages with Valid for all Data Lengths (no fixed length) decode actual received bytes; incomplete signals show `--` without padding or plot samples. Fixed-length TX and multiplex rules are unchanged.
+- Select a trace channel to inspect multi-channel logs separately; curves, cards and Receive do not mix IDs from different channels.
+- Integer signals up to 64 bits are supported. TX uses decimal scaling/offset calculations for integers wider than 32 bits; if safe conversion is impossible, verify and edit hex Data directly. Plot and ordinary physical values still use JavaScript Number; wide enumerations match exact raw integers. SYM floating point allows negative values, subject to explicit bounds and representability. NaN/Inf transmission is unsupported.
 
-- 一次导入会把整段日志读进内存（实测 17 万帧约 0.5 s），超大文件未做分片；
-- 只按 DBC 里的信号定义解码；日志里出现但 DBC 未定义的报文不会进左栏 / 曲线，但 Receive 仍显示其原始 ID 与数据字节；
-- 文本文件按“UTF-8 严格解码失败则用 GBK”处理，中文注释不会乱码；
-- 时间轴以日志原始秒数为单位，不换算绝对时间；
-- 实时模式需要本机跑 `bridge/manager.py`，网页不能直接开 USB 设备；多通道同时采集由桥接端一会话开多条总线合并推送，帧带通道标识；Receive 显示 CAN1/CAN2 并可过滤，Transmit 每行可选发送通道，负载/丢帧按通道统计；
-- **Kvaser 驱动会注册 `Kvaser Virtual CAN Driver` 虚拟通道**，没插设备也会被枚举出来，但打不开；
-  接口下拉因此显示 `（仅虚拟通道）`——这不是「被占用」，插上真实设备后才会出现 `✓`；
-- **在线页面**接实时总线要先取得浏览器的「本地网络访问」授权（新版 Chrome / Edge 强制），否则一律连不上；
-  本地页面（同源）没有这一步；
-- Transmit 周期设为 `0` 时只参与单次发送；其它周期最少 50 ms。周期由本机桥接按单调时钟调度（`tx_cycle_v1`，统计为 `tx_stats_v1`），网页只下发配置。周期逾期不补发积压；探测到连接断开后清空队列，重连不会自动恢复。仍受操作系统、驱动及 CAN 仲裁影响，不保证硬实时。周期发送需要支持 `tx_cycle_v1` 的桥接；旧版本须更新桥接包再连接，不回退到网页定时。取消勾选只停发该报文，其他已勾选的报文保持原周期；周期发送还在运行时，重新勾选通过校验的报文即可单独恢复。修改 DBC 信号值时，数值按 Enter 或离开输入框后提交，枚举在选择后提交。校验通过才更新 Data：正在周期发送的报文从下一周期用新值，其他报文不受影响；未运行的报文不会因此开始发送。直接修改 ID、Data、周期或增删行仍会暂停周期发送，核对后可重新启动。
-- 发送前校验完整 ID（十进制或 `0x` 十六进制）、最多 8 个数据字节和已匹配 DBC 的 DLC；ID 大于 `0x7FF` 时自动选扩展帧；低 ID 的扩展帧须明确填写 `0x123x`（末尾加 `x`）。「已提交」仅表示消息交给 WebSocket，不等于总线已发出。
-- 新增发送行默认不勾选，也没有默认 ID。更换、替换或移除生效的 DBC/SYM 时，即使当时没有周期发送也会取消勾选；保留原始 Data，核对后再启用。库中未定义且 ID/帧类型有效的原始报文仍可手动启用。已经交给桥接的帧不能撤回。
-- Step 从第一帧起逐帧前进；时间戳相同的帧按文件顺序分别显示。长度与数据库不匹配的帧在 Receive 保留原始数据，不参与信号卡片和曲线解码。
-- 普通 SYM 报文启用 “Valid for all Data Lengths”（未指定固定长度）时，Receive 和回放按实收字节解码；不完整的信号显示 `--`，不补零，也不生成曲线采样点。不影响固定长度报文、发送长度或复用分支的现有规则。
-- 多通道日志用播放栏的「日志通道」逐路查看，曲线、信号卡片和 Receive 不再混合不同通道的同 ID。
-- 整数信号支持最多 64 位。发送区对超过 32 位的整数按十进制进行缩放和偏移换算，无法安全换算时请核对并直接编辑十六进制 Data。曲线和普通物理值显示仍用 JavaScript Number，宽枚举按原始整数匹配。SYM 浮点信号允许负数，仍受显式范围和浮点格式限制，不支持发送 NaN/Inf。
-- 离线回归：`node --test tests/*.test.cjs`（覆盖 `tx-codec` / `formats` / `clp`，Node.js 18+，无依赖、不连接 CAN 硬件；CI 运行全部 `tests/*.test.cjs`）。
+### Regression tests
 
-桥接、周期调度、会话与录制全量回归：`python -B -m unittest discover -s tests -p "test_*.py"`。安装 `websockets>=12` 后才运行 demo 会话集成测试；无需物理 CAN 设备。
+```bash
+node --test tests/*.test.cjs
+python -B -m unittest discover -s tests -p "test_*.py"
+```
 
-### 手动双通道 Demo 稳定性检查
+Node 18+ tests cover TX codec, formats, CLP and other frontend tests without CAN hardware. Python regression includes bridge, periodic scheduling, sessions and recording; install websockets>=12 to run Demo integration tests. GitHub Actions checks syntax and runs all applicable tests on source/bridge/package/test changes.
 
-在仓库根目录用装有 `websockets>=12` 的 Python 3.10+ 运行。Windows 可将 `python` 换为 `py -3`，Linux 可用 `python3`。脚本只用内存中的 Demo 线程、桥接推送和周期调度，屏蔽 python-can，不打开网络或设备。正常启动及 CI 不调用该脚本。
+### Manual dual-channel Demo stability check
+
+Run from repository root with Python 3.10+ and websockets>=12. Use `py -3` on Windows or `python3` on Linux as appropriate. The in-memory Demo threads, bridge push and scheduler test masks python-can and opens no network or hardware; regular startup and CI do not run this script.
 
 ```sh
 python tools/demo_soak.py
@@ -512,45 +398,54 @@ python tools/demo_soak.py --seconds 1800 --rate 200 --sample 10 > soak30.jsonl
 python tools/demo_soak.py --seconds 28800 --rate 200 --sample 60 > soak8h.jsonl
 ```
 
-每轮新建双路会话，先观察 150 ms 无自动发送，再启动两行 50 / 100 ms 周期。每路目标 RX 为 `--rate` 帧/秒，实际速率受系统调度影响。`--seconds` 为每轮观察秒数。`--restart` 在中点停发 150 ms 并重启，`--stall-ms` 在四分之一处暂停事件循环一次，两个读取线程继续入队。长测请在可持续运行的主机前台执行，保留每次不同文件名和退出码。
+Each round opens two Demo channels and verifies 150 ms without automatic TX, then starts 50 and 100 ms periodic rows. `--rate` is target RX frames/s per channel, actual scheduling varies; `--seconds` is observation time. `--restart` stops for 150 ms at midpoint then restarts; `--stall-ms` stalls the event loop once at one-quarter while reader threads continue enqueueing. Run long tests in the foreground on a stable host; keep unique log names and exit codes.
 
-- 每行是独立 JSON，实时刷新。只有退出码 0 且末行为 `pass` 表示完成。运行错误为 1，参数错误为 2，键盘中断为 130。末尾缺少 `pass` 的日志只能作为部分证据。
-- 分通道数组按 demo1、demo2 排列。`source_rx` 在 Demo 源调用桥接入口时独立计数，结束时应满足 `source_rx == total == rx`。`source_fps` 和 `rx_fps` 分别用源和监视端的实际累计帧数除以本轮已过秒数（含启动观察和收尾排空），不按目标速率推算。
-- `dropped/tx_dropped` 统计软件队列丢弃，`pending` 是当前排队记录数，`channel_peak_queue` 汇总各统计区间和末段的分通道队列峰值（含 RX 和 TX）。两路峰值可出现在不同时刻，不能相加代替全局 `peak_queue`。监视端逐帧检查并保留累计计数，不保存帧历史。
-- `rx/tx` 为内存接收端各路记录数，`total/tx_confirmed` 为桥接收取及发送成功数。运行中可能有在途记录。每轮结束需排空队列、计数相等、周期行计数相符、无软件丢弃、无通道内 RX 倒序。跨通道时间戳可能交错，另看 `merged_rx_backwards`。
-- `rx_p99_ms_ceil` 和 `rx_max_ms` 为本轮累计桥接打戳至内存接收的延迟，`tx_max_gap_ms` 为各路最大周期间隔，排除主动停发区间。积压测试应对照暂停时长和恢复后的 `pending`。延迟和目标速率须独立复核。
-- `rss_peak_mib` 依次为当前驻留内存、进程历史峰值，无法读取显示 null。对照预热后各时间段的当前值、线程数和队列，持续增长需排查。脚本不设通用内存或延迟门槛。长测须另查两路实际速率、样本连续性和内存趋势。
-- 本检查不覆盖浏览器绘制、日志裁剪、WebSocket 传输、硬件驱动、物理总线时序或总线确认。事件循环停顿也不能替代系统休眠测试。
+- JSON lines are flushed immediately. Only exit 0 plus final `pass` indicates completion. Runtime failure exits 1, invalid arguments 2, keyboard interrupt 130. Logs without final `pass` are partial evidence.
+- Channel arrays are demo1/demo2. `source_rx` counts at the Demo ingress; after draining expect `source_rx == total == rx`. Rates use actual elapsed time including startup/end drain, not the target rate.
+- `dropped/tx_dropped` count software queue loss; `pending` counts queued records. `channel_peak_queue` covers all statistics intervals and final drain, including RX/TX. Channel peaks may occur at different times and do not sum to global `peak_queue`. Receiver checks each frame and keeps counters, not histories.
+- `rx/tx` are receiver counts; `total/tx_confirmed` are accepted RX and confirmed TX. In-flight records may exist during the round. Completion requires drained queues, equal counts, matching periodic-row counts, no software drops and no within-channel RX reversal. Cross-channel interleaving is reported separately by `merged_rx_backwards`.
+- `rx_p99_ms_ceil` and `rx_max_ms` measure bridge timestamp to receiver delay. `tx_max_gap_ms` reports the largest cycle gap excluding intentional stops. Compare stall duration and subsequent `pending` to assess backlog. Verify latency and actual rate independently.
+- `rss_peak_mib` reports current RSS then process historical peak; unavailable values are null. Check current post-warm-up memory, thread counts and queues over time. Investigate sustained growth. The script imposes no universal memory/latency threshold; long tests require independent actual-rate, continuity and memory-trend checks.
+- This check covers neither browser plotting, trace cropping, WebSocket networking, drivers nor physical bus timing/acknowledgement. Event-loop stalls are not system sleep tests.
 
-### DBC / SYM 单选择器复用
+### DBC/SYM single-selector multiplexing
 
-- Receive 根据每帧的选择器原始值和分支长度自动选分支；未知值或长度不合时保留原始 Data。回放/曲线按分支分开，非当前分支的卡片显示「--」。
-- Transmit 展开报文后明确选择分支。切换只停该行，保留各分支完全相同的公共字段，清零其他位并写入选择器；核对 Data 后重新勾选。分支内改值仍从下一周期生效。手改 Data 后，选择器和长度必须与所选分支一致。
-- DBC（M / mN、精确值 SG_MUL_VAL_）与 SYM（同名块、后续块可省略 ID）共用一套内部模型。SYM 可以为不同分支定义固定但不同的长度；DBC 使用报文统一长度。两者都支持 Intel/Motorola 选择器。范围匹配、动态长度、嵌套/多选择器和冲突布局保留原始帧并拦截发送。
-- CAN FD 仅预留协议字段：帧的 `fd`/`brs`、未来的连接 `data_bitrate`，以及桥接公布的发送帧格式。当前只启用经典 CAN；带 FD/BRS 的发送或 FD 初始化请求会明确被拒绝。
+Receive selects a branch using raw selector and branch length. Unknown selector/invalid length retains raw Data. Playback and plots keep branches separate; inactive cards show `--`.
 
-提交或 PR 修改前端、桥接、打包脚本或测试时，GitHub Actions 会自动检查 JS 语法并运行上述前端及桥接回归。
+Transmit requires explicit branch selection. Switching stops only that row, preserves identical shared fields, clears other bits and encodes the selector. Review Data before enabling. Branch edits take effect next cycle. Manual Data must match the selected branch's selector and length.
 
-### 维护桥接下载包
+DBC (M/mN, exact SG_MUL_VAL_) and SYM (same-name blocks; subsequent blocks may omit ID) share an internal model. SYM may define different fixed lengths per branch; DBC uses a uniform message length. Both support Intel/Motorola selectors. Range matching, dynamic lengths, nested or multiple selectors, and conflicting layouts retain raw frames and block TX.
 
-`python tools/package_bridge.py` 重新生成 `bridge.zip`；`python tools/package_bridge.py --check` 核对包内容与源码是否一致（包括 BAT 的 CRLF 换行）。V2 推送相关改动时只读运行回归和包校验，请将生成的 ZIP 和版本清单一起提交。推送到 `main` 且涉及页面/桥接/打包文件时，GitHub Actions 的 `Package bridge.zip` 工作流会在 Windows 上自动冒烟、按需重打包并提交 `bridge.zip` 与 `version.json`。
+FD is reserved by protocol fields `fd`, `brs`, future `data_bitrate` and advertised TX frame-format capabilities. Only Classic CAN is enabled; FD/BRS transmission or FD startup is explicitly rejected.
 
-## 单文件 CLP 只读回放（试用）
+### Maintaining the bridge package
 
-离线时点顶栏「导入数据」，选择一个本地 `.clp`（CLPAGE01）。进入回放后点「导入 DBC/SYM」直接选择定义文件，再选一个信号。这里的数据库与普通工作台分开，在连续打开 CLP 时沿用。拖动进度条按时间顺位跳转，点 Trace 原序号选帧，Graphics 用方向键选点、回车返回 Trace。原序号定位从头逐页查找，大文件可能较慢，可取消。点「返回工作台」关闭 CLP 并恢复普通日志。
+`python tools/package_bridge.py` regenerates `bridge.zip`; `python tools/package_bridge.py --check` compares source and package (including BAT CRLF). V2 runs regression/package validation without writing the repository; commit generated ZIP and manifests with relevant changes. Main pushes affecting page/bridge/package files trigger the Windows package-smoke workflow to repackage and commit `bridge.zip` and `version.json` when needed.
 
-- 仅支持双通道 Classic CAN，按微秒、原序号排序，每页 512 帧，最多 8,192 页（4,194,304 帧），最多预读 16 页。Trace 按页显示，Graphics 以光标为中心显示前后各 1 秒。两路共用一个定义和窗口预算，每侧最多 1,024 条原始记录（含其他 ID）。超限时提示并按实际显示范围缩放，不抽点。邻页加载或校验失败会提示，曲线不跨未读页。波形单独缓存最多 5 页选定信号的数值与定位信息，最多同时读取 2 个邻页。数据库上限 2 MiB、5,000 信号，支持单 ID 的物理值。非复用 SYM 可以省略 Len（Valid for all Data Lengths），按每帧实际长度解码。超出帧尾的信号留空并断开曲线，明确指定固定长度时仍要求匹配。CLP 模式不提供普通日志的书签、多信号视图或发送。
-- 需要支持 Web Crypto 的安全上下文。打开时检查目录和第一页，后续逐页校验。摘要用于检查意外损坏，不认证来源。未读页不保证完好。读页失败会停播并尽量返回上一份 CLP，没有上一份时仅保留已读页。文件只在浏览器中读取。
-- 连接中或已连接时不能打开 CLP。主动连接会退出 CLP，并取消待处理的导入。
+### Language resources and contributions
 
-### Windows 本机回环打开 CLP
+Run `node --test tests/i18n.test.cjs` for catalog and key checks. The regression workflow runs this test in the full Node suite. Static elements use `data-i18n` keys and dynamic labels use `L10n.t(key)`.
 
-如果浏览器限制直接打开本地页面，可在解压目录（含 `app/index.html`）打开 PowerShell。已安装 Python 3 时执行以下命令，仅复制页面资源到新的临时目录，不要把日志、数据库或录制文件放到该目录。
+English is the canonical development and fallback language. Keep Simplified Chinese translations in the corresponding language pack, not business logic. Add matching keys and named placeholders for both languages whenever controls, status, help or error messages change. Keep identifiers, protocol values, file-format syntax and imported values language-independent. Maintain both versions of this README and the in-app manual together. Check both language layouts, script loading via file:// and local/hosted pages, and language resources in the release package. Never convert imported file content because of the chosen UI language.
+
+---
+
+## Single-file CLP read-only replay (trial)
+
+While offline, use Import data to open a local `.clp` (CLPAGE01). Inside CLP, use Import DBC/SYM and select one signal. The CLP database is independent of the ordinary workspace and persists across subsequent CLP files. Seek by chronological position, click Trace's original sequence to select a frame, and use arrow keys on Graphics to navigate points and Enter to return to Trace. Original-sequence lookup scans pages from the beginning; for large files it may be slow and can be canceled. Return to Workspace closes CLP and restores normal traces.
+
+- Dual-channel Classic CAN only, ordered by microseconds and original sequence. Pages contain 512 frames, up to 8,192 pages (4,194,304 frames), up to 16 prefetched pages. Trace is paged; Graphics displays ±1 second around the cursor. Both channels share database and window budget, up to 1,024 raw records on each side including other IDs. When exceeded, it warns and fits actual data; no point dropping. Neighbor-page failure warns and the plot does not connect across unread pages. Graphics caches up to five pages of selected-signal values/position data and reads at most two neighbors concurrently. Database limit: 2 MiB, 5,000 signals; supports one ID's physical values. Non-multiplexed SYM with omitted Len decodes actual byte length, leaving incomplete signals blank and plots discontinuous. Explicit fixed lengths must match. CLP has no ordinary-log bookmarks, multi-signal view or transmit.
+- Requires a secure context with Web Crypto. Directory and first page are verified when opened; later pages are verified individually. Digests detect accidental corruption, not origin authenticity; unread pages are not guaranteed intact. A failed page stops playback and attempts to return to the preceding CLP; if none, only already read pages are retained. File content remains in the browser.
+- CLP cannot open while connecting or connected. Starting a connection exits CLP and cancels pending imports.
+
+### Windows loopback-only CLP
+
+If direct local opening is restricted, start PowerShell from the extracted package (containing app/index.html). If Python 3 is installed, copy only the frontend resources into a new temporary folder and serve that folder on loopback. Never put logs, databases or recordings into the served directory.
 
 ```powershell
 $web = New-Item -ItemType Directory -Path (Join-Path $env:TEMP ([guid]::NewGuid().ToString()))
-Copy-Item -LiteralPath 'app/index.html','app/app.js','app/clp.js','app/parsers.js','app/graphics.js','app/live.js','app/style.css' -Destination $web.FullName -ErrorAction Stop
+Copy-Item -LiteralPath 'app/index.html','app/app.js','app/lang-en.js','app/lang-zh-CN.js','app/i18n.js','app/clp.js','app/parsers.js','app/graphics.js','app/live.js','app/style.css' -Destination $web.FullName -ErrorAction Stop
 py -3 -I -B -m http.server 8765 --bind 127.0.0.1 --directory "$($web.FullName)"
 ```
 
-只有 `python` 命令时，把最后一行的 `py -3` 换成 `python`。确认启动成功后，在本机 Edge 或 Chrome 打开 <http://127.0.0.1:8765/index.html>，通过文件选择器导入 CLP，再导入 SYM。端口占用时同步更换命令与网址里的端口。结束后在 PowerShell 按 Ctrl+C。此方式只提供静态页面，无需启动桥接。需要浏览器允许本机回环安全上下文及 Web Crypto。
+Replace py -3 with python if needed. After startup, open <http://127.0.0.1:8765/index.html> in local Edge/Chrome, import CLP then SYM. If port is busy, change it in both command and URL. Stop with Ctrl+C. This serves only static assets, not the bridge, and requires browser loopback secure-context/Web Crypto support.

@@ -6,6 +6,8 @@ on:
     paths:
       - "bridge/**"
       - "index.html"
+      - "lang-*.js"
+      - "i18n.js"
       - "app.js"
       - "live.js"
       - "style.css"
@@ -13,6 +15,7 @@ on:
       - "parsers.js"
       - "clp.js"
       - "SESSION_ASC.md"
+      - "SESSION_ASC.zh-CN.md"
       - "CANoe-Like.bat"
       - "tools/package_bridge.py"
       - ".gitattributes"

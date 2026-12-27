@@ -35,10 +35,10 @@ class BridgeLogTests(unittest.TestCase):
             ok, error, _ = proc.start("demo", "demo1", 250000)
         self.assertTrue(ok, error)
         for _ in range(100):
-            if "默认接口: demo" in "\n".join(proc.tail):
+            if "Default interface: demo" in "\n".join(proc.tail):
                 break
             time.sleep(0.01)
-        self.assertIn("默认接口: demo", "\n".join(proc.tail))
+        self.assertIn("Default interface: demo", "\n".join(proc.tail))
 
 
 @unittest.skipIf(connect is None, "install websockets>=12 for the managed demo integration")

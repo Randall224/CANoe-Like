@@ -257,12 +257,12 @@
     var declarations = text.match(/^[ \t\uFEFF]*;[ \t]*\$(?:FILEVERSION|COLUMNS)\b/gim) || [];
     if (declarations.length !== Number(!!version) + Number(!!columns) ||
         version && !/^(1\.[0-3]|2\.[01]|3\.0)$/.test(version))
-      throw new Error('未知 TRC 版本、重复或无效的文件头。');
+      throw new Error(L10n.t('unknown_trc_version_or_invalid_duplicate'));
     if (columns || version && version[0] !== '1') {
       var layouts = {'2.0': /^N?OTId[lL]D$/, '2.1': /^N?OTB?IdR?[lL]D$/, '3.0': /^N?OTB?IdR?V?S?A?r?s?[lL]D$/};
       if (!columns || !layouts[version] || !layouts[version].test(columns.join('')) ||
           columns.some(c => c.length !== 1) || /;\s*\$COLUMNS[^\r\n]*,\s*(?:,|$)/im.test(text))
-        throw new Error('TRC 版本与 $COLUMNS 不匹配或缺少列定义。');
+        throw new Error(L10n.t('missing_or_incompatible_trc_columns'));
     }
     var idPattern = version === '3.0' ? /^(?:[0-7][\da-f]{2}|[\da-f]{8})$/i : /^(?:0[0-7][\da-f]{2}|[\da-f]{8})$/i;
     return function (line, row) {
@@ -271,19 +271,19 @@
         id = t[columns.indexOf('I')];
         offset = t[columns.indexOf('O')];
         if (columns.some((c,i) => c === 'N' ? !/^\d+$/.test(t[i]) : 'RVSArs'.includes(c) && t[i] !== '-'))
-          throw new Error('第 ' + row + ' 行含无效序号或非空附加字段。');
+          throw new Error((L10n.t('number') + " ") + row + (" " + L10n.t('invalid_sequence_or_extra_fields')));
       } else {
         // Infer a headerless legacy layout once, then enforce it for the whole file.
         var detected = /^(Rx|Tx)$/i.test(t[2]) ? '1.1' : /^(Rx|Tx)$/i.test(t[3]) ?
           (t[5] === '-' ? '1.3' : '1.2') : '1.0';
         version = version || detected;
         if (version !== detected || !/^\d+\)$/.test(t[0]) || (version === '1.1' && t[4] === '-'))
-          throw new Error('第 ' + row + ' 行与 TRC 1.x 格式不符。');
+          throw new Error((L10n.t('number') + " ") + row + (" " + L10n.t('invalid_trc_1_x_layout')));
         id = t[version === '1.0' ? 2 : version === '1.1' ? 3 : 4];
         offset = t[1];
       }
       if (!idPattern.test(id) || !/^\d+(?:\.\d{1,3}0*)?$/.test(offset))
-        throw new Error('第 ' + row + ' 行 TRC 标识符或微秒时间无效。');
+        throw new Error((L10n.t('number') + " ") + row + (" " + L10n.t('invalid_trc_id_or_microsecond_timestamp')));
       return version;
     };
   }
@@ -302,7 +302,7 @@
       var bases = /^[ \t\uFEFF]*base[ \t]+(hex|dec)\b(?:[ \t]+timestamps[ \t]+(relative|absolute)\b)?/gim, header, seen = false;
       while ((header = bases.exec(text))) {
         var dec = /^dec$/i.test(header[1]), rel = /^relative$/i.test(header[2]);
-        if (seen && (dec !== decimal || rel !== relative)) throw new Error('ASC 文件头冲突，请按进制和时间基准拆分文件。');
+        if (seen && (dec !== decimal || rel !== relative)) throw new Error(L10n.t('conflicting_asc_headers_split_by_base'));
         seen = true;
         decimal = dec;
         relative = rel;
@@ -345,16 +345,16 @@
         // The viewer accepts additional dialects. Convert only unambiguous rows.
         if (fmt === 'asc' && !/^\d+(?:\.\d+)?\s+[1-9]\d*\s+\S+\s+(?:\S+\s+)?(?:Rx|Tx)\s+d\s+\d+(?:\s+[\da-f]+)*$/i.test(line) ||
             fmt === 'log' && !/^\(\d+(?:\.\d+)?\)\s+can\d+\s+/i.test(line))
-          throw new Error('第 ' + lines + ' 行含不支持的记录或附加字段，未转换。');
+          throw new Error((L10n.t('number') + " ") + lines + (" " + L10n.t('unsupported_record_or_extra_fields_conversion')));
         var precision = /^\(?\d+\.\d{6}\d*[1-9]/;
         if ((!checkTrc && precision.test(line)) || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
             f.time < 0 || f.channel > 16 || f.fd || (!f.dir && trcVersion !== '1.0'))
-          throw new Error('第 ' + lines + ' 行不符合 Classic CAN（不支持 FD）、方向、通道 1–16 或微秒精度要求。');
+          throw new Error((L10n.t('number') + " ") + lines + (" " + L10n.t('check_classic_can_no_fd_direction')));
         f.time = Math.round(f.time * 1e6) / 1e6;
-        if (frames.length >= 1000000) throw new Error('格式转换限 100 万帧。');
+        if (frames.length >= 1000000) throw new Error(L10n.t('conversion_limit_1_000_000_frames'));
       }
       if (f) frames.push(f);
-      else if (checkTrc && !line.startsWith(';')) throw new Error('第 ' + lines + ' 行不是支持的 Classic CAN 数据帧（请检查 RTR、错误、状态或未知记录）。');
+      else if (checkTrc && !line.startsWith(';')) throw new Error((L10n.t('number') + " ") + lines + (" " + L10n.t('unsupported_frame_check_rtr_error_status')));
       else if (/^(?:[;#]|\/\/|date\b|base\b|(?:no )?internal events|version\b|(?:begin|end) triggerblock|\d+(?:\.\d+)?\s+Start of measurement$)/i.test(line)) headers++;
       else if (unknownTrc || /\b(?:CANFD|LIN|FlexRay|RTR|ErrorFrame|remote request)\b|\b(?:Rx|Tx)\s+r\b|^\([^)]+\)\s+\S+\s+[0-9a-f]+#(?:#|R)/i.test(line) ||
                (fmt === 'trc' && /\b(?:RR|ER|EC|ST|XL)\b/i.test(line))) unsupported++;
@@ -382,26 +382,26 @@
     options = options || {};
     var source = detectFormat(text, filename);
     if (!['asc','trc','log'].includes(source) || !['asc','trc','log'].includes(target))
-      throw new Error('请选择 ASC、TRC 或 LOG 日志。');
-    if (source === target && target !== 'trc') throw new Error('请选择不同的目标格式。');
+      throw new Error(L10n.t('choose_an_asc_trc_or_log'));
+    if (source === target && target !== 'trc') throw new Error(L10n.t('choose_another_target_format'));
     var batches = traceBatches(text, filename, true);
     for (var step = batches.next(); !step.done; step = batches.next()) {
       if (pause && await pause(step.value / 2) === false) return null;
     }
     var parsed = step.value;
     if (parsed.meta.skipped || parsed.meta.unsupported)
-      throw new Error('发现未识别行或不支持的记录（如 FD、RTR 或错误帧），未生成文件。');
+      throw new Error(L10n.t('unknown_or_unsupported_records_fd_rtr'));
     var version = options.trcVersion || '2.1';
-    if (target === 'trc' && version === parsed.meta.trcVersion) throw new Error('请选择不同的目标版本或格式。');
+    if (target === 'trc' && version === parsed.meta.trcVersion) throw new Error(L10n.t('choose_another_version_or_format'));
     if (parsed.meta.trcVersion === '1.0') {
-      if (!options.confirmRx || !options.confirmRx()) throw new Error('TRC 1.0 缺少方向，未转换。');
+      if (!options.confirmRx || !options.confirmRx()) throw new Error(L10n.t('trc_1_0_has_no_direction'));
       parsed.frames.forEach(f => { f.dir = 'Rx'; });
     }
     var parts = await encodeClassicLog(parsed.frames, pause && (x => pause(.5 + x / 2)), target, version);
     var notices = [];
-    if (parsed.meta.noBus) notices.push('按通道 1');
-    if (parsed.meta.assumedRx || parsed.meta.trcVersion === '1.0') notices.push('缺方向按 Rx');
-    if (/^\s*(?:;\s*\$STARTTIME\s*=|date\s)/im.test(text)) notices.push('不保留日期');
+    if (parsed.meta.noBus) notices.push(L10n.t('channel_1_assumed'));
+    if (parsed.meta.assumedRx || parsed.meta.trcVersion === '1.0') notices.push(L10n.t('missing_direction_assumed_rx'));
+    if (/^\s*(?:;\s*\$STARTTIME\s*=|date\s)/im.test(text)) notices.push(L10n.t('date_omitted'));
     var notice = notices.join(' · ');
     return parts && {parts: parts, count: parsed.frames.length, notice: notice};
   }
@@ -411,11 +411,11 @@
   }
 
   async function encodeClassicLog(frames, pause, target, version) {
-    if (!frames.length) throw new Error('没有可导出的记录');
+    if (!frames.length) throw new Error(L10n.t('no_records_to_export'));
     // Keep the header terminator after the metadata inserted at parts[1].
     var parts = ['base hex timestamps absolute\r\n', 'no internal events logged\r\n'], lines = [];
     if (target === 'trc') {
-      if (!/^(1\.[123]|2\.[01]|3\.0)$/.test(version)) throw new Error('不支持的 TRC 输出版本。');
+      if (!/^(1\.[123]|2\.[01]|3\.0)$/.test(version)) throw new Error(L10n.t('unsupported_trc_output_version'));
       parts = [';$FILEVERSION=' + version + '\r\n;$STARTTIME=25569\r\n'];
       if (version[0] !== '1') parts.push(';$COLUMNS=' +
         (version === '2.0' ? 'N,O,T,I,d,l,D' : 'N,O,T,B,I,d,R,L,D') + '\r\n');
@@ -424,22 +424,22 @@
     if (target === 'log') parts = [];
     var hex = Array.from({ length: 256 }, function (_, i) { return i.toString(16).toUpperCase().padStart(2, '0'); });
     function invalid(index, reason) {
-      throw new Error('第 ' + (index + 1) + ' 帧' + reason + '，未生成文件。');
+      throw new Error((L10n.t('number') + " ") + (index + 1) + (" " + L10n.t('frames')) + reason + L10n.t('no_file_generated'));
     }
     for (var i = 0; i < frames.length; i++) {
       var f = frames[i];
-      if (f && (f.rtr || f.remote)) invalid(i, '是 RTR 远程帧');
+      if (f && (f.rtr || f.remote)) invalid(i, L10n.t('is_rtr'));
       if (!f || f.fd || f.brs || f.error || (f.bus != null && f.bus !== 'CAN'))
-        invalid(i, '不是 Classic CAN 数据帧');
+        invalid(i, L10n.t('is_not_classic_can_data'));
       if (!Number.isFinite(f.time) || f.time < 0 || !Number.isSafeInteger(Math.round(f.time * 1e6)) ||
-          (i && f.time < frames[i - 1].time)) invalid(i, '时间戳无效或逆序');
+          (i && f.time < frames[i - 1].time)) invalid(i, L10n.t('has_an_invalid_or_decreasing_timestamp'));
       var stamp = f.time.toFixed(6);
-      if (Number(stamp) !== f.time) invalid(i, '时间精度超过微秒');
+      if (Number(stamp) !== f.time) invalid(i, L10n.t('exceeds_microsecond_precision'));
       if (!Number.isSafeInteger(f.channel) || f.channel < 1 || (f.dir !== 'Rx' && f.dir !== 'Tx'))
-        invalid(i, '通道或方向无效');
+        invalid(i, L10n.t('has_invalid_channel_or_direction'));
       if (typeof f.extended !== 'boolean' || !Number.isInteger(f.id) || f.id < 0 ||
-          f.id > (f.extended ? MAX_ID : 0x7FF)) invalid(i, '标识符无效');
-      if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, '数据长度无效');
+          f.id > (f.extended ? MAX_ID : 0x7FF)) invalid(i, L10n.t('has_invalid_id'));
+      if (!Array.isArray(f.data) || f.dlc !== f.data.length || f.dlc > 8) invalid(i, L10n.t('has_invalid_length'));
       // Three digits also prevent ID 0xD being read as the data marker.
       var line = stamp + ' ' + f.channel + ' ' + idText(frameKey(f)).slice(2) + ' ' + f.dir + ' d ' + f.dlc;
       if (target !== 'asc') {
@@ -448,9 +448,9 @@
           var us = Math.round(f.time * 1e6);
           var ms = Math.floor(us / 1000) + '.' + String(us % 1000).padStart(3, '0');
           if ((version === '1.1' || version === '2.0') && f.channel !== 1)
-            invalid(i, '的通道无法保留，请改用 TRC 2.1');
+            invalid(i, L10n.t('channel_cannot_be_preserved_use_trc'));
           if (version === '1.1' && us % 100)
-            invalid(i, '时间不符合 1.1 的 0.1 毫秒精度，请改用 TRC 2.1');
+            invalid(i, L10n.t('requires_0_1_ms_resolution_for'));
           if (version[0] === '1') {
             line = (i+1) + ') ' + (version === '1.1' ? ms.slice(0,-2) : ms + ' ' + f.channel) +
               ' ' + f.dir + ' ' + id + (version === '1.3' ? ' - ' : ' ') + f.dlc;
@@ -462,7 +462,7 @@
       }
       for (var j = 0; j < f.dlc; j++) {
         var byte = f.data[j];
-        if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, '数据字节无效');
+        if (!Number.isInteger(byte) || byte < 0 || byte > 255) invalid(i, L10n.t('has_invalid_bytes'));
         line += (target === 'log' ? '' : ' ') + hex[byte];
       }
       if (target === 'log') line += f.dir === 'Rx' ? ' R' : ' T';
@@ -499,13 +499,33 @@
     return JSON.stringify([s.name, s.startBit, s.length, s.byteOrder, s.signed,
       s.float || 0, s.factor, s.offset, s.min, s.max, s.unit, s.enum]);
   }
+  // Persist the reason, not the language that was active during import.
+  function blockMessage(msg, key, suffix = '') {
+    Object.defineProperty(msg, 'blocked', { configurable: true, enumerable: true,
+      get: () => L10n.t(key) + suffix });
+  }
+  function invalidParameter(msg, name, option) {
+    Object.defineProperty(msg, 'blocked', { configurable: true, enumerable: true,
+      get: () => L10n.t('sym_signal') + ' ' + name + ' ' + L10n.t('invalid_parameter') + option });
+  }
+  function muxError(key) {
+    return Object.assign(new Error(L10n.t(key)), { reasonKey: key });
+  }
+  function blockMux(msg, error, prefix) {
+    Object.defineProperty(msg, 'blocked', { configurable: true, enumerable: true,
+      get: () => (prefix ? L10n.t(prefix) : '') + (error.reasonKey ? L10n.t(error.reasonKey) : error.message) });
+  }
+  function addIssue(issues, msg, key) {
+    issues.push(() => msg.name + (key ? L10n.t(key) : '：' + msg.blocked));
+  }
+
   // Database adapters produce plain branch definitions. The rest of the app never
   // needs to know whether those definitions came from a DBC or a SYM file.
   function buildMuxLayout(config) {
     var mux = config.selector, variants = config.branches, fd = !!config.fd;
     if (!mux || mux.signed || mux.float || !Number.isInteger(mux.length) ||
         mux.length < 1 || mux.length > 32 || variants.length < 1 || variants.length > 256) {
-      throw new Error('需要一个 1–32 位无符号整数选择器，且最多 256 个分支');
+      throw muxError('requires_one_unsigned_1_32_bit');
     }
     var selector = { startBit: mux.startBit, length: mux.length, byteOrder: mux.byteOrder,
       signed: false, factor: 1, offset: 0 };
@@ -515,16 +535,16 @@
       var value = String(row.value);
       if (!/^(0|[1-9]\d*)$/.test(value) || Number(value) >= Math.pow(2, mux.length) ||
           lengths.has(value) || !Number.isInteger(row.dlc) || row.dlc < 1 || row.dlc > (fd ? 64 : 8)) {
-        throw new Error('分支值重复、超出选择器范围或报文长度不合法');
+        throw muxError('duplicate_or_out_of_range_branch');
       }
       var occupied = signalBits(selector, row.dlc);
-      if (!occupied) throw new Error('选择器超出 Data 范围');
+      if (!occupied) throw muxError('selector_exceeds_data');
       var bits = new Set(occupied), names = new Set(), signatures = new Map();
       row.signals.forEach(function (sig) {
-        if (!validSignalLayout(sig, row.dlc) || names.has(sig.name)) throw new Error('分支含无效或重复信号');
+        if (!validSignalLayout(sig, row.dlc) || names.has(sig.name)) throw muxError('invalid_or_duplicate_branch_signal');
         names.add(sig.name);
         signalBits(sig, row.dlc).forEach(function (bit) {
-          if (bits.has(bit)) throw new Error('分支信号和选择器或其他信号的位重叠');
+          if (bits.has(bit)) throw muxError('overlapping_branch_bits');
           bits.add(bit);
         });
         signatures.set(signalSignature(sig), sig);
@@ -532,8 +552,9 @@
       if (common === null) common = new Map(signatures);
       else common.forEach(function (_, key) { if (!signatures.has(key)) common.delete(key); });
       lengths.set(value, row.dlc);
-      labels[value] = row.label || ('分支 ' + value);
-      branches.set(value, { value: value, label: labels[value], dlc: row.dlc, signatures: signatures });
+      if (row.label != null) labels[value] = row.label;
+      else Object.defineProperty(labels, value, { enumerable: true, get: () => L10n.t('branch') + ' ' + value });
+      branches.set(value, { value: value, get label() { return labels[value]; }, dlc: row.dlc, signatures: signatures });
     });
     var shape = { selector: selector, lengths: lengths };
     // A single declared branch has no implicitly shared data with another branch.
@@ -543,15 +564,17 @@
     });
     var all = Array.from(common.values()), selectorName = mux.name || 'Mux';
     var muxSignal = Object.assign({}, selector, { name: selectorName, key: '@mux',
-      label: selectorName + ' 选择器', muxShape: shape, muxSelector: true, enum: labels, unit: '' });
+      muxShape: shape, muxSelector: true, enum: labels, unit: '' });
+    Object.defineProperty(muxSignal, 'label', { enumerable: true, get: () => selectorName + ' ' + L10n.t('selector') });
     all.unshift(muxSignal);
     branches.forEach(function (branch) {
       branch.signals = Array.from(branch.signatures, function (pair) {
         var shared = common.get(pair[0]);
         if (shared) return shared;
         var sig = pair[1], tagged = Object.assign({}, sig, { key: '@branch:' + branch.value + ':' + sig.name,
-          label: sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']',
           muxShape: shape, muxValue: branch.value });
+        Object.defineProperty(tagged, 'label', { enumerable: true,
+          get: () => sig.name + ' [' + branch.label + ' / Mux ' + branch.value + ']' });
         all.push(tagged);
         return tagged;
       });
@@ -562,7 +585,7 @@
   }
   function appendMessageSignals(msg, issues, signals) {
     if (msg.blocked) {
-      issues.push(msg.name + '：' + msg.blocked);
+      addIssue(issues, msg);
       msg.signals = []; delete msg.mux;
     }
     delete msg.dbcMuxValues;
@@ -587,7 +610,7 @@
   }
   function selectMuxPayload(msg, key, oldData) {
     var branch = msg && msg.mux && msg.mux.branches.get(String(key));
-    if (!branch || msg.fd || branch.dlc > 8) throw new Error('未知分支或 CAN FD 发送尚未开放');
+    if (!branch || msg.fd || branch.dlc > 8) throw new Error(L10n.t('unknown_branch_or_unsupported_can_fd'));
     var data = new Array(branch.dlc).fill(0);
     if (muxBranch(msg, oldData)) {
       msg.mux.common.forEach(function (sig) {
@@ -623,24 +646,24 @@
   function normalizeDbcMux(msg) {
     var selectors = msg.signals.filter(function (sig) { return sig.dbcMuxToken === 'M'; });
     if (selectors.length !== 1 || msg.signals.some(function (sig) { return /^m\d+M$/.test(sig.dbcMuxToken || ''); })) {
-      throw new Error('暂不支持嵌套或多选择器');
+      throw muxError('nested_or_multiple_selectors_unsupported');
     }
     var selector = selectors[0], configured = new Map(), values = new Set(), common = [], specialized = new Map();
     var byName = new Map(msg.signals.map(function (sig) { return [sig.name, sig]; }));
-    if (byName.size !== msg.signals.length) throw new Error('复用信号名重复');
+    if (byName.size !== msg.signals.length) throw muxError('duplicate_multiplexed_signal');
     (msg.dbcMuxValues || []).forEach(function (entry) {
       var def = /^(\S+)\s+(.+?)\s*;\s*$/.exec(entry.body);
       var sig = byName.get(entry.name);
       if (!sig || sig === selector || !def || def[1] !== selector.name || configured.has(sig)) {
-        throw new Error('无法确认 SG_MUL_VAL_ 选择关系');
+        throw muxError('ambiguous_sg_mul_val_selector');
       }
       var list = new Set();
       def[2].split(',').forEach(function (item) {
         var exact = /^\s*(\d+)(?:\s*-\s*(\d+))?\s*$/.exec(item);
         if (!exact || (exact[2] != null && Number(exact[1]) !== Number(exact[2]))) {
-          throw new Error('暂不支持复用值区间');
+          throw muxError('multiplexer_ranges_unsupported');
         }
-        if (!Number.isSafeInteger(Number(exact[1]))) throw new Error('复用值不合法');
+        if (!Number.isSafeInteger(Number(exact[1]))) throw muxError('invalid_multiplex_value');
         list.add(String(Number(exact[1])));
       });
       configured.set(sig, list);
@@ -649,7 +672,7 @@
       if (sig === selector) return;
       var marker = sig.dbcMuxToken ? String(Number(sig.dbcMuxToken.slice(1))) : null;
       var list = configured.get(sig);
-      if (list && marker != null && !list.has(marker)) throw new Error('mN 与 SG_MUL_VAL_ 定义冲突');
+      if (list && marker != null && !list.has(marker)) throw muxError('mn_conflicts_with_sg_mul_val');
       if (!list && marker != null) list = new Set([marker]);
       if (!list) { common.push(sig); return; }
       list.forEach(function (key) {
@@ -687,13 +710,13 @@
         };
         if (!Number.isInteger(lastMsg.id) || lastMsg.id > EXT_FLAG + MAX_ID ||
             (lastMsg.id < EXT_FLAG && lastMsg.id > 0x7FF)) {
-          issues.push(lastMsg.name + '：DBC 报文 ID 无效');
+          addIssue(issues, lastMsg, 'invalid_dbc_id');
           lastMsg = null;
         } else {
           messages.push(lastMsg);
           if (msgById.has(lastMsg.id)) {
-            lastMsg.blocked = 'DBC 报文定义重复';
-            msgById.get(lastMsg.id).blocked = lastMsg.blocked;
+            blockMessage(lastMsg, 'duplicate_dbc_message');
+            blockMessage(msgById.get(lastMsg.id), 'duplicate_dbc_message');
           }
           msgById.set(lastMsg.id, lastMsg);
         }
@@ -724,7 +747,7 @@
         continue;
       }
       if (lastMsg && /^\s*SG_\s+/.test(line)) {
-        lastMsg.blocked = lastMsg.blocked || 'DBC 存在未识别的信号定义';
+        if (!lastMsg.blocked) blockMessage(lastMsg, 'unknown_dbc_signal_definition');
         continue;
       }
       m = line.match(/^\s*CM_\s+SG_\s+(\d+)\s+(\S+)\s+"([^"]*)"/);
@@ -768,7 +791,7 @@
       var sig = msg.signals.find(function (v) { return v.name === m[3]; });
       var typ = /^\s*:\s*([012])\s*;/.exec(m[4]);
       if (!sig || !typ || (typ[1] === '1' && sig.length !== 32) || (typ[1] === '2' && sig.length !== 64)) {
-        msg.blocked = msg.blocked || 'DBC 浮点定义无法安全解析';
+        if (!msg.blocked) blockMessage(msg, 'invalid_dbc_floating_point_definition');
         return;
       }
       if (typ[1] !== '0') sig.float = Number(typ[1]);
@@ -784,19 +807,19 @@
       }
       if (!msg.blocked && (msg.dbcMuxValues || msg.signals.some(function (sig) { return sig.dbcMuxToken != null; }))) {
         try {
-          if (msg.frameFormatUnknown) throw new Error('复用报文的 CAN 帧格式不明确');
+          if (msg.frameFormatUnknown) throw muxError('ambiguous_multiplexed_can_format');
           var layout = normalizeDbcMux(msg);
           msg.mux = layout.mux;
           msg.signals = layout.signals;
           msg.fd = !!msg.fd;
-        } catch (e) { msg.blocked = 'DBC 复用报文：' + e.message; }
+        } catch (e) { blockMux(msg, e, 'dbc_multiplexed_message'); }
       }
       if (!msg.blocked && !msg.mux && msg.signals.some(function (sig) { return !validSignalLayout(sig, msg.dlc); })) {
-        msg.blocked = 'DBC 信号位置、长度或缩放无法安全解析';
+        blockMessage(msg, 'invalid_dbc_position_length_or_scaling');
       }
       appendMessageSignals(msg, issues, signals);
     });
-    return { messages: messages, signals: signals, issues: issues, format: 'dbc' };
+    return { messages: messages, signals: signals, get issues() { return issues.map(format => format()); }, format: 'dbc' };
   }
 
   /* ---------- SYM (PCAN-Explorer v3/v5/v6 + simple legacy syntax) ---------- */
@@ -886,7 +909,7 @@
       if (!spec || row.blocked || row.name !== first.name || row.section !== first.section ||
           !!row.fd !== !!first.fd || spec.startBit !== mux.startBit ||
           spec.length !== mux.length || spec.byteOrder !== mux.byteOrder) {
-        throw new Error('SYM 复用分支重复或选择器布局不一致');
+        throw muxError('duplicate_sym_branch_or_inconsistent_selector');
       }
       return { value: spec.value, label: spec.label, dlc: row.dlc, signals: row.signals };
     });
@@ -995,14 +1018,14 @@
           current.id = parsedId;
           if (/^[0-9a-f]{8}h$/i.test(idMatch[1])) current.idExtended = true;
         }
-        if (parsedId === null) current.blocked = 'SYM 报文 ID 无效：' + idMatch[1];
+        if (parsedId === null) blockMessage(current, 'invalid_sym_id', idMatch[1]);
         if (/^[^\s]+-[^\s]+$/.test(idMatch[1]) || /^ID\s*=\s*\S+\s+-\s*\S+/i.test(line)) current.idRange = true;
         if (comment && !current.comment) current.comment = comment;
         continue;
       }
 
       if (/^Mux\s*=/i.test(line)) {
-        if (current.hasMux || !(current.symMux = parseSymMux(line))) current.blocked = 'SYM 复用定义超出单选择器支持范围';
+        if (current.hasMux || !(current.symMux = parseSymMux(line))) blockMessage(current, 'sym_exceeds_single_selector_scope');
         current.hasMux = true;
         continue;
       }
@@ -1032,7 +1055,7 @@
         var rawStart = parseInt(vm[4], 10);
         var vLen = vm[5] ? parseInt(vm[5], 10) : 1;
         var opts = parseSymFlags(vm[6] || '', enums);
-        if (opts.invalid.length) current.blocked = 'SYM 信号 ' + vName + ' 参数无效：' + opts.invalid.join(' ');
+        if (opts.invalid.length) invalidParameter(current, vName, opts.invalid.join(' '));
         // PCAN Motorola (-m) numbers bits MSB=0..LSB=7 within each byte; convert to DBC MSB bit index
         var startBit = opts.byteOrder === 'big' ? (rawStart ^ 7) : rawStart;
         current.signals.push(finalizeSymBounds({
@@ -1054,7 +1077,7 @@
         var sName = sm[1] || sm[2];
         var tmpl = sharedSignals.get(sName);
         if (tmpl) {
-          if (tmpl.invalid) current.blocked = 'SYM 信号 ' + sName + ' 参数无效：' + tmpl.invalid;
+          if (tmpl.invalid) invalidParameter(current, sName, tmpl.invalid);
           var sRawStart = parseInt(sm[3], 10);
           var sStart = tmpl.byteOrder === 'big' ? (sRawStart ^ 7) : sRawStart;
           current.signals.push(finalizeSymBounds({
@@ -1092,7 +1115,7 @@
       if (msg.id === null) {
         var previous = anchors.get(identity);
         if (!previous || (!previous.hasMux && !msg.hasMux)) {
-          if (msg.hasMux) issues.push(msg.name + '：找不到复用报文的 ID');
+          if (msg.hasMux) addIssue(issues, msg, 'missing_multiplexed_id');
           return;
         }
         msg.id = previous.rawId;
@@ -1108,11 +1131,11 @@
       msg.id = messageKey(msg.id, msg.extended || msg.idExtended || msg.id > 0x7FF);
       msg.fd = !!msg.fd;
       if (msg.hasMux && (msg.idRange || msg.dynamicLen || msg.unresolved)) {
-        msg.blocked = 'SYM 复用报文含 ID 范围、动态长度或未识别信号';
+        blockMessage(msg, 'multiplexed_sym_has_id_range_variable');
       } else if (!msg.hasMux && msg.idRange) {
-        msg.blocked = 'SYM 报文含 ID 范围，无法安全解析为单个 ID';
+        blockMessage(msg, 'cannot_resolve_sym_id_range_to');
       } else if (!msg.hasMux && msg.unresolved) {
-        msg.blocked = 'SYM 报文含未识别或缺失的信号定义';
+        blockMessage(msg, 'unknown_or_missing_sym_definition');
       }
       if (!seen.has(msg.id)) seen.set(msg.id, []);
       seen.get(msg.id).push(msg);
@@ -1121,24 +1144,24 @@
       var msg = group[0];
       if (group.some(function (v) { return v.hasMux; })) {
         try {
-          if (!msg.symMux) throw new Error('SYM 复用报文缺少有效选择器');
+          if (!msg.symMux) throw muxError('missing_valid_sym_selector');
           var built = normalizeSymMux(group);
           msg.signals = built.signals;
           msg.mux = built.mux;
-        } catch (e) { msg.blocked = msg.blocked || e.message; }
-      } else if (group.length !== 1) msg.blocked = 'SYM 报文定义重复';
+        } catch (e) { if (!msg.blocked) blockMux(msg, e); }
+      } else if (group.length !== 1) blockMessage(msg, 'duplicate_sym_message');
       else {
         // PCAN's “Valid for all Data Lengths” omits the fixed length.
         // Keep msg.dlc unchanged: the legacy TX length policy is independent.
         msg.variableRxLength = !msg.unrecognizedLen && (!msg.explicitLen || msg.dynamicLen === true);
       }
       if (!msg.blocked && !msg.mux && msg.signals.some(function (v) { return !validSignalLayout(v, msg.dlc); })) {
-        msg.blocked = 'SYM 信号位置、长度或缩放无法安全解析';
+        blockMessage(msg, 'invalid_sym_position_length_or_scaling');
       }
       appendMessageSignals(msg, issues, signals);
       validMsgs.push(msg);
     });
-    return { messages: validMsgs, signals: signals, issues: issues, format: 'sym' };
+    return { messages: validMsgs, signals: signals, get issues() { return issues.map(format => format()); }, format: 'sym' };
   }
 
   function parseDatabase(text, filename) {
@@ -1232,7 +1255,7 @@
     var parts = values.concat(input).map(function (text) {
       var m = /^([+-]?)(\d*)(?:\.(\d*))?(?:e([+-]?\d+))?$/i.exec(String(text));
       if (!m || !(m[2] || m[3]) || m[0].length > 128 || Math.abs(Number(m[4] || 0)) > 400)
-        throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+        throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
       var fraction = m[3] || '';
       return { n: BigInt(m[1] + m[2] + fraction), places: fraction.length - Number(m[4] || 0) };
     });
@@ -1259,20 +1282,20 @@
     var q = n / d, twice = (n % d) * 2n;
     var rounded = q + (twice >= d ? 1n : twice < -d ? -1n : 0n);
     if (twice && (rounded > BigInt(Number.MAX_SAFE_INTEGER) || rounded < BigInt(Number.MIN_SAFE_INTEGER)))
-      throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+      throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
     return rounded;
   }
 
   // Only mutate existing payload bytes after validating the complete edit.
   function encodeSignal(sig, value, data, asEnum) {
-    if (!Array.isArray(data)) throw new TypeError('无效的报文数据');
+    if (!Array.isArray(data)) throw new TypeError(L10n.t('invalid_message_data'));
     var bits = signalBits(sig, data.length);
-    if (!bits) throw new RangeError('信号超出报文数据范围');
+    if (!bits) throw new RangeError(L10n.t('signal_exceeds_data_bounds'));
     var factor = Number.isFinite(sig.factor) ? sig.factor : 1;
     var offset = Number.isFinite(sig.offset) ? sig.offset : 0;
     var raw, input = String(value).trim();
     if (!input || !/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:e[+-]?\d+)?$/i.test(input) || factor === 0) {
-      throw new RangeError('无效的信号值或比例系数');
+      throw new RangeError(L10n.t('invalid_value_or_factor'));
     }
     var physical = !asEnum ? Number(input) : scaled(sig, Number(input));
     if (sig.min < sig.max) {
@@ -1296,21 +1319,21 @@
         }
       }
       if (physical < lo || physical > hi) {
-        throw new RangeError('信号值超出 DBC 定义范围');
+        throw new RangeError(L10n.t('outside_dbc_range'));
       }
     }
     if (asEnum) {
       // Enum tables are often partial (range/bitfield notes collapse to a few
       // labels); any integer raw value within length/min/max is sendable.
-      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum) throw new RangeError('无效的枚举值');
+      if (sig.float || !/^-?\d+$/.test(input) || !sig.enum) throw new RangeError(L10n.t('invalid_enumeration'));
       raw = BigInt(input);
     } else if (sig.float) {
       var size = sig.float === 1 ? 4 : 8, unscaled = (physical - offset) / factor;
-      if (sig.length !== size * 8 || !Number.isFinite(unscaled)) throw new RangeError('无效的浮点定义或数值');
+      if (sig.length !== size * 8 || !Number.isFinite(unscaled)) throw new RangeError(L10n.t('invalid_float_definition_or_value'));
       var view = new DataView(new ArrayBuffer(size));
       if (size === 4) {
         view.setFloat32(0, unscaled);
-        if (!Number.isFinite(view.getFloat32(0))) throw new RangeError('浮点信号值超出 float32 范围');
+        if (!Number.isFinite(view.getFloat32(0))) throw new RangeError(L10n.t('outside_float32_range'));
         raw = BigInt(view.getUint32(0));
       } else {
         view.setFloat64(0, unscaled);
@@ -1318,20 +1341,20 @@
       }
     } else if (sig.length > 32) {
       if (typeof value === 'number' && Math.abs(value) > Number.MAX_SAFE_INTEGER)
-        throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+        throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
       raw = wideRaw(sig, input);
     } else if (factor === 1 && offset === 0 && /^[+-]?\d+$/.test(input) &&
         (typeof value !== 'number' || Number.isSafeInteger(value))) {
       raw = BigInt(input);
     } else {
       var rounded = Math.round((Number(input) - offset) / factor);
-      if (!Number.isSafeInteger(rounded)) throw new RangeError('超出安全精度；请直接编辑十六进制 Data');
+      if (!Number.isSafeInteger(rounded)) throw new RangeError(L10n.t('unsafe_precision_edit_hex_data_directly'));
       raw = BigInt(rounded);
     }
     var signed = sig.signed && !sig.float;
     var min = signed ? -(1n << BigInt(sig.length - 1)) : 0n;
     var max = (1n << BigInt(signed ? sig.length - 1 : sig.length)) - 1n;
-    if (raw < min || raw > max) throw new RangeError('信号值超出可编码范围');
+    if (raw < min || raw > max) throw new RangeError(L10n.t('value_cannot_be_encoded'));
     var packed = BigInt.asUintN(sig.length, raw);
     for (var i = 0; i < bits.length; i++) {
       var bit = bits[i], mask = 1 << (bit & 7);
@@ -1365,7 +1388,7 @@
   function buildSeries(frames, signals, live) {
     if (!signals.length) return [];
     var series = signals.map(function (sig) {
-      return { sig: sig, points: [], name: sig.label || sig.name };
+      return { sig: sig, points: [], get name() { return sig.label || sig.name; } };
     });
     var seriesByMsg = new Map();
     series.forEach(function (sr) {
