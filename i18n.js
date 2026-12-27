@@ -14,7 +14,7 @@ var L10n = (function () {
   const driverHeaders = ['cannot_open_channel', 'channel_in_use_by_another_application',
     'channel_rejected_these_parameters_common_with', 'channel_not_found_check_the_device',
     'driver_reported_a_hardware_fault_check', 'driver_or_library_unavailable_install_the'];
-  function formatCode(code, args, cause) {
+  function formatCode(code, args, cause, depth = 0) {
     const dict = packs[locale].diagnostics;
     if (!Object.hasOwn(dict, code) || !Array.isArray(args)) return null;
     const values = args.slice();
@@ -22,8 +22,8 @@ var L10n = (function () {
     // separately. A typed first argument is also valid for local formatters.
     const nested = cause || values[0];
     if (values[0] != null && nested && typeof nested === 'object' &&
-        ['export_failed','s_driver_detail_s','detection_failed'].includes(code)) {
-      values[0] = formatCode(nested.code, nested.args ?? []) ?? values[0];
+        ['export_failed','s_driver_detail_s','detection_failed','bridge_startup_failed_s','cannot_load_pcanbasic_dll_install_peak','receive_processing_failed_s','bridge_worker_stopped'].includes(code)) {
+      values[0] = depth < 8 ? (formatCode(nested.code, nested.args ?? [], nested.cause, depth + 1) ?? values[0]) : values[0];
     }
     const template = dict[code];
     if ([...template.matchAll(/\{arg(\d+)\}/g)].some(m =>

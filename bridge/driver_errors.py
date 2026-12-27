@@ -4,14 +4,43 @@
 
 import re
 
+# Driver text is diagnostic evidence, not an unbounded payload: keep enough
+# to identify the fault, mark any cut, and never let it flood the page.
+DETAIL_LIMIT = 512
+TRUNCATION_MARK = "…[truncated]"
+
+
+def clean_text(value):
+    """Make text safe for UTF-8 JSON/HTTP without dropping valid characters.
+
+    Lone surrogates (possible from driver text or a JSON request body) cannot
+    be encoded as UTF-8 and used to crash the HTTP response. Valid surrogate
+    pairs are recombined; unpaired surrogates become U+FFFD.
+    """
+    text = value if isinstance(value, str) else str(value)
+    try:
+        text.encode("utf-8")
+        return text
+    except UnicodeEncodeError:
+        return text.encode("utf-16-le", "surrogatepass").decode("utf-16-le", "replace")
+
+
+def bounded_detail(value, limit=DETAIL_LIMIT):
+    """Clean driver detail and cap its length, marking any truncation."""
+    text = clean_text(value)
+    if len(text) <= limit:
+        return text
+    return text[:limit] + TRUNCATION_MARK
+
 
 class Diagnostic(str):
     """Keep the old English message and tag only explicitly authored errors."""
 
     def __new__(cls, code, template, *args):
-        result = super().__new__(cls, template % args if args else template)
+        result = super().__new__(cls, clean_text(template % args if args else template))
         result.code = code
-        result.params = tuple(a if isinstance(a, (str, int)) else str(a) for a in args)
+        result.params = tuple(
+            a if isinstance(a, (Diagnostic, int)) else clean_text(a) for a in args)
         return result
 
     def descriptor(self):
@@ -19,6 +48,28 @@ class Diagnostic(str):
         if self.params and isinstance(self.params[0], Diagnostic):
             fields["cause"] = self.params[0].descriptor()
         return fields
+
+
+def no_detail():
+    """Typed fallback for an exception whose message is empty or blank."""
+    return Diagnostic("driver_error_without_detail",
+                      "Driver reported an error without detail")
+
+
+def detail_arg(exc):
+    """Argument form of an exception detail: bounded, cleaned, never blank.
+
+    Returns the typed no-detail Diagnostic when the driver gave no text, so
+    templates embedding the detail still localize through ``cause`` where the
+    page supports nested diagnostics.
+    """
+    text = reason_text(exc)
+    if isinstance(text, Diagnostic):
+        return text
+    text = clean_text(text)
+    if not text.strip():
+        return no_detail()
+    return bounded_detail(text)
 
 
 def reason_text(value):
@@ -31,7 +82,11 @@ def wire(value, field="message"):
     """No code means a legacy peer. Explicit raw prevents guessing a driver error."""
     text = reason_text(value)
     if not isinstance(text, Diagnostic):
-        return {field: text, "code": "raw"}
+        text = clean_text(text)
+        if not text.strip():
+            text = no_detail()
+        else:
+            return {field: text, "code": "raw"}
     return {field: str(text), **text.descriptor()}
 
 

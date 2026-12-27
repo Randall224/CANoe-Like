@@ -61,7 +61,7 @@ try:
 except Exception:  # Support older websockets packages.
     from websockets.server import serve as ws_serve
 
-from driver_errors import Diagnostic, classify_open_error, reason_text, wire
+from driver_errors import Diagnostic, bounded_detail, classify_open_error, detail_arg, reason_text, wire
 
 from periodic_tx import CAPABILITY, COMMANDS, STATS_CAPABILITY, PeriodicTx, checked_frame
 
@@ -436,7 +436,7 @@ class Session:
                 if consecutive_errors >= MAX_RECV_ERRORS:
                     ch.stop_flag.set()
                     ch.state = "error"
-                    ch.error = str(exc)
+                    ch.error = detail_arg(exc)
                     self.loop.call_soon_threadsafe(self._channel_failed, ch)
                     return
                 time.sleep(0.05)
@@ -461,7 +461,7 @@ class Session:
                 if consecutive_errors >= MAX_RECV_ERRORS:
                     ch.stop_flag.set()
                     ch.state = "error"
-                    ch.error = Diagnostic("receive_processing_failed_s", "Receive processing failed: %s", exc)
+                    ch.error = Diagnostic("receive_processing_failed_s", "Receive processing failed: %s", detail_arg(exc))
                     self.loop.call_soon_threadsafe(self._channel_failed, ch)
                     return
                 time.sleep(0.05)
@@ -546,8 +546,12 @@ class Session:
                 except Exception as second:
                     exc = second
         if exc is not None:
+            if not str(exc).strip():
+                raise RuntimeError(Diagnostic("cannot_open_channel_without_detail",
+                    "Cannot open channel %s %s: driver reported an error without detail",
+                    ch.interface, ch.channel))
             kind, text = classify_open_error(str(exc))
-            detail = "%s %s: %s" % (ch.interface, ch.channel, exc)
+            detail = bounded_detail("%s %s: %s" % (ch.interface, ch.channel, exc))
             if text:
                 raise RuntimeError(Diagnostic("s_driver_detail_s", "%s. Driver detail: %s", text, detail))
             raise RuntimeError(detail)
@@ -794,7 +798,7 @@ async def handler(ws, *args):
             # The pump itself may be down. Notify directly, then close even
             # when the peer can no longer receive the status message.
             error = {"type": "status", "state": "error", "final": final,
-                     **wire(Diagnostic("bridge_worker_stopped", "Bridge worker stopped: %s", exc))}
+                     **wire(Diagnostic("bridge_worker_stopped", "Bridge worker stopped: %s", detail_arg(exc)))}
             try:
                 await asyncio.wait_for(ws.send(json.dumps(error)), timeout=0.25)
             finally:

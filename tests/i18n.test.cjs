@@ -223,7 +223,7 @@ test('channel detection pending, failure, locale refresh, empty and retry use ac
   Object.assign(ctx, {
     $:key=>fields[key], state:{live:{on:false}}, mgrOk:true, liveStopPromise:null,
     liveProbeTail:Promise.resolve(), liveDeviceProbe:null, liveDevices:null, probeState:'idle',
-    liveChannelSelection:new Map(), liveLastBitrate:250000, deviceOptions(){}, updateDeviceHint(){},
+    liveChannelSelection:new Map(), liveLastBitrate:250000, liveChannelAutoValue:null, deviceOptions(){}, updateDeviceHint(){},
     api:async()=>({ok:false,data:{error:'legacy',code:'unknown_interface',args:['未连接 $&']}})
   });
   fields.liveChannel = {value:'自定义 $&'};
@@ -247,4 +247,31 @@ test('channel detection pending, failure, locale refresh, empty and retry use ac
   assert.equal(await ctx.detectLiveDevices({bitrate:250000}), true);
   assert.equal(fields.managerHint.textContent,ctx.L10n.t('no_channels_try_demo_or_check'));
   assert.equal(fields.liveChannelSummary.textContent,ctx.L10n.t('manual_channel_2'));
+});
+
+test('nested diagnostic causes render recursively beyond one level', () => {
+  const {L10n} = language('zh-CN');
+  const inner = {code:'file_already_exists_choose_another_name', args:[]};
+  const mid = {code:'export_failed', args:['inner'], cause:inner};
+  const text = L10n.wire({message:'fallback', code:'export_failed', args:['outer'], cause:mid});
+  assert.ok(text.includes(packs['zh-CN'].diagnostics.file_already_exists_choose_another_name), text);
+  assert.ok(!text.includes('inner'), text);
+  // Cyclic causes terminate instead of recursing forever.
+  const cyclic = {code:'export_failed', args:['x']};
+  cyclic.cause = cyclic;
+  assert.equal(typeof L10n.wire({message:'fallback', code:'export_failed', args:['x'], cause:cyclic}), 'string');
+});
+
+test('demo-only label is localized and CLP/probe refresh paths are wired', () => {
+  assert.equal(packs.en.text.demo_only, 'Demo');
+  assert.equal(packs['zh-CN'].text.demo_only, '模拟');
+  const app = read('app.js'), clp = read('clp.js');
+  assert.ok(app.includes("L10n.t('demo_only')"));
+  assert.ok(!app.includes("partial ? 'Demo'"));
+  // CLP language change refreshes placeholders before the no-current return.
+  const onChange = clp.slice(clp.indexOf('L10n.onChange'));
+  assert.ok(onChange.indexOf("refreshNotice($('dbInfo'))") < onChange.indexOf('if (!current) return;'));
+  // Probe retry keeps only user-edited manual channels, not auto-filled ones.
+  assert.ok(app.includes("liveChannelAutoValue"));
+  assert.ok(app.includes("$('liveChannel').value !== liveChannelAutoValue"));
 });

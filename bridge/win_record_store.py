@@ -5,6 +5,11 @@ from ctypes import wintypes as W
 from pathlib import Path
 import re
 
+if __package__:
+    from .driver_errors import Diagnostic
+else:
+    from driver_errors import Diagnostic
+
 K = C.WinDLL('kernel32', use_last_error=True)
 A = C.WinDLL('advapi32', use_last_error=True)
 S = C.WinDLL('shell32', use_last_error=True)
@@ -81,40 +86,40 @@ def pin(path, stack):
     info = (D * 2)()
     check(attributes(h, 9, info, C.sizeof(info)))  # FileAttributeTagInfo
     if not info[0] & 0x10 or info[0] & 0x400:
-        raise ValueError('expected local directory, no reparse points')
+        raise ValueError(Diagnostic('record_expected_local_directory', 'expected local directory, no reparse points'))
     buf = C.create_unicode_buffer(512)
     n = final_path(h, buf, len(buf), 0)
     if not 0 < n < len(buf) or buf.value.casefold() != ('\\\\?\\' + str(path)).casefold():
-        raise ValueError('redirected or inaccessible path')
+        raise ValueError(Diagnostic('record_redirected_or_inaccessible_path', 'redirected or inaccessible path'))
 
 
 @contextmanager
 def session(name):
     if not re.fullmatch(r'CANoe-Rx-[0-9a-f]{20}', name):
-        raise ValueError('bad session name')
+        raise ValueError(Diagnostic('record_bad_session_name', 'bad session name'))
     buf = C.create_unicode_buffer(260)
     folder = api(S, 'SHGetFolderPathW', W.LONG, H,C.c_int,H,D,W.LPWSTR)
     if folder(None, 0x401c, None, 0, buf) != 0:  # local app data, don't probe redirected location
-        raise ValueError('LocalAppData unavailable')
+        raise ValueError(Diagnostic('record_local_app_data_unavailable', 'LocalAppData unavailable'))
     parent = Path(buf.value)
     root = parent / name
     if Path(__file__).resolve().parents[1] in (parent, *parent.parents):
-        raise ValueError('output must be outside the manager web root')
+        raise ValueError(Diagnostic('record_output_inside_app', 'output must be outside the manager web root'))
     if (not re.fullmatch('[A-Za-z]:', parent.drive) or not parent.is_absolute()
             or '..' in parent.parts or len(str(root)) > 220):
-        raise ValueError('expected short local drive path')
+        raise ValueError(Diagnostic('record_expected_short_local_drive_path', 'expected short local drive path'))
     if api(K, 'GetDriveTypeW', W.UINT, Str)(parent.anchor) != 3:
-        raise ValueError('fixed local drive required')
+        raise ValueError(Diagnostic('record_fixed_local_drive_required', 'fixed local drive required'))
     volume = api(K, 'GetVolumeInformationW', W.BOOL, Str,P,D,P,P,P,W.LPWSTR,D)
     flags = D()
     check(volume(parent.anchor, None, 0, None, None, C.byref(flags), buf, len(buf)))
     if buf.value.upper() != 'NTFS' or not flags.value & 8:
-        raise ValueError('NTFS with persistent ACLs required')
+        raise ValueError(Diagnostic('record_ntfs_with_persistent_acls_required', 'NTFS with persistent ACLs required'))
     with ExitStack() as pins:
         for path in (*reversed(parent.parents), parent):
             pin(path, pins)
             if (path/'.git').exists():
-                raise ValueError('repository location')
+                raise ValueError(Diagnostic('record_repository_location', 'repository location'))
         create_private(root)
         pin(root, pins)
         yield root

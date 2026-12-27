@@ -1399,7 +1399,7 @@ test('connection label distinguishes demo, physical, mixed and disconnected buse
   assert.equal(api.connectionLabel([demo,demo]),'Demo · 模拟');
   assert.equal(api.connectionLabel([real]),'实体总线');
   assert.equal(api.connectionLabel([demo,real]),'混合 · 含实体');
-  assert.equal(api.connectionLabel([demo,{...real,state:'error'}]),'Demo · 部分断开');
+  assert.equal(api.connectionLabel([demo,{...real,state:'error'}]),'模拟 · 部分断开');
   assert.equal(api.connectionLabel([{...demo,state:'error'}]),'总线 · 未连接');
 });
 
@@ -1410,7 +1410,7 @@ test('session summary joins by bus key, keeps missing metrics unknown and exclud
   channels[1].txSeen=7;
   const text=api.sessionSummary({channels,channelStats:[{key:'b',tx_confirmed:6,dropped:2,tx_dropped:0}],
     trimmedSession:45,frames:[{data:'secret payload'}]});
-  assert.match(text,/CAN1.*Demo.*RX 10.*软件丢 RX 未知.*TX 已确认 未知/);
+  assert.match(text,/CAN1.*模拟.*RX 10.*软件丢 RX 未知.*TX 已确认 未知/);
   assert.match(text,/CAN2.*实体.*TX 7.*软件丢 RX 2.*TX 已确认 6.*TX 记录丢弃 0/);
   assert.match(text,/裁剪 45 帧/);
   assert.match(text,/适配器丢帧未知/);

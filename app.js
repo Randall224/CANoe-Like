@@ -35,7 +35,7 @@
   var liveChannelSelection = new Map();  // key -> {checked, bitrate, custom} across device re-probes
   var liveLastBitrate = 250000;  // last rate picked anywhere; seeds newly detected channels
   var liveDeviceProbe = null, liveProbeTail = Promise.resolve();
-  var probeState = 'idle', manualInterfaces;
+  var probeState = 'idle', manualInterfaces, liveChannelAutoValue = null; // last probe-filled manual channel; user edits differ
   var liveDevices = null;    // Device list from /api/devices.
   var hwResolve = null;      // Resolver for Demo confirmation.
 
@@ -768,7 +768,7 @@
     if (!open.length) return L10n.t('bus_offline');
     var demo = open.filter(function (c) { return c.interface === 'demo'; }).length;
     var partial = open.length !== channels.length;
-    var mode = demo === open.length ? (partial ? 'Demo' : L10n.t('demo_simulated'))
+    var mode = demo === open.length ? (partial ? L10n.t('demo_only') : L10n.t('demo_simulated'))
       : demo ? L10n.t('mixed_hardware') : L10n.t('hardware_bus');
     return mode + (partial ? (" " + L10n.t('partly_disconnected')) : '');
   }
@@ -1145,18 +1145,18 @@
       L10n.notice(hint, () => d.connected
         ? L10n.t('demo_connected')
         : L10n.t('demo_requires_no_hardware_click_connect'));
-      if (!keepManual) $('liveChannel').value = '';
+      if (!keepManual) { $('liveChannel').value = ''; liveChannelAutoValue = ''; }
     } else if (d.connected) {
       hint.className = 'modal-hint ok';
       L10n.notice(hint, () => (L10n.t('connected_to') + " ") + deviceLabel(d) + (d.channels.length ? L10n.punct(':') + d.channels.join(' / ') : ''));
       if (!keepManual && d.channels.length && d.channels.indexOf($('liveChannel').value.trim()) < 0) {
-        $('liveChannel').value = d.channels[0] || '';
+        $('liveChannel').value = liveChannelAutoValue = d.channels[0] || '';
       }
     } else if (d.available) {
       hint.className = 'modal-hint ok';
       L10n.notice(hint, () => (L10n.t('detected') + " ") + deviceLabel(d) + L10n.punct(':') + d.channels.join(' / '));
       if (!keepManual && d.channels.indexOf($('liveChannel').value.trim()) < 0) {
-        $('liveChannel').value = d.channels[0] || '';
+        $('liveChannel').value = liveChannelAutoValue = d.channels[0] || '';
       }
     } else {
       hint.className = 'modal-hint err';
@@ -1247,7 +1247,7 @@
       liveDevices = res.data.devices || [];
       deviceOptions(true);
       L10n.notice(hint, () => L10n.t('no_channels_try_demo_or_check'));
-      updateDeviceHint(probe.retry && !!$('liveChannel').value);
+      updateDeviceHint(probe.retry && !!$('liveChannel').value && $('liveChannel').value !== liveChannelAutoValue);
       renderLiveChannelChoices();
       return true;
     }).catch(function (e) {
@@ -2043,7 +2043,7 @@
     ];
     L.channels.forEach(function (ch) {
       var stats = L.channelStats.find(function (s) { return s.key === ch.key; }) || {};
-      lines.push('', ch.label + (ch.interface === 'demo' ? ' · Demo' : (" " + L10n.t('hardware'))) +
+      lines.push('', ch.label + (ch.interface === 'demo' ? ' · ' + L10n.t('demo_only') : (" " + L10n.t('hardware'))) +
         (" " + L10n.t('page_rx') + " ") + count(ch.rxSeen) + ' · TX ' + count(ch.txSeen) +
         (" " + L10n.t('software_rx_drops') + " ") + count(stats.dropped) + (" " + L10n.t('confirmed_tx') + " ") + count(stats.tx_confirmed) +
         (" " + L10n.t('tx_log_drops_4') + " ") + count(stats.tx_dropped));

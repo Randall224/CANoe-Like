@@ -627,10 +627,12 @@
     if (root.querySelectorAll) {
       L10n.bind(root);
       L10n.onChange(() => {
+        // Refresh retained placeholders even after clear(), when there is
+        // no current set; reopening CLP must not show the old language.
+        if ($('signal').options[0]) $('signal').options[0].text = L10n.t('choose_a_signal');
+        L10n.refreshNotice($('dbInfo'));
         if (!current) return;
         $('play').textContent = playing ? L10n.t('pause') : L10n.t('play');
-        $('signal').options[0].text = L10n.t('choose_a_signal');
-        L10n.refreshNotice($('dbInfo'));
         if (statusLabel) $('status').textContent=statusLabel();
         pageLabel();
         show(current.index);

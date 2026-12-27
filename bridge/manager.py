@@ -46,7 +46,7 @@ OFFICIAL_ORIGIN = "https://canoe-like.pages.dev"
 if str(HERE) not in sys.path:
     sys.path.insert(0, str(HERE))
 from bitrate import DEFAULT_BITRATE, BitrateError, bus_bitrate_kwargs, parse_bitrate
-from driver_errors import Diagnostic, classify_open_error, is_virtual_device, reason_text, wire
+from driver_errors import Diagnostic, bounded_detail, classify_open_error, detail_arg, is_virtual_device, reason_text, wire
 
 # Allow local vendor libraries such as PCANBasic.dll.
 _here_str = str(HERE)
@@ -199,7 +199,7 @@ class BridgeProc:
                     stderr=None if self.record_console else subprocess.STDOUT, encoding="utf-8", bufsize=1, **kwargs
                 )
             except Exception as exc:
-                return False, Diagnostic("bridge_startup_failed_s", "Bridge startup failed: %s", exc), {}
+                return False, Diagnostic("bridge_startup_failed_s", "Bridge startup failed: %s", detail_arg(exc)), {}
 
             if self._job and os.name == "nt":
                 try:
@@ -221,7 +221,7 @@ class BridgeProc:
                     detail = " | ".join(list(self.tail)[-6:])
                     self.proc = None
                     return False, Diagnostic("bridge_exited_code_s_s", "Bridge exited (code %s)%s",
-                        rc, ": " + detail if detail else ""
+                        rc, ": " + bounded_detail(detail) if detail else ""
                     ), {}
                 if _port_open("127.0.0.1", self.ws_port):
                     self.info = {
@@ -241,7 +241,7 @@ class BridgeProc:
             detail = " | ".join(list(self.tail)[-6:])
             self.stop()
             return False, Diagnostic("bridge_startup_timed_out_6_s", "Bridge startup timed out (6 s)%s",
-                ": " + detail if detail else ""
+                ": " + bounded_detail(detail) if detail else ""
             ), {}
 
     def stop_client(self, ticket):
@@ -338,13 +338,13 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             try:
                 configs = can.detect_available_configs(key, timeout=timeout) or []
             except Exception as exc:
-                return key, [], str(exc), {}
+                return key, [], detail_arg(exc), {}
             if not configs and key == "pcan":
                 try:
                     from can.interfaces.pcan.basic import PCANBasic
                     PCANBasic()
                 except Exception as exc:
-                    return key, [], Diagnostic("cannot_load_pcanbasic_dll_install_peak", "Cannot load PCANBasic.dll. Install PEAK PCAN-Basic API and put the 64-bit DLL in C:\\Windows\\System32: %s", exc), {}
+                    return key, [], Diagnostic("cannot_load_pcanbasic_dll_install_peak", "Cannot load PCANBasic.dll. Install PEAK PCAN-Basic API and put the 64-bit DLL in C:\\Windows\\System32: %s", detail_arg(exc)), {}
             channels = []
             names = {}   # Map channel numbers to driver names for virtual device detection.
             for cfg in configs:
@@ -355,7 +355,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                     channels.append(str(ch))
                 if ch is not None:
                     names.setdefault(str(ch), str(cfg.get("device_name") or ""))
-            return key, channels, "", names
+            return key, channels, None, names
 
         pool = ThreadPoolExecutor(max_workers=len(INTERFACES))
         futures = [pool.submit(one, key) for key, _ in INTERFACES]
@@ -375,7 +375,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
     no_serial = importlib.util.find_spec("serial") is None
     devices = []
     for key, label in INTERFACES:
-        candidates, err, names = found.get(key, ([], "", {}))
+        candidates, err, names = found.get(key, ([], None, {}))
         connected_here = [ch for (iface, ch) in active_pairs if iface == key]
         is_self_connected = active_running and bool(connected_here)
         for ch in connected_here:
@@ -393,7 +393,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
                 continue
             real_candidates.append(ch)
 
-        channels, first_error, rate_error = [], "", ""
+        channels, first_error, rate_error = [], None, ""
         rate_kwargs = None
         if real_candidates:
             try:
@@ -401,7 +401,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             except BitrateError as exc:
                 rate_error = reason_text(exc)
             except (ImportError, OSError) as exc:
-                first_error = str(exc)
+                first_error = detail_arg(exc)
         for ch in real_candidates:
             if (key, str(ch)) in active_pairs or (is_self_connected and not connected_here and len(real_candidates) == 1):
                 channels.append(str(ch))
@@ -411,7 +411,7 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             ok, detail = probe(key, ch, rate_kwargs)
             if ok:
                 channels.append(str(ch))
-            elif not first_error:
+            elif first_error is None:
                 first_error = detail
 
         reason, dev_state = "", "none"
@@ -420,9 +420,9 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
         elif rate_error:
             dev_state = "bitrate"
             reason = rate_error
-        elif err:
+        elif err is not None:
             dev_state = "error"
-            reason = Diagnostic("detection_failed", "Detection failed: %s", err)
+            reason = Diagnostic("detection_failed", "Detection failed: %s", detail_arg(err))
         elif not has_can:
             dev_state = "error"
             reason = Diagnostic("python_can_is_not_installed", "python-can is not installed")
@@ -431,15 +431,21 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
             dev_state = "virtual"
             reason = Diagnostic("only_virtual_channels_found_s_connect",
                                 "Only virtual channels found (%s). Connect hardware and rescan or select Demo.",
-                                " / ".join(virtual_names))
-        elif real_candidates and first_error:
-            kind, text = classify_open_error(first_error)
-            dev_state = {
-                "busy": "busy", "param": "param",
-                "notfound": "none", "hw": "error", "driver": "error",
-            }.get(kind, "error")
-            reason = Diagnostic("s_driver_detail_s", "%s. Driver detail: %s",
-                                text or Diagnostic("cannot_open_channel", "Cannot open channel"), first_error)
+                                bounded_detail(" / ".join(virtual_names)))
+        elif real_candidates and first_error is not None:
+            if isinstance(first_error, Diagnostic) or not str(first_error).strip():
+                dev_state = "error"
+                reason = Diagnostic("detection_failed", "Detection failed: %s",
+                                    detail_arg(first_error))
+            else:
+                kind, text = classify_open_error(first_error)
+                dev_state = {
+                    "busy": "busy", "param": "param",
+                    "notfound": "none", "hw": "error", "driver": "error",
+                }.get(kind, "error")
+                reason = Diagnostic("s_driver_detail_s", "%s. Driver detail: %s",
+                                    text or Diagnostic("cannot_open_channel", "Cannot open channel"),
+                                    bounded_detail(first_error))
         elif key == "slcan" and no_serial:
             reason = Diagnostic("no_serial_devices_found_install_pyserial", "No serial devices found. Install pyserial to scan USB-CAN.")
         else:
@@ -447,12 +453,12 @@ def detect_devices(timeout=2.5, bitrate=DEFAULT_BITRATE, active_bridge=None):
         devices.append({
             "id": key, "label": label, "available": bool(channels),
             "channels": channels, "state": dev_state,
-            **(wire(reason, "reason") if reason else {"reason": ""}),
+            **(wire(reason, "reason") if reason else {"reason": "", "code": None, "args": []}),
             "connected": is_self_connected,
         })
     devices.append({
         "id": "demo", "label": "Demo (no hardware)",
-        "available": True, "reason": "", "state": "ok",
+        "available": True, "reason": "", "code": None, "args": [], "state": "ok",
         "connected": active_running and any(iface == "demo" for iface, _ in active_pairs),
         "channels": ["demo1", "demo2"],
     })
@@ -483,9 +489,9 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
     def _send(self, code, obj, content_type="application/json; charset=utf-8"):
         if isinstance(obj, (dict, list)):
-            body = json.dumps(obj, ensure_ascii=False).encode("utf-8")
+            body = json.dumps(obj, ensure_ascii=False).encode("utf-8", "replace")
         elif isinstance(obj, str):
-            body = obj.encode("utf-8")
+            body = obj.encode("utf-8", "replace")
         else:
             body = obj
         self.send_response(code)
@@ -501,7 +507,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
 
     def do_OPTIONS(self):
         if not self._allowed_request(require_origin=True):
-            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
+            self._send(403, {"ok": False, **wire(Diagnostic("origin_denied", "Untrusted page origin"), "error")})
             return
         self.send_response(204)
         self._cors()
@@ -521,7 +527,7 @@ class ManagerHandler(BaseHTTPRequestHandler):
         parsed = urlparse(self.path)
         path = parsed.path
         if not self._allowed_request():
-            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
+            self._send(403, {"ok": False, **wire(Diagnostic("origin_denied", "Untrusted page origin"), "error")})
             return
         mgr = self.server.mgr
         if path == "/api/ping":
@@ -544,7 +550,8 @@ class ManagerHandler(BaseHTTPRequestHandler):
                     return
             if self.server.demo_only:
                 self._send(200, {"ok": True, "devices": [{"id": "demo", "label": "Demo",
-                    "available": True, "state": "ok", "channels": ["demo1", "demo2"]}]})
+                    "available": True, "state": "ok", "reason": "", "code": None, "args": [],
+                    "channels": ["demo1", "demo2"]}]})
                 return
             self._send(200, detect_devices(bitrate=bitrate, active_bridge=active))
         elif path == "/api/bridge/status":
@@ -556,13 +563,13 @@ class ManagerHandler(BaseHTTPRequestHandler):
         path = urlparse(self.path).path
         if not self._allowed_request(require_origin=True):
             self.close_connection = True
-            self._send(403, {"ok": False, "code": "origin_denied", "error": "Untrusted page origin"})
+            self._send(403, {"ok": False, **wire(Diagnostic("origin_denied", "Untrusted page origin"), "error")})
             return
         mgr = self.server.mgr
         data = self._body()
         if data is None:
             self.close_connection = True
-            self._send(400, {"ok": False, "code": "invalid_request", "error": "Invalid request"})
+            self._send(400, {"ok": False, **wire(Diagnostic("invalid_request", "Invalid request"), "error")})
             return
         if path == "/api/bridge/start":
             allowed = [key for key, _ in INTERFACES] + ["demo"]
@@ -617,29 +624,29 @@ class ManagerHandler(BaseHTTPRequestHandler):
                 channels = [{"interface": "demo", "channel": first_channel or "demo1", "bitrate": bitrate}]
             with mgr.lock:
                 if mgr.status()["running"]:
-                    self._send(409, {"ok": False, "code": "bridge_busy", "error": "The bridge is in use. Disconnect the original page and retry."})
+                    self._send(409, {"ok": False, **wire(Diagnostic("bridge_busy", "The bridge is in use. Disconnect the original page and retry."), "error")})
                     return
                 origin = self.headers.get("Origin")
                 local = "http://" + self.headers["Host"]
                 ok, err, info = mgr.start(iface, first_channel, bitrate, channels,
                                           origin if origin == local and self.server.server_address[0] == "127.0.0.1" else None)
-            error = {"error": err} if ok else wire(err, "error")
+            error = {"error": err, "code": None, "args": []} if ok else wire(err, "error")
             self._send(200 if ok else 500, {"ok": ok, "bridge": info, **error})
         elif path == "/api/bridge/stop":
             stopped = mgr.stop_client(data.get("ticket"))
             if stopped is None:
-                self._send(403, {"ok": False, "code": "owner_required", "error": "Only the owning page can stop the bridge"})
+                self._send(403, {"ok": False, **wire(Diagnostic("owner_required", "Only the owning page can stop the bridge"), "error")})
             else:
                 self._send(200, {"ok": True, "stopped": stopped})
         else:
-            self._send(404, {"ok": False, "error": "not found"})
+            self._send(404, {"ok": False, **wire(Diagnostic("not_found", "not found"), "error")})
 
     def _static(self, path):
         rel = unquote(path).lstrip("/") or "index.html"
         if self.server.mgr.record_console and rel not in {
                 "lang-en.js", "lang-zh-CN.js", "i18n.js",
                 "index.html", "app.js", "style.css", "live.js", "parsers.js", "clp.js", "graphics.js"}:
-            self._send(404, {"ok": False, "error": "not found"})
+            self._send(404, {"ok": False, **wire(Diagnostic("not_found", "not found"), "error")})
             return
         # Serve only the bundled frontend or the source tree equivalent.
         # Avoid cached assets from a previous build.
@@ -649,10 +656,10 @@ class ManagerHandler(BaseHTTPRequestHandler):
         try:
             target.relative_to(static_root)
         except ValueError:
-            self._send(403, {"ok": False, "error": "forbidden"})
+            self._send(403, {"ok": False, **wire(Diagnostic("forbidden", "forbidden"), "error")})
             return
         if not target.is_file():
-            self._send(404, {"ok": False, "error": "not found"})
+            self._send(404, {"ok": False, **wire(Diagnostic("not_found", "not found"), "error")})
             return
         ctype = mimetypes.guess_type(str(target))[0] or "application/octet-stream"
         if ctype.startswith("text/") or ctype in ("application/javascript", "application/json"):

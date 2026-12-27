@@ -102,7 +102,7 @@ class Recorder:
     """One writer. Only explicit detachment can authorize publication."""
     def __init__(self, root, channels):
         if not 1 <= channels <= 8:
-            raise ValueError("invalid channel count")
+            raise ValueError(Diagnostic("record_invalid_channel_count", "invalid channel count"))
         self.root = root
         self.queue = queue.Queue(16384)
         self.lock = threading.Lock()
@@ -135,7 +135,7 @@ class Recorder:
             except queue.Full:
                 self.error = Diagnostic("record_queue", 'recording queue full')
             except Exception as exc:
-                self.error = reason_text(exc) or 'bad frame'
+                self.error = reason_text(exc) or Diagnostic('record_bad_frame', 'bad frame')
             return False
 
     def _spill(self, batch):
@@ -169,13 +169,13 @@ class Recorder:
                 elif len(batch) % 4096 == 0 and batch:
                     need(self.root, ROW.size * len(batch) + 64 * sum(self.accepted))
         except Exception as exc:
-            self.error = reason_text(exc) or 'writer failed'
+            self.error = reason_text(exc) or Diagnostic('record_writer_failed', 'writer failed')
 
     def seal(self):
         """Detach first. Join the writer and flush every run before reporting STOPPED."""
         with self.lock:
             if self.closing.is_set():
-                raise RuntimeError('already stopped')
+                raise RuntimeError(Diagnostic('record_already_stopped', 'already stopped'))
             self.closing.set()
         self.writer.join()
         if self.error:
@@ -200,7 +200,7 @@ class Recorder:
 
     def export(self, baseline):
         if not self.closing.is_set() or self.writer.is_alive() or self.error:
-            raise RuntimeError('recording not sealed')
+            raise RuntimeError(Diagnostic('record_not_sealed', 'recording not sealed'))
         final = self.root / 'Receive.asc'
         receipt = self.root / 'verify.json'
         if self._published is None:

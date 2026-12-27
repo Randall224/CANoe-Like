@@ -10,7 +10,7 @@ import time
 
 from asc_record import Recorder
 
-from driver_errors import Diagnostic, reason_text, wire
+from driver_errors import Diagnostic, detail_arg, wire
 
 
 def check_linux_mount(parent):
@@ -27,26 +27,26 @@ def destination(base=None):
     name = 'CANoe-Rx-' + secrets.token_hex(10)
     if sys.platform == 'win32':
         if base is not None:
-            raise ValueError('Windows destination is fixed')
+            raise ValueError(Diagnostic('windows_destination_is_fixed', 'Windows destination is fixed'))
         from win_record_store import session
         with session(name) as root:
             yield root
         return
     if sys.platform != 'linux':
-        raise ValueError('unsupported platform')
+        raise ValueError(Diagnostic('record_unsupported_platform', 'unsupported platform'))
     import pwd
     home = Path(pwd.getpwuid(os.getuid()).pw_dir)
     parent = Path(base) if base else home
     if Path(__file__).resolve().parents[1] in (parent, *parent.parents):
-        raise ValueError('output must be outside the manager web root')
+        raise ValueError(Diagnostic('record_output_inside_app', 'output must be outside the manager web root'))
     if (not parent.is_absolute() or parent.resolve(strict=True) != parent
             or parent != home and parent.parent not in (home, Path('/workspace'))
             or parent.stat().st_uid != os.getuid()
             or stat.S_IMODE(parent.stat().st_mode) != 0o700):
-        raise ValueError('need a private local 0700 parent under home or /workspace')
+        raise ValueError(Diagnostic('record_parent_not_private', 'need a private local 0700 parent under home or /workspace'))
     for p in (parent, *parent.parents):
         if (p/'.git').is_file() or (p/'.git/HEAD').exists() or p.stat().st_mode & 0o022:
-            raise ValueError('repository or writable ancestor')
+            raise ValueError(Diagnostic('record_repository_or_writable_ancestor', 'repository or writable ancestor'))
     check_linux_mount(parent)
     root = parent / name
     root.mkdir(mode=0o700)
@@ -55,7 +55,7 @@ def destination(base=None):
         pinned = Path('/proc/self/fd') / str(fd)
         info = os.fstat(fd)
         if info.st_uid != os.getuid() or stat.S_IMODE(info.st_mode) != 0o700 or pinned.resolve() != root:
-            raise ValueError('unsafe directory')
+            raise ValueError(Diagnostic('record_unsafe_directory', 'unsafe directory'))
         yield pinned
     finally:
         os.close(fd)
@@ -84,7 +84,7 @@ def read_line():
             if select.select([sys.stdin], [], [], .05)[0]:
                 line = sys.stdin.readline(128)
                 if not line:
-                    raise EOFError('terminal closed')
+                    raise EOFError(Diagnostic('record_terminal_closed', 'terminal closed'))
                 yield line.rstrip()
             else:
                 yield None
@@ -184,7 +184,7 @@ def run(s, base):
 
 def enable(s, base):
     if not sys.stdin.isatty() or not sys.stderr.isatty():
-        raise RuntimeError('no interactive console')
+        raise RuntimeError(Diagnostic('record_no_interactive_console', 'no interactive console'))
     threading.Thread(target=run, args=(s, base), daemon=True).start()
 
 
@@ -291,7 +291,7 @@ def collect(session, controls, report):
                         report('STOPPED', total, **wire(exc))
                         continue
                     if not target:
-                        report('STOPPED', total, message='Canceled. Export is still available.', code='export_canceled')
+                        report('STOPPED', total, message='Canceled. Export is still available.', code='export_canceled', args=[])
                         continue
                     report('FINALIZING', total)
                     try:
@@ -302,7 +302,7 @@ def collect(session, controls, report):
                         # Runs are available only while this session remains open.
                         failure = Diagnostic('export_failed',
                                              'Export failed. Stay connected, resolve the problem and retry: %s',
-                                             reason_text(exc))
+                                             detail_arg(exc))
                         report('STOPPED', total, **wire(failure))
                         continue
                     report('VERIFIED', total, target)
